@@ -36,6 +36,7 @@ Viewer 异步改名完成后，即使用户已经切换照片，也仍更新实�
 从 RAW 整份替换 XMP 同样先同步目标和源的已接受编辑，再按固定顺序取得两侧系统锁，发布后通知 Store 失效旧快照。Windows 后台侧车读取使用允许移动/删除的共享句柄，读取字节后立即关闭，再进行 XML 解析；原子覆盖仍保留有界重试。
 
 导出通过 `read_export_xmp()` 在侧车锁内取得 XML 与已提交补丁的固定快照，把补丁应用到输出 XML，不要求源目录可写。保留未知 XML 属性与标签，只将成片 XMP 写入独立侧车。
+读取内嵌 XMP 时忽略部分 RAW 在 XML 结束后的 NUL 填充；XML 内容损坏或源侧车损坏时仍明确报错。
 
 BirdStamp 的 [`export_snapshot.py`](../SuperBirdStamp/birdstamp/export_snapshot.py) 在导出 worker 中同时固定原始元数据、模板上下文、PhotoInfo、report 行、XMP 字节与 revision，校验期间发生编辑则重试。图片、保留 GIF/video 帧及 CLI 渲染都携带这份快照到保存端，JPEG 缓存转码也使用同一 XMP。每轮导出重新捕获；渲染过程中的新编辑不能改变本轮签名或输出侧车。成片缓存签名包含已提交 revision 和 XMP 内容摘要，输出侧车的摘要也参与配对缓存校验。
 
