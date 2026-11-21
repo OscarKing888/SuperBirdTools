@@ -147,6 +147,10 @@ class _MenuIcon(QIconEngine):
             line(3, 8, 3, 3); line(3, 3, 8, 3); line(16, 3, 21, 3); line(21, 3, 21, 8)
             line(21, 16, 21, 21); line(21, 21, 16, 21); line(8, 21, 3, 21); line(3, 21, 3, 16)
             ellipse(8.5, 8.5, 7, 7)
+        elif kind == "view_layout":
+            box(2, 4, 20, 16)
+            line(8, 4, 8, 20)
+            line(18, 4, 18, 20)
         elif kind == "gear":
             points = []
             for step in range(8):

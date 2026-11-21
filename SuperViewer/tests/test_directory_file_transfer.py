@@ -181,8 +181,8 @@ def window(tmp_path, monkeypatch):
     wait_until(lambda: window._shutdown_finalized)
     window.deleteLater()
     _APP.processEvents()
-    from app_common.exif_io.exiftool_path import _is_usable_exiftool
-    _is_usable_exiftool.cache_clear()
+    from app_common.exif_io.exiftool_path import _probe_exiftool
+    _probe_exiftool.cache_clear()
     assert not warnings, warnings
 
 

@@ -265,6 +265,22 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
     enable_in_memory_fast_preview = True
     skip_uncached_fast_preview = True
 
+    def uses_compact_thumbnail_grid(self) -> bool:
+        return bool(self._list_widget.compact_columns)
+
+    def show_default_thumbnail_grid(self) -> int:
+        """切到最小缩略图档位，返回容纳三列及垂直滚动条的面板宽度。"""
+        self._size_slider.setValue(self._size_slider.minimum())
+        if self._view_mode != self._MODE_THUMB:
+            self._set_view_mode(self._MODE_THUMB)
+        view = self._list_widget
+        natural_cell = self.thumbnail_delegate_class.grid_size(self.preview_quick_size())
+        view.fit_compact_columns(3, natural_cell)
+        margins = self.layout().contentsMargins()
+        grid_width = 3 * natural_cell.width()
+        frame_and_scrollbar = 2 * view.frameWidth() + view.verticalScrollBar().sizeHint().width()
+        return margins.left() + grid_width + frame_and_scrollbar + margins.right()
+
     def selected_photo_paths(self) -> list[str]:
         """Snapshot selected sources using cached path repairs, never preview assets."""
         return self._unique_norm_paths([

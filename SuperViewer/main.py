@@ -64,7 +64,6 @@ from app_common.preview_canvas import (
     normalize_preview_composition_grid_mode,
     sync_preview_scale_preset_combo,
 )
-from app_common.triangle_toggle_splitter import TriangleToggleSplitter
 from app_common.send_to_app import (
     ensure_file_open_aware_application,
     get_initial_file_list_from_argv,
@@ -172,6 +171,7 @@ try:
     from .superviewer.tag_history_actions import TagHistoryActions
     from .superviewer.file_move_actions import FileMoveHistoryActions
     from .superviewer.send_to_toolbar import create_send_to_toolbar, rebuild_send_to_toolbar
+    from .superviewer.view_layout import ViewerMainSplitter, add_layout_toolbar
     from .superviewer.process_toolbar import ProcessToolbar
     from .superviewer.metadata_edit_sync import sync_saved_xmp_edit
     from .superviewer.ui_theme import get_ui_theme_manager, install_app_theme, panel_theme_colors
@@ -194,7 +194,6 @@ try:
         QTimer,
         QVBoxLayout,
         QWidget,
-        _Horizontal,
     )
 except ImportError:
     from superviewer import (
@@ -278,6 +277,7 @@ except ImportError:
     from superviewer.tag_history_actions import TagHistoryActions
     from superviewer.file_move_actions import FileMoveHistoryActions
     from superviewer.send_to_toolbar import create_send_to_toolbar, rebuild_send_to_toolbar
+    from superviewer.view_layout import ViewerMainSplitter, add_layout_toolbar
     from superviewer.process_toolbar import ProcessToolbar
     from superviewer.metadata_edit_sync import sync_saved_xmp_edit
     from superviewer.ui_theme import get_ui_theme_manager, install_app_theme, panel_theme_colors
@@ -300,7 +300,6 @@ except ImportError:
         QTimer,
         QVBoxLayout,
         QWidget,
-        _Horizontal,
     )
 
 PREVIEW_GRID_MODE_ITEMS = (
@@ -386,7 +385,7 @@ class MainWindow(QMainWindow):
         self._send_to_toolbar = create_send_to_toolbar(self)
         self.addToolBar(self._send_to_toolbar)
         self._rebuild_send_to_toolbar()
-        self._main_splitter: TriangleToggleSplitter | None = None
+        add_layout_toolbar(self, self._apply_default_view_layout)
         self._main_splitter_state_save_timer = QTimer(self)
         self._main_splitter_state_save_timer.setSingleShot(True)
         self._main_splitter_state_save_timer.timeout.connect(self._save_main_splitter_state)
@@ -404,7 +403,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(8, 8, 8, 8)
 
         # 主分割器：目录树 | 文件列表 | 图片预览 | 元信息 Tab
-        splitter = TriangleToggleSplitter(_Horizontal)
+        splitter = ViewerMainSplitter()
         self._main_splitter = splitter
 
         # ── 面板 1：目录浏览器 ──
@@ -417,7 +416,6 @@ class MainWindow(QMainWindow):
         self._file_list = SuperViewerTaggedFileListPanel()
         self._file_list.set_include_subdirectories(include_subdirectories)
         self._tag_history_actions.set_panel(self._file_list)
-        self._file_list.setMinimumWidth(520)
         splitter.addWidget(self._file_list)
 
         self._pending_dir_browser_sync_file_path = ""
@@ -648,9 +646,13 @@ class MainWindow(QMainWindow):
             lambda: self._active_preview_panel().stop_video_playback())
         splitter.addWidget(self.media_info_stack)
         splitter.set_handle_toggle_target(3, 3)
+        splitter.set_compare_mode(False)
 
-        # 各面板初始宽度：目录树 200 | 文件列表 320 | 预览 380 | 元信息 320
-        if not splitter.restore_panel_state(load_main_splitter_state_from_settings()):
+        saved_layout = load_main_splitter_state_from_settings()
+        if saved_layout and saved_layout.get("compact_thumbnail_grid") is True:
+            self._file_list.show_default_thumbnail_grid()
+            splitter.setStretchFactor(2, 1)
+        if not splitter.restore_panel_state(saved_layout):
             splitter.setSizes([220, 680, 520, 340])
         splitter.splitterMoved.connect(self._queue_save_main_splitter_state)
         splitter.stateChanged.connect(self._queue_save_main_splitter_state)
@@ -728,12 +730,33 @@ class MainWindow(QMainWindow):
         except Exception:
             self._save_main_splitter_state()
 
+    def _apply_default_view_layout(self) -> None:
+        if self._shutdown_requested:
+            return
+        # 取消上一次 A/B 切换排队的宽度恢复，保留当前正在查看的照片。
+        self._ab_pre_sizes = None
+        ab = self.ab_preview
+        if ab.enabled.isChecked():
+            if ab.active_side == "a":
+                path = ab.active_path()
+                if path != (self.preview_panel.current_path() or ""):
+                    self.preview_panel.set_image(path, quick_size=self._file_list.preview_quick_size())
+                ab.set_side_path("b", path, display_path=ab.display_paths["a"])
+                ab.video_info["b"] = ab.video_info["a"]
+            ab.enabled.setChecked(False)
+        thumb_width = self._file_list.show_default_thumbnail_grid()
+        if self.media_info_stack.currentWidget() is self.image_info_tabs:
+            self.image_info_tabs.setCurrentWidget(self.image_info_panel)
+        self._main_splitter.apply_viewing_layout(thumb_width)
+
     def _save_main_splitter_state(self) -> None:
         splitter = getattr(self, "_main_splitter", None)
-        if not isinstance(splitter, TriangleToggleSplitter):
+        if not isinstance(splitter, ViewerMainSplitter):
             return
         try:
             state = splitter.export_panel_state()
+            if self._file_list.uses_compact_thumbnail_grid():
+                state["compact_thumbnail_grid"] = True
             if self.ab_preview.enabled.isChecked() and self._ab_pre_sizes:
                 state["sizes"] = list(self._ab_pre_sizes)
             save_main_splitter_state_to_settings(state)
@@ -748,11 +771,12 @@ class MainWindow(QMainWindow):
         self._file_list.stop_key_navigation_playback(commit=False)
         if enabled:
             self._ab_pre_sizes = list(self._main_splitter.sizes())
-            self._file_list.setMinimumWidth(260)
+            self._main_splitter.set_compare_mode(True)
             sizes = list(self._main_splitter.sizes())
             if len(sizes) == 4:
-                released = max(0, sizes[1] - 260)
-                sizes[1] = 260
+                target_width = self._file_list.minimumWidth()
+                released = max(0, sizes[1] - target_width)
+                sizes[1] = target_width
                 sizes[2] += released
                 self._main_splitter.setSizes(sizes)
             path = self._current_exif_path or self.preview_panel.current_path() or ""
@@ -768,23 +792,24 @@ class MainWindow(QMainWindow):
             self.preview_a.clear_image()
             self.ab_preview.set_side_path("a", "")
             self.ab_preview.video_info["a"] = None
-            self._file_list.setMinimumWidth(520)
+            self._main_splitter.set_compare_mode(False)
             restore_sizes = self._ab_pre_sizes
             if restore_sizes:
                 self._main_splitter.setSizes(restore_sizes)
                 # Qt may relayout the newly hidden A pane after this toggle slot.
                 QTimer.singleShot(0, lambda sizes=restore_sizes: self._restore_ab_splitter_sizes(sizes))
-            self._ab_pre_sizes = None
             self._on_ab_activated("b")
 
     def _restore_ab_splitter_sizes(self, sizes: list[int]) -> None:
-        if not self._shutdown_requested and not self.ab_preview.enabled.isChecked():
+        if (self._ab_pre_sizes is sizes and not self._shutdown_requested
+                and not self.ab_preview.enabled.isChecked()):
             self._main_splitter.setSizes(sizes)
+            self._ab_pre_sizes = None
 
     def _on_ab_activated(self, side: str) -> None:
         path = self.ab_preview.active_path()
         display_path = self.ab_preview.display_paths[side]
-        if display_path:
+        if display_path and display_path != self._file_list.get_selected_display_path():
             self._file_list.select_display_path_silently(display_path)
         self.on_image_loaded(path)
 

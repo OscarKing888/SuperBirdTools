@@ -597,6 +597,10 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ### 视口图标工具栏
 
+主工具栏最右端的「默认布局」由 [view_layout.py](../superviewer/view_layout.py) 创建。[主窗口](../main.py) 收起目录树，从 A/B 返回当前照片的单图预览，并显示图片信息或当前视频详情。缩略图沿用原列表的选择、排序和筛选，切到 128 px 档。分栏按三列网格和详情栏最小宽度分配，余宽交给预览。窄窗口缩小卡片显示尺寸，各栏的鼠标区域与画面一致。使用现有分栏配置保存宽度和紧凑网格状态，拖动分隔条及手动调整缩略图尺寸仍然可用。
+
+缩略图与预览按指针所在位置分别滚动和缩放。共享画布沿用滚轮角度增量，对仅上报像素增量的设备使用垂直像素增量。真实窗口的坐标分派、三列换行和 A/B 布局切换见 [test_viewing_layout.py](../tests/test_viewing_layout.py)。
+
 各侧 `PreviewPanel` 原有底部状态栏在分辨率、缩放和来源提示后追加快门、光圈、ISO、拍摄焦距、镜头型号、机器型号，窄窗口/A/B 分栏自动换行，缺失值显示“—”。[`preview_photo_info.py`](../superviewer/preview_photo_info.py) 复用共享浏览器的字段别名与格式化；`ViewerViewportPanel.refresh_photo_info()` 根据本侧 `source_identity_path()` 取 [`cached_preview_metadata_for_path()`](../superviewer/tagged_file_list.py) 的源照片/报告缓存，不借用另一侧当前选中项，不读取 EXIF 或探测原图。`source_changed` 覆盖普通选择、RAW/降噪来源、快切和清空；后台元数据及 XMP 编辑通过 `ViewerABPreview.refresh_photo_info()` 只更新匹配源图（含已解析旧路径）的视口，保留另一侧和原分辨率/缩放/失败提示。视频继续隐藏照片状态栏。无新增显示栏、设置或 CLI；回归见 [`test_preview_photo_info.py`](../tests/test_preview_photo_info.py)。
 
 [ViewerViewportPanel](../superviewer/viewer_ab_preview.py) 将来源、对焦点、鸟体框、构图线/线宽、焦点居中、适应窗口与缩放放在各自 A/B 视口内；主工具栏只保留 A/B 和视野同步。图标由共享 [preview_toolbar.py](../../app_common/preview_toolbar.py) 绘制，选中态沿用 `ToggleToolButton`。构图菜单直接在一级显示全部类型的互斥单选，下方通过滑动条和右侧输入框同步设置 1–32 px 整数线宽；来源菜单保持互斥单选，缩放图标菜单包含原缩放控件；悬停说明当前模式或比例。A 的显示设置独立保留在窗口会话内，B 继续兼容原设置存储，切换激活侧不复制选项。

@@ -582,7 +582,7 @@ class PreviewPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(320, 240)
+        self.setMinimumHeight(240)
         self.setAcceptDrops(False)
         self._current_path = None
         self._source_identity_path = ""
@@ -646,6 +646,10 @@ class PreviewPanel(QWidget):
         self._preview_status_label.setAccessibleName("预览状态与照片拍摄信息")
         self.apply_status_theme()
         layout.addWidget(self._preview_status_label)
+
+    def minimumSizeHint(self) -> QSize:
+        # 常规布局为预览预留 320 px，窄分栏中画布按真实宽度适配，鼠标坐标与可见图像一致。
+        return super().minimumSizeHint().expandedTo(QSize(320, 240))
 
     def apply_status_theme(self, scheme=None) -> None:
         """Update the existing status label's color without touching photo data."""

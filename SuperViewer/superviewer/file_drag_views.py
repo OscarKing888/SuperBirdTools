@@ -11,11 +11,11 @@ from .thumbnail_metadata import BirdThumbnailModel
 from .file_drag_feedback import file_drag_cursor
 
 try:
-    from PyQt6.QtCore import QPersistentModelIndex, QTimer, Qt
+    from PyQt6.QtCore import QPersistentModelIndex, QSize, QTimer, Qt
     from PyQt6.QtGui import QDrag, QPen
     from PyQt6.QtWidgets import QAbstractItemView, QListView, QStyledItemDelegate, QTreeWidget
 except ImportError:  # pragma: no cover
-    from PyQt5.QtCore import QPersistentModelIndex, QTimer, Qt
+    from PyQt5.QtCore import QPersistentModelIndex, QSize, QTimer, Qt
     from PyQt5.QtGui import QDrag, QPen
     from PyQt5.QtWidgets import QAbstractItemView, QListView, QStyledItemDelegate, QTreeWidget
 
@@ -76,7 +76,29 @@ class DragFileTableView(_DragView, FileTableView):
 
 
 class DragThumbnailView(_DragView, QListView):
-    pass
+    compact_columns = 0
+    _natural_cell = None
+
+    def fit_compact_columns(self, columns: int, natural_cell: QSize) -> None:
+        self.compact_columns = columns
+        self._natural_cell = natural_cell
+        self.setGridSize(natural_cell)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.compact_columns:
+            self.setGridSize(self._natural_cell)
+
+    def setGridSize(self, size: QSize) -> None:
+        if size != self._natural_cell:
+            # 用户手动选择其他尺寸时，按该档位正常排布。
+            self.compact_columns = 0
+        if self.compact_columns:
+            width = min(size.width(), max(1, self.viewport().width() // self.compact_columns))
+            # 小窗口只缩小卡片的图片区域，文件名和徽章保留原有行高。
+            size = QSize(width, size.height() - size.width() + width)
+        if self.gridSize() != size:
+            super().setGridSize(size)
 
 
 class _DropTargetDelegate(QStyledItemDelegate):
