@@ -1,4 +1,4 @@
-"""默认看图布局与鼠标所在区域的实际窗口交互。"""
+"""默认布局、选图模式与鼠标所在区域的实际窗口交互。"""
 import pytest
 from PIL import Image
 from PyQt6.QtCore import QPoint, QPointF, Qt
@@ -30,9 +30,10 @@ def photos(window, tmp_path, monkeypatch):
     return paths
 
 
-def _layout_button(window):
+def _layout_button(window, label):
     toolbar = window.findChild(QToolBar, "viewLayoutToolBar")
-    return toolbar.widgetForAction(toolbar.actions()[-1])
+    action = next(action for action in toolbar.actions() if action.text() == label)
+    return toolbar.widgetForAction(action)
 
 
 def _assert_viewing_layout(window):
@@ -49,6 +50,17 @@ def _assert_viewing_layout(window):
     assert rects[0].left() == rects[3].left()
     assert not window.ab_preview.enabled.isChecked()
     assert window.image_info_tabs.currentWidget() is window.image_info_panel
+
+
+def _assert_default_layout(window):
+    splitter = window._main_splitter
+    assert all(width > 0 for width in splitter.sizes())
+    assert window._dir_browser.width() == splitter.sizes()[0] >= window._dir_browser.minimumWidth()
+    assert window._dir_browser.isVisible() and window.preview_panel.canvas.isVisible()
+    assert not window.ab_preview.enabled.isChecked()
+    files = window._file_list
+    assert not files.uses_compact_thumbnail_grid()
+    assert files._list_widget.gridSize() == files.thumbnail_delegate_class.grid_size(files.preview_quick_size())
 
 
 @pytest.mark.parametrize("width,theme,points", [(1280, "dark", 16), (2340, "light", 11)])
@@ -68,8 +80,11 @@ def test_button_restores_three_columns_and_minimum_details(window, photos, width
     splitter.setSizes([240, 0, 1000, 0])
     QApplication.processEvents()
 
-    button = _layout_button(window)
-    assert button.isVisible() and button.accessibleName() == "默认布局"
+    button = _layout_button(window, "选图模式")
+    default_button = _layout_button(window, "默认布局")
+    assert default_button.isVisible() and default_button.accessibleName() == "默认布局"
+    assert button.isVisible() and button.accessibleName() == "选图模式"
+    assert default_button.geometry().right() < button.geometry().left()
     assert 0 <= window.width() - button.mapTo(window, button.rect().topRight()).x() <= 16
     button.setFocus()
     QTest.keyClick(button, Qt.Key.Key_Space)
@@ -92,15 +107,48 @@ def test_button_restores_three_columns_and_minimum_details(window, photos, width
     _wait_until(lambda: (paths_settings.load_main_splitter_state_from_settings() or {}).get("sizes") == splitter.sizes())
 
 
-def test_default_layout_after_ab_keeps_active_photo_and_wins_over_queued_restore(window, photos):
+def test_default_restores_directory_and_factory_widths_then_selection_can_be_reapplied(window, photos):
+    files = window._file_list
+    directory = files.get_current_dir()
+    default = _layout_button(window, "默认布局")
+    selection = _layout_button(window, "选图模式")
+    splitter = window._main_splitter
+    factory_sizes = splitter.sizes()
+    files._filter_edit.setText("照片")
+    files.set_pending_selection(photos[2:4], current_path=photos[3])
+    selection.click()
+    QApplication.processEvents()
+    _assert_viewing_layout(window)
+    for _ in range(2):
+        default.setFocus()
+        QTest.keyClick(default, Qt.Key.Key_Space)
+        QApplication.processEvents()
+        _assert_default_layout(window)
+        assert splitter.sizes() == factory_sizes
+        assert files.get_current_dir() == directory and files._filter_edit.text() == "照片"
+        assert set(files.selected_photo_paths()) == set(photos[2:4])
+        assert window.preview_panel.current_path() == photos[3]
+    files._btn_list.click()
+    files._size_slider.setValue(1)
+    window.image_info_tabs.setCurrentWidget(window.tags_info_panel)
+    QTest.mouseClick(default, Qt.MouseButton.LeftButton)
+    assert files._tree_widget.isVisible() and files.preview_quick_size() == 256
+    assert window.image_info_tabs.currentWidget() is window.tags_info_panel
+    selection.click()
+    QApplication.processEvents()
+    _assert_viewing_layout(window)
+
+
+@pytest.mark.parametrize("label,assert_layout", [("默认布局", _assert_default_layout), ("选图模式", _assert_viewing_layout)])
+def test_layout_after_ab_keeps_active_photo_and_wins_over_queued_restore(window, photos, label, assert_layout):
     ab = window.ab_preview
     ab.enabled.setChecked(True)
     ab.activate("a")
     window._file_list.set_pending_selection(photos[4:6], current_path=photos[4])
     assert ab.active_path() == photos[4] and window.preview_panel.current_path() == photos[0]
-    _layout_button(window).click()
+    _layout_button(window, label).click()
     QApplication.processEvents()
-    _assert_viewing_layout(window)
+    assert_layout(window)
     assert window.preview_panel.current_path() == photos[4]
     assert window.image_info_panel.current_photo_path() == photos[4]
     assert set(window._file_list.selected_photo_paths()) == set(photos[4:6])
@@ -108,9 +156,11 @@ def test_default_layout_after_ab_keeps_active_photo_and_wins_over_queued_restore
     splitter.setSizes([170, 630, 600, 350])
     ab.enabled.setChecked(True)
     ab.enabled.setChecked(False)
-    _layout_button(window).click()
+    _layout_button(window, label).click()
+    preset_sizes = splitter.sizes()
     QApplication.processEvents()
-    _assert_viewing_layout(window)
+    assert_layout(window)
+    assert splitter.sizes() == preset_sizes
 
 
 def test_narrow_window_keeps_each_panes_mouse_area_and_three_compact_columns(window, photos):
@@ -120,7 +170,7 @@ def test_narrow_window_keeps_each_panes_mouse_area_and_three_compact_columns(win
     canvas = window.preview_panel.canvas
     for use_preset in (False, True):
         if use_preset:
-            _layout_button(window).click()
+            _layout_button(window, "选图模式").click()
         QApplication.processEvents()
         for i, width in enumerate(splitter.sizes()):
             if width:
@@ -143,20 +193,31 @@ def test_narrow_window_keeps_each_panes_mouse_area_and_three_compact_columns(win
     assert files._list_widget.gridSize() == files.thumbnail_delegate_class.grid_size(256)
 
 
-def test_saved_layout_reopens_in_a_narrow_window(window, photos):
+@pytest.mark.parametrize("label", ["默认布局", "选图模式"])
+def test_saved_layout_reopens_in_a_narrow_window(window, photos, label):
     from SuperViewer.main import MainWindow
 
-    _layout_button(window).click()
+    _layout_button(window, "选图模式").click()
+    if label == "默认布局":
+        _layout_button(window, label).click()
     window._save_main_splitter_state()
+    state = paths_settings.load_main_splitter_state_from_settings()
+    assert state.get("compact_thumbnail_grid", False) == (label == "选图模式")
     reopened = MainWindow(initial_received_files=["skip-restore"])
     try:
-        reopened.resize(900, 600)
+        reopened.resize(window.size())
         reopened.show()
         QApplication.processEvents()
-        grid = reopened._file_list._list_widget
-        assert reopened._main_splitter.sizes()[0] == 0
-        assert reopened._main_splitter.sizes()[3] == reopened.media_info_stack.minimumWidth()
-        assert grid.viewport().width() // grid.gridSize().width() == 3
+        assert reopened._main_splitter.sizes() == state["sizes"]
+        reopened.resize(900, 600)
+        QApplication.processEvents()
+        if label == "默认布局":
+            _assert_default_layout(reopened)
+        else:
+            grid = reopened._file_list._list_widget
+            assert reopened._main_splitter.sizes()[0] == 0
+            assert reopened._main_splitter.sizes()[3] == reopened.media_info_stack.minimumWidth()
+            assert grid.viewport().width() // grid.gridSize().width() == 3
     finally:
         reopened.close()
         _wait_until(lambda: reopened._shutdown_finalized)

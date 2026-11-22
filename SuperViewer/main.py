@@ -385,7 +385,7 @@ class MainWindow(QMainWindow):
         self._send_to_toolbar = create_send_to_toolbar(self)
         self.addToolBar(self._send_to_toolbar)
         self._rebuild_send_to_toolbar()
-        add_layout_toolbar(self, self._apply_default_view_layout)
+        add_layout_toolbar(self, self._apply_default_view_layout, self._apply_selection_layout)
         self._main_splitter_state_save_timer = QTimer(self)
         self._main_splitter_state_save_timer.setSingleShot(True)
         self._main_splitter_state_save_timer.timeout.connect(self._save_main_splitter_state)
@@ -649,11 +649,11 @@ class MainWindow(QMainWindow):
         splitter.set_compare_mode(False)
 
         saved_layout = load_main_splitter_state_from_settings()
-        if saved_layout and saved_layout.get("compact_thumbnail_grid") is True:
-            self._file_list.show_default_thumbnail_grid()
-            splitter.setStretchFactor(2, 1)
         if not splitter.restore_panel_state(saved_layout):
-            splitter.setSizes([220, 680, 520, 340])
+            splitter.apply_default_layout()
+        elif saved_layout.get("compact_thumbnail_grid") is True:
+            self._file_list.show_selection_thumbnail_grid()
+            splitter.setStretchFactor(2, 1)
         splitter.splitterMoved.connect(self._queue_save_main_splitter_state)
         splitter.stateChanged.connect(self._queue_save_main_splitter_state)
         layout.addWidget(splitter)
@@ -733,6 +733,20 @@ class MainWindow(QMainWindow):
     def _apply_default_view_layout(self) -> None:
         if self._shutdown_requested:
             return
+        self._restore_single_preview_for_layout()
+        self._file_list.restore_natural_thumbnail_grid()
+        self._main_splitter.apply_default_layout()
+
+    def _apply_selection_layout(self) -> None:
+        if self._shutdown_requested:
+            return
+        self._restore_single_preview_for_layout()
+        thumb_width = self._file_list.show_selection_thumbnail_grid()
+        if self.media_info_stack.currentWidget() is self.image_info_tabs:
+            self.image_info_tabs.setCurrentWidget(self.image_info_panel)
+        self._main_splitter.apply_selection_layout(thumb_width)
+
+    def _restore_single_preview_for_layout(self) -> None:
         # 取消上一次 A/B 切换排队的宽度恢复，保留当前正在查看的照片。
         self._ab_pre_sizes = None
         ab = self.ab_preview
@@ -744,10 +758,6 @@ class MainWindow(QMainWindow):
                 ab.set_side_path("b", path, display_path=ab.display_paths["a"])
                 ab.video_info["b"] = ab.video_info["a"]
             ab.enabled.setChecked(False)
-        thumb_width = self._file_list.show_default_thumbnail_grid()
-        if self.media_info_stack.currentWidget() is self.image_info_tabs:
-            self.image_info_tabs.setCurrentWidget(self.image_info_panel)
-        self._main_splitter.apply_viewing_layout(thumb_width)
 
     def _save_main_splitter_state(self) -> None:
         splitter = getattr(self, "_main_splitter", None)

@@ -16,7 +16,7 @@ _NORMAL_FILE_WIDTH = 520
 _COMPARE_FILE_WIDTH = 260
 
 
-def add_layout_toolbar(window, apply_layout) -> None:
+def add_layout_toolbar(window, apply_default_layout, apply_selection_layout) -> None:
     toolbar = window.addToolBar("布局")
     toolbar.setObjectName("viewLayoutToolBar")
     toolbar.setMovable(False)
@@ -25,12 +25,16 @@ def add_layout_toolbar(window, apply_layout) -> None:
     spacer = QWidget(toolbar)
     spacer.setSizePolicy(_POLICY.Expanding, _POLICY.Preferred)
     toolbar.addWidget(spacer)
-    action = toolbar.addAction(menu_icon("view_layout"), "默认布局")
-    action.setToolTip("收起目录树，显示三列缩略图、单图预览和最窄详情栏")
-    action.triggered.connect(apply_layout)
-    button = toolbar.widgetForAction(action)
-    button.setAccessibleName(action.text())
-    button.setFocusPolicy(getattr(Qt, "FocusPolicy", Qt).StrongFocus)
+    for label, icon, tip, callback in (
+        ("默认布局", "folder", "展开目录树，恢复目录、文件、预览和详情四栏布局", apply_default_layout),
+        ("选图模式", "view_layout", "收起目录树，显示三列缩略图、单图预览和最窄详情栏", apply_selection_layout),
+    ):
+        action = toolbar.addAction(menu_icon(icon), label)
+        action.setToolTip(tip)
+        action.triggered.connect(callback)
+        button = toolbar.widgetForAction(action)
+        button.setAccessibleName(label)
+        button.setFocusPolicy(getattr(Qt, "FocusPolicy", Qt).StrongFocus)
 
 
 class ViewerMainSplitter(TriangleToggleSplitter):
@@ -75,7 +79,12 @@ class ViewerMainSplitter(TriangleToggleSplitter):
         if preview.minimumWidth() != preview_min:
             preview.setMinimumWidth(preview_min)
 
-    def apply_viewing_layout(self, grid_width: int) -> None:
+    def apply_default_layout(self) -> None:
+        self.setStretchFactor(2, 0)
+        self.restore_panel_state({"sizes": [220, 680, 520, 340]})
+        self.stateChanged.emit()
+
+    def apply_selection_layout(self, grid_width: int) -> None:
         thumb_width = max(_NORMAL_FILE_WIDTH, grid_width)
         info_width = self.widget(3).minimumWidth()
         # sizes() 的总和已扣除分隔条，窗口增减的空间优先交给预览。
