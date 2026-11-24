@@ -107,7 +107,6 @@ from app_common.exif_io import (
     read_batch_metadata,
 )
 from birdstamp.meta.normalize import format_settings_line, normalize_metadata
-from birdstamp.render.typography import list_available_font_paths, load_font
 
 from birdstamp.gui import editor_core
 from birdstamp.gui import editor_options
@@ -260,9 +259,6 @@ _set_color_preview_swatch = editor_utils.set_color_preview_swatch
 _configure_form_layout = editor_utils.configure_form_layout
 _normalize_template_banner_color = editor_utils.normalize_template_banner_color
 _template_banner_fill_color = editor_utils.template_banner_fill_color
-_template_font_choices = editor_utils.template_font_choices
-_template_font_path_from_type = editor_utils.template_font_path_from_type
-_font_family_label_from_path = editor_utils.font_family_label_from_path
 _start_screen_color_picker = editor_utils.start_screen_color_picker
 _build_placeholder_image = editor_utils.build_placeholder_image
 _build_metadata_context = editor_utils.build_metadata_context

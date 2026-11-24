@@ -61,7 +61,7 @@ def _text_layer(t, field, size, photo_info, raw_metadata, text_scale):
     if not text:
         return None
     factor = t._template_font_scale_for_canvas(*size) * text_scale * field['scale']
-    font = t.load_font(t.template_font_path_from_type(field.get('font_type')), max(1, round(field['font_size']*factor)))
+    font = t.load_font(field.get('font_type'), max(1, round(field['font_size']*factor)))
     with Image.new('RGB', (1,1)) as probe:
         text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
     pixels, _ = t.styled_text_layer(text, box, font=font, color=field['color'], style=field['style'],

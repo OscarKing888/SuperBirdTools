@@ -17,7 +17,8 @@ from birdstamp.render.text_effects import DEFAULT_TEXT_EFFECTS, TEXT_EFFECT_RANG
 from .color_editor import ColorEditor
 from app_common.filterable_combo import FilterableComboBox
 from .percent_editor import PercentEditor
-from .editor_utils import get_template_context_field_options, template_font_choices
+from .editor_utils import get_template_context_field_options
+from .font_picker import FontPicker
 
 
 class _ImportSignals(QObject):
@@ -194,12 +195,9 @@ class OverlayPanel(QWidget):
         self.metadata.lineEdit().editingFinished.connect(self._metadata_typed)
         self._row('text_source','字段/占位符',self.metadata,('text','badge'))
         self._spin('font_size','基础字号',8,300,kinds=('text','badge'))
-        self.font=FilterableComboBox(); self.font.addItem('自动（系统默认）','auto')
-        self.font.setFilterPlaceholderText('过滤字体，如：微软雅黑 / PingFang / Arial')
+        self.font = FontPicker()
         self.font.activated.connect(lambda i:self.edit('font_type',self.font.itemData(i)))
         self._row('font_type','字体',self.font,('text','badge'))
-        choose=QPushButton('加载字体列表'); choose.clicked.connect(self._load_fonts)
-        self.form.addRow(choose); self.font_button=choose
         self._combo('style','样式',[('常规','normal'),('粗体','bold'),('斜体','italic'),('粗斜体','bold_italic')],kinds=('text','badge'))
         self._combo('badge_shape','Badge 形状',[('圆角矩形','rounded_rect'),('圆形','circle')],kinds=('badge',))
         self._combo('badge_color_mode','Badge 配色',[
@@ -271,7 +269,7 @@ class OverlayPanel(QWidget):
                 forms[group].addRow(separator)
             forms[group].addRow(row.labelItem.widget(),widget)
             self.forms[key]=forms[group]
-        for widget,group in ((self.reset_layout_button,'布局'),(self.font_button,'内容'),(self.replace_image_button,'内容')):
+        for widget,group in ((self.reset_layout_button,'布局'),(self.replace_image_button,'内容')):
             self.form.takeRow(widget); forms[group].addRow(widget)
         self.property_scroll = _PropertyColumnsScroll(columns)
         self.properties.body.layout().addWidget(self.property_scroll)
@@ -544,11 +542,11 @@ class OverlayPanel(QWidget):
                     idx=next((i for i in range(widget.count()) if widget.itemData(i)==target),-1)
                     if idx>=0: widget.setCurrentIndex(idx)
                     else: widget.setEditText(str(value.get('key','')))
+                elif key == 'font_type':
+                    self.font.set_font_type(value)
                 else:
                     idx=widget.findData(value)
-                    if idx<0 and key=='font_type': widget.addItem(str(value),value); idx=widget.count()-1
                     widget.setCurrentIndex(max(0,idx))
-            self.font_button.setVisible(item['type'] in ('text','badge'))
             self.replace_image_button.setVisible(item['type']=='image')
             self.replace_image_button.setEnabled(not item['locked'])
             self.property_groups['效果'].setVisible(item['type'] in ('text','badge'))
@@ -664,13 +662,6 @@ class OverlayPanel(QWidget):
         idx=self.metadata.currentIndex()
         if idx>=0 and self.metadata.currentText()==self.metadata.itemText(idx): return
         self.edit('text_source',dict(type='auto',key=self.metadata.currentText()))
-
-    def _load_fonts(self):
-        value=(self.selected() or {}).get('font_type','auto')
-        self.font.clear()
-        for label,key in template_font_choices(chinese_only=True,prefer_chinese_label=True): self.font.addItem(label,key)
-        self.font.setCurrentIndex(max(0,self.font.findData(value)))
-        self.font_button.hide()
 
     def focus_content(self):
         item=self.selected()

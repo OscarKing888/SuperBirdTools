@@ -2,23 +2,18 @@ from __future__ import annotations
 
 import os
 import platform
-from functools import lru_cache
 from pathlib import Path
 
 from PIL import ImageDraw, ImageFont
 
-_FONT_FILE_SUFFIXES = {".ttf", ".ttc", ".otf", ".otc"}
+from birdstamp.render.font_catalog import list_available_font_paths, open_font_face, split_font_face
 
 
 def _system_font_candidates() -> list[Path]:
     system = platform.system().lower()
     if "windows" in system:
-        return [
-            Path(r"C:\Windows\Fonts\msyh.ttc"),
-            Path(r"C:\Windows\Fonts\simhei.ttf"),
-            Path(r"C:\Windows\Fonts\simsun.ttc"),
-            Path(r"C:\Windows\Fonts\arial.ttf"),
-        ]
+        directory = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        return [directory / name for name in ("msyh.ttc", "simhei.ttf", "simsun.ttc", "arial.ttf")]
     if "darwin" in system:
         return [
             Path("/System/Library/Fonts/PingFang.ttc"),
@@ -32,91 +27,17 @@ def _system_font_candidates() -> list[Path]:
     ]
 
 
-def _system_font_directories() -> list[Path]:
-    system = platform.system().lower()
-    roots: list[Path] = []
-    if "windows" in system:
-        windows_dir = Path(os.environ.get("WINDIR", r"C:\Windows"))
-        roots.append(windows_dir / "Fonts")
-        local_app_data = os.environ.get("LOCALAPPDATA")
-        if local_app_data:
-            roots.append(Path(local_app_data) / "Microsoft" / "Windows" / "Fonts")
-    elif "darwin" in system:
-        roots.extend(
-            [
-                Path("/System/Library/Fonts"),
-                Path("/Library/Fonts"),
-                Path.home() / "Library" / "Fonts",
-            ]
-        )
-    else:
-        roots.extend(
-            [
-                Path("/usr/share/fonts"),
-                Path("/usr/local/share/fonts"),
-                Path.home() / ".fonts",
-                Path.home() / ".local" / "share" / "fonts",
-            ]
-        )
-
-    deduped: list[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = str(root).strip()
-        if not key:
-            continue
-        normalized = key.lower() if "windows" in system else key
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        deduped.append(root)
-    return deduped
-
-
-def load_font(font_path: Path | None, size: int) -> ImageFont.ImageFont:
-    candidates: list[Path] = []
-    if font_path:
-        candidates.append(font_path)
-    candidates.extend(_system_font_candidates())
-    for candidate in candidates:
-        if candidate.exists():
-            try:
-                return ImageFont.truetype(str(candidate), size=size)
-            except Exception:
-                continue
-    return ImageFont.load_default()
-
-
-@lru_cache(maxsize=1)
-def list_available_font_paths() -> list[Path]:
-    system = platform.system().lower()
-    available: list[Path] = []
-    seen: set[str] = set()
-
-    for root in _system_font_directories():
+def load_font(font_path: str | Path | None, size: int) -> ImageFont.ImageFont:
+    candidates = []
+    if font_path and font_path != "auto":
+        candidates.append(split_font_face(font_path))
+    candidates.extend((path, 0) for path in _system_font_candidates())
+    for path, index in candidates:
         try:
-            if not root.exists() or not root.is_dir():
-                continue
-        except Exception:
+            return open_font_face(path.expanduser(), size, index)
+        except (OSError, ValueError, OverflowError, RuntimeError):
             continue
-
-        for dir_path, _dir_names, file_names in os.walk(root, onerror=lambda _err: None):
-            for file_name in file_names:
-                suffix = Path(file_name).suffix.lower()
-                if suffix not in _FONT_FILE_SUFFIXES:
-                    continue
-                candidate = Path(dir_path) / file_name
-                key = str(candidate).strip()
-                if not key:
-                    continue
-                dedupe_key = key.lower() if "windows" in system else key
-                if dedupe_key in seen:
-                    continue
-                seen.add(dedupe_key)
-                available.append(candidate)
-
-    available.sort(key=lambda path: (path.stem.lower(), path.name.lower(), str(path).lower()))
-    return available
+    return ImageFont.load_default()
 
 
 def text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int]:

@@ -63,8 +63,17 @@ def styled_text_layer(text, box, *, font, color, style, effects, scale):
     offsets = [(0, 0), (1, 0), (0, 1)] if style in {'bold', 'bold_italic'} else [(0, 0)]
     # 先完整绘制所有描边，再绘制正文，避免粗体的第二笔覆盖前一笔正文。
     for ox, oy in offsets:
-        draw.text((5+ml-left+ox, 5+mt-top+oy), text, font=font, fill=color,
-                  stroke_width=stroke, stroke_fill=stroke_color)
+        position = (5+ml-left+ox, 5+mt-top+oy)
+        try:
+            draw.text(position, text, font=font, fill=color, stroke_width=stroke, stroke_fill=stroke_color)
+        except OSError:
+            if not stroke:
+                raise
+            # FreeType 无法给纯位图字面描边。沿实际字形蒙版向外扩展，再由下方绘制正文。
+            with Image.new('L', layer.size) as mask:
+                ImageDraw.Draw(mask).text(position, text, font=font, fill=255)
+                with mask.filter(ImageFilter.MaxFilter(2 * stroke + 1)) as outline:
+                    layer.paste(stroke_color, (0, 0), outline)
     if stroke:
         for ox, oy in offsets:
             draw.text((5+ml-left+ox, 5+mt-top+oy), text, font=font, fill=color)

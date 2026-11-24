@@ -41,6 +41,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L3 无标题布局容器 | `QWidget` + 布局 | 不为了边框再套一层折叠组，不给每个字段单独建组 |
 | L3 浮窗 | `QDialog`；已有模板/叠加窗口 | 模态与非模态按用户任务决定，复用已有保存/关闭流程 |
 | L4 表单 | `QFormLayout` / `QGridLayout` | 同级字段共享标签/控件列；窄宽度换行或滚动，不裁掉编辑控件 |
+| L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox` | 文字和徽章的“内容 → 字体”直接展开搜索。后台准备字体目录，弹窗内滚动，保留已输入的搜索词。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
 | L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证；由宿主加入 `CollapsibleSection`，切换模式保留输入 |
 | L5 照片编辑参数 | [`ScalarEditor / CurveEditor / ColorWheel / HistogramView`](../app_common/photo_edit/qt_controls.py) | 滑块与数字双向同步；曲线与色轮支持鼠标和键盘；一次拖动一条撤销；界面色来自 palette，曲线/直方图色表示图像通道 |
 | L5 Viewer 自动调节 | [`ImageInfoTabPanel_ColorAdjust`](../SuperViewer/superviewer/image_info_tab_color_adjust.py) + 原生 `QPushButton` | 分组上方单个满行“一键自动调节”，沿用统一滚动与 palette；后台综合重算首个亮度／对比度、色阶、曲线、曝光、自然饱和度、色彩平衡组，原位更新控件并展开。色阶／曲线显示 RGB、色彩平衡显示中间调；无照片、任务中或槽位不足禁用。单次撤销、既有 XMP 保存，重复计算不叠加步骤 |

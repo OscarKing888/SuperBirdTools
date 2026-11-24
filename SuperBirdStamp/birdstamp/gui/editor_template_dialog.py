@@ -64,6 +64,7 @@ from birdstamp.gui.color_editor import ColorEditor
 from birdstamp.gui.overlay_panel import OverlayPanel
 from birdstamp.gui.template_preview_format import preview_format_overridden, template_preview_settings
 from app_common.filterable_combo import FilterableComboBox as _FilterableComboBox
+from birdstamp.gui.font_picker import FontPicker
 from birdstamp.gui.overlay_edit import OverlaySession, EDIT_MODE_OVERLAY
 from birdstamp.overlays.model import with_document
 from birdstamp.render.text_effects import normalize_text_effects, TEXT_EFFECT_RANGES
@@ -91,7 +92,6 @@ ALIGN_OPTIONS_VERTICAL = editor_utils.ALIGN_OPTIONS_VERTICAL
 _get_template_context_field_options = editor_utils.get_template_context_field_options
 _DEFAULT_TEMPLATE_FONT_TYPE = editor_utils.DEFAULT_TEMPLATE_FONT_TYPE
 _normalize_template_font_type = editor_utils.normalize_template_font_type
-_template_font_choices = editor_utils.template_font_choices
 _configure_form_layout = editor_utils.configure_form_layout
 _configure_spinbox_minimum_width = editor_utils.configure_spinbox_minimum_width
 _normalize_template_banner_color = editor_utils.normalize_template_banner_color
@@ -451,8 +451,6 @@ class TemplateManagerDialog(QDialog):
         self.template_paths: dict[str, Path] = {}
         self.current_template_name: str | None = None
         self.current_payload: dict[str, Any] | None = None
-        self._field_font_all_choices: list[tuple[str, str]] = []
-        self._field_font_choices_loaded = False
         self._updating = False
 
         # 预览图源：优先使用 images/default.jpg 原图 + 真实 EXIF（与主界面一致）
@@ -960,18 +958,9 @@ class TemplateManagerDialog(QDialog):
             form.addRow(label, spin)
         self._set_field_effect_values(defaults)
 
-        self.field_font_combo = _FilterableComboBox()
-        self.field_font_combo.setMaxVisibleItems(24)
-        self.field_font_combo.setFilterPlaceholderText("过滤字体，如：微软雅黑 / PingFang / Arial")
-        self.field_font_combo.currentIndexChanged.connect(self._apply_field_changes)
-        self.field_font_combo.popupAboutToShow.connect(self._ensure_field_font_choices_loaded)
-        self.field_font_combo.setToolTip("首次展开时加载支持中文的字体列表")
+        self.field_font_combo = FontPicker()
+        self.field_font_combo.activated.connect(self._apply_field_changes)
         form.addRow("字体类型", self.field_font_combo)
-        # 首次展开下拉时再加载字体列表，避免打开模板管理对话框时卡顿
-        self._field_font_all_choices = []
-        self._rebuild_field_font_combo(
-            preferred_font_type=_DEFAULT_TEMPLATE_FONT_TYPE,
-        )
 
         self.field_font_size_spin = QSpinBox()
         self.field_font_size_spin.setRange(8, 300)
@@ -1338,59 +1327,6 @@ class TemplateManagerDialog(QDialog):
     # Font helpers
     # ------------------------------------------------------------------
 
-    def _field_font_combo_index_for_value(self, value: Any) -> int:
-        target = _normalize_template_font_type(value)
-        for idx in range(self.field_font_combo.count()):
-            data = _normalize_template_font_type(self.field_font_combo.itemData(idx))
-            if data == target:
-                return idx
-        return -1
-
-    def _ensure_field_font_choices_loaded(self) -> None:
-        """首次展开下拉时加载字体列表（仅显示支持中文的字体）。"""
-        if self._field_font_choices_loaded and self._field_font_all_choices:
-            return
-        self.field_font_combo.setEnabled(False)
-        try:
-            self._field_font_all_choices = list(
-                _template_font_choices(chinese_only=True, prefer_chinese_label=True)
-            )
-            self._field_font_choices_loaded = True
-        finally:
-            self.field_font_combo.setEnabled(True)
-        preferred = _normalize_template_font_type(
-            self.field_font_combo.currentData() if hasattr(self, "field_font_combo") else None
-        )
-        self._rebuild_field_font_combo(
-            preferred_font_type=preferred or _DEFAULT_TEMPLATE_FONT_TYPE,
-        )
-
-    def _rebuild_field_font_combo(self, *, preferred_font_type: Any) -> None:
-        choices = self._field_font_all_choices or [("自动(系统默认)", _DEFAULT_TEMPLATE_FONT_TYPE)]
-        target = _normalize_template_font_type(preferred_font_type)
-        self.field_font_combo.blockSignals(True)
-        try:
-            self.field_font_combo.clear()
-            for label, font_type in choices:
-                self.field_font_combo.addItem(label, font_type)
-
-            idx = self._field_font_combo_index_for_value(target)
-            if idx < 0 and target != _DEFAULT_TEMPLATE_FONT_TYPE:
-                self.field_font_combo.addItem(f"当前字体: {target}", target)
-                idx = self.field_font_combo.count() - 1
-            if idx < 0:
-                idx = 0 if self.field_font_combo.count() > 0 else -1
-            if idx >= 0:
-                self.field_font_combo.setCurrentIndex(idx)
-        finally:
-            self.field_font_combo.blockSignals(False)
-
-    def _set_field_font_combo_value(self, value: Any) -> None:
-        normalized = _normalize_template_font_type(value)
-        self._rebuild_field_font_combo(
-            preferred_font_type=normalized,
-        )
-
     # ------------------------------------------------------------------
     # Banner color
     # ------------------------------------------------------------------
@@ -1555,7 +1491,7 @@ class TemplateManagerDialog(QDialog):
                 self.field_x_spin.setValue(0.0)
                 self.field_y_spin.setValue(0.0)
                 self.field_color_editor.set_value("#FFFFFF")
-                self._set_field_font_combo_value(_DEFAULT_TEMPLATE_FONT_TYPE)
+                self.field_font_combo.set_font_type(_DEFAULT_TEMPLATE_FONT_TYPE)
                 self.field_font_size_spin.setValue(24)
                 self.field_style_combo.setCurrentText(STYLE_OPTIONS[0])
                 return
@@ -1573,7 +1509,7 @@ class TemplateManagerDialog(QDialog):
             self.field_x_spin.setValue(float(normalized["x_offset_pct"]))
             self.field_y_spin.setValue(float(normalized["y_offset_pct"]))
             self.field_color_editor.set_value(normalized["color"])
-            self._set_field_font_combo_value(normalized.get("font_type"))
+            self.field_font_combo.set_font_type(normalized.get("font_type"))
             self.field_font_size_spin.setValue(int(normalized["font_size"]))
             self.field_style_combo.setCurrentText(normalized["style"])
 

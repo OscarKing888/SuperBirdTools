@@ -45,8 +45,8 @@ from birdstamp.gui.editor_utils import (
     TEMPLATE_BANNER_TOP_PADDING_PX,
     safe_color,
     template_banner_fill_color,
-    template_font_path_from_type,
     normalize_template_banner_color,
+    normalize_template_font_type,
     sanitize_template_name,
 )
 
@@ -259,9 +259,7 @@ def _normalize_template_field(data: dict[str, Any], index: int) -> dict[str, Any
     style = str(data.get("style") or "normal").lower()
     if style not in STYLE_OPTIONS:
         style = STYLE_OPTIONS[0]
-    font_type = str(data.get("font_type") or "").strip()
-    if not font_type or font_type.lower() in {"auto", "default", "system", "none"}:
-        font_type = "auto"
+    font_type = normalize_template_font_type(data.get("font_type"))
     text_source = _normalize_template_text_source(data)
     data_source = text_source["type"]
     source_key = text_source["key"]
@@ -855,16 +853,16 @@ def _render_legacy_template_overlay(
         align_v = str(field.get("align_vertical") or "top").lower()
         x_offset = float(field.get("x_offset_pct") or 0.0) / 100.0
         y_offset = float(field.get("y_offset_pct") or 0.0) / 100.0
-        field_font_path = template_font_path_from_type(field.get("font_type"))
+        font_type = field["font_type"]
         scaled_size = max(1, int(round(font_size_base * font_scale)))
-        chosen_font = load_font(field_font_path, scaled_size)
+        chosen_font = load_font(font_type, scaled_size)
         chosen_x = 0
         chosen_y = 0
         chosen_rect = (0, 0, 1, 1)
         rendered_text = text
         # 放大倍率不能抬高避让下限；缩小时也不能被默认字号下限强行放大。
         for candidate_size in _iter_font_sizes_for_layout(scaled_size, minimum=min(scaled_size, minimum_font_size)):
-            font = load_font(field_font_path, candidate_size)
+            font = load_font(font_type, candidate_size)
             measured_text, text_box = _measure_text_with_fallback(draw, text, font=font)
             text_width = max(1, text_box[2] - text_box[0])
             text_height = max(1, text_box[3] - text_box[1])

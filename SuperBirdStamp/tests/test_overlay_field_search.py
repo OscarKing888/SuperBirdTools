@@ -38,8 +38,8 @@ def test_filter_and_keyboard_choice_commit_once_and_undo(panel, query):
     search, results = combo._filter_popup_filter, combo._filter_popup_list
     assert search.isVisible() and '搜索字段' in search.placeholderText()
     search.setText(query)
-    assert results.count() == 1
-    assert 'bird_species_pinyin' in results.item(0).text()
+    assert results.model().rowCount() == 1
+    assert 'bird_species_pinyin' in results.model().index(0, 0).data()
     assert panel.doc == before and not changes
     QTest.keyClick(search, Qt.Key.Key_Down)
     QTest.keyClick(results, Qt.Key.Key_Return)
@@ -59,11 +59,11 @@ def test_empty_clear_escape_and_reopen_do_not_modify_existing_layer(panel):
     combo.showPopup()
     search = combo._filter_popup_filter
     search.setText('不存在的元数据字段')
-    assert combo._filter_popup_list.item(0).text() == '无匹配结果'
+    assert combo._filter_popup.empty.isVisible() and combo._filter_popup.empty.text() == '无匹配结果'
     QTest.keyClick(search, Qt.Key.Key_Return)
     assert panel.doc == before
     search.clear()
-    assert combo._filter_popup_list.count() == combo.count()
+    assert combo._filter_popup_list.model().rowCount() == combo.count()
     QTest.keyClick(search, Qt.Key.Key_Escape)
     assert panel.doc == before and combo._filter_popup is None
     # 旧 popup 的延迟销毁不能清空新 popup 的引用。
@@ -100,8 +100,8 @@ def test_mouse_can_choose_first_field_after_custom_placeholder(panel):
     combo._filter_popup_filter.setText('bird_species_cn')
     results = combo._filter_popup_list
     _APP.processEvents()
-    item = results.item(0)
-    QTest.mouseClick(results.viewport(), Qt.MouseButton.LeftButton, pos=results.visualItemRect(item).center())
+    index = results.model().index(0, 0)
+    QTest.mouseClick(results.viewport(), Qt.MouseButton.LeftButton, pos=results.visualRect(index).center())
     assert panel.selected()['text_source'] == {'type': 'auto', 'key': 'bird_species_cn'}
 
 
@@ -151,7 +151,7 @@ def test_template_manager_popup_receives_native_keyboard_without_editing_field(t
         assert search.text() == 'iso'
         assert combo.currentText() == text_before
         assert panel.doc == before
-        assert combo._filter_popup_list.count() > 0
+        assert combo._filter_popup_list.model().rowCount() > 0
         QTest.keyClick(_APP.focusWindow(), Qt.Key.Key_Escape)
         assert combo._filter_popup is None
     finally:

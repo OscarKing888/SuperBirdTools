@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QFontDatabase, QGuiApplication, QImage, QPainter, QPen, QPixmap, QRawFont
+from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QAbstractSpinBox, QFormLayout, QLabel, QSizePolicy, QWidget
 
 from birdstamp.config import resolve_bundled_path
@@ -17,7 +16,6 @@ from birdstamp.gui.template_context import (
     build_template_context,
     get_template_context_field_options as _provider_field_options,
 )
-from birdstamp.render.typography import list_available_font_paths, load_font
 
 ALIGN_OPTIONS_VERTICAL = ("top", "center", "bottom")
 ALIGN_OPTIONS_HORIZONTAL = ("left", "center", "right")
@@ -38,32 +36,6 @@ PREVIEW_GRID_MODE_ITEMS = (
 )
 PREVIEW_GRID_MODE_COMBO_WIDTH = 180
 PREVIEW_GRID_LINE_WIDTH_COMBO_WIDTH = 96
-_CHINESE_FONT_NAME_ALIASES: tuple[tuple[str, str], ...] = (
-    ("microsoft yahei", "微软雅黑"),
-    ("msyh", "微软雅黑"),
-    ("simhei", "黑体"),
-    ("simsun", "宋体"),
-    ("nsimsun", "新宋体"),
-    ("fangsong", "仿宋"),
-    ("dengxian", "等线"),
-    ("pingfang", "苹方"),
-    ("hiragino sans", "冬青黑体"),
-    ("hiragino sans gb", "冬青黑体简体中文"),
-    ("hiragino mincho", "冬青明朝"),
-    ("songti sc", "宋体-简"),
-    ("songti", "宋体"),
-    ("heiti sc", "黑体-简"),
-    ("heiti", "黑体"),
-    ("kaiti sc", "楷体-简"),
-    ("stfangsong", "华文仿宋"),
-    ("stkaiti", "华文楷体"),
-    ("stsong", "华文宋体"),
-    ("source han sans", "思源黑体"),
-    ("source han serif", "思源宋体"),
-    ("noto sans cjk", "Noto Sans CJK"),
-    ("noto serif cjk", "Noto Serif CJK"),
-    ("sarasa", "更纱黑体"),
-)
 
 
 def safe_color(value: str, fallback: str) -> str:
@@ -178,143 +150,6 @@ def template_banner_fill_color(value: Any) -> str | None:
     return color
 
 
-def _contains_cjk_char(text: str) -> bool:
-    for ch in str(text or ""):
-        code = ord(ch)
-        if 0x3400 <= code <= 0x9FFF or 0xF900 <= code <= 0xFAFF:
-            return True
-    return False
-
-
-def _guess_chinese_font_name(families: list[str], font_path_text: str) -> str:
-    for family in families:
-        if _contains_cjk_char(family):
-            return family
-    path_name = ""
-    path_stem = ""
-    try:
-        p = Path(font_path_text)
-        path_name = p.name.lower()
-        path_stem = p.stem.lower()
-    except Exception:
-        pass
-    haystacks = [str(f or "").strip().lower() for f in families if str(f or "").strip()]
-    joined = " | ".join(haystacks + [path_name, path_stem])
-    for key, zh_name in _CHINESE_FONT_NAME_ALIASES:
-        if key in joined:
-            return zh_name
-    return ""
-
-
-def _is_unwanted_font_for_template_picker(*, label: str, font_path_text: str) -> bool:
-    haystack = f"{label} {font_path_text}".lower()
-    if "lastresort" in haystack:
-        return True
-    if "aqua kana" in haystack:
-        return True
-    if "fallback" in haystack and "cjk" in haystack:
-        return True
-    return False
-
-
-@lru_cache(maxsize=4096)
-def _font_metadata_from_path(font_path_text: str) -> dict[str, Any]:
-    path_text = str(font_path_text or "").strip()
-    if not path_text:
-        return {
-            "family_label": "",
-            "display_label_zh": "",
-            "supports_chinese": False,
-        }
-    try:
-        font_id = QFontDatabase.addApplicationFont(path_text)
-    except Exception:
-        return {
-            "family_label": "",
-            "display_label_zh": "",
-            "supports_chinese": False,
-        }
-    if font_id < 0:
-        return {
-            "family_label": "",
-            "display_label_zh": "",
-            "supports_chinese": False,
-        }
-    try:
-        names: list[str] = []
-        for family in QFontDatabase.applicationFontFamilies(font_id):
-            text = str(family or "").strip()
-            if text and text not in names:
-                names.append(text)
-        family_label = " / ".join(names[:2])
-        supports_chinese = False
-        raw_font_valid = False
-        try:
-            raw_font = QRawFont(path_text, 14)
-            raw_font_valid = raw_font.isValid()
-            if raw_font_valid:
-                supports_chinese = bool(
-                    raw_font.supportsCharacter("汉")
-                    or raw_font.supportsCharacter("鳥")
-                    or raw_font.supportsCharacter("测")
-                )
-        except Exception:
-            raw_font_valid = False
-        if not supports_chinese and not raw_font_valid:
-            for family in names:
-                try:
-                    systems = QFontDatabase.writingSystems(family)
-                except Exception:
-                    systems = []
-                if (
-                    QFontDatabase.WritingSystem.SimplifiedChinese in systems
-                    or QFontDatabase.WritingSystem.TraditionalChinese in systems
-                ):
-                    supports_chinese = True
-                    break
-        zh_name = _guess_chinese_font_name(names, path_text)
-        if zh_name and family_label and zh_name not in family_label:
-            display_label_zh = f"{zh_name} / {family_label}"
-        elif zh_name:
-            display_label_zh = zh_name
-        else:
-            display_label_zh = family_label
-        return {
-            "family_label": family_label,
-            "display_label_zh": display_label_zh,
-            "supports_chinese": supports_chinese,
-        }
-    except Exception:
-        return {
-            "family_label": "",
-            "display_label_zh": "",
-            "supports_chinese": False,
-        }
-    finally:
-        try:
-            QFontDatabase.removeApplicationFont(font_id)
-        except Exception:
-            pass
-
-
-@lru_cache(maxsize=4096)
-def font_family_label_from_path(font_path_text: str) -> str:
-    metadata = _font_metadata_from_path(font_path_text)
-    return str(metadata.get("family_label") or "")
-
-
-@lru_cache(maxsize=4096)
-def font_display_label_from_path(font_path_text: str) -> str:
-    metadata = _font_metadata_from_path(font_path_text)
-    return str(metadata.get("display_label_zh") or metadata.get("family_label") or "")
-
-
-@lru_cache(maxsize=4096)
-def font_supports_chinese_from_path(font_path_text: str) -> bool:
-    metadata = _font_metadata_from_path(font_path_text)
-    return bool(metadata.get("supports_chinese"))
-
-
 def normalize_template_font_type(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
@@ -323,51 +158,6 @@ def normalize_template_font_type(value: Any) -> str:
     if lowered in {"auto", "default", "system", "none"}:
         return DEFAULT_TEMPLATE_FONT_TYPE
     return text
-
-
-def template_font_path_from_type(value: Any) -> Path | None:
-    font_type = normalize_template_font_type(value)
-    if font_type == DEFAULT_TEMPLATE_FONT_TYPE:
-        return None
-    try:
-        candidate = Path(font_type).expanduser()
-    except Exception:
-        return None
-    try:
-        if candidate.exists() and candidate.is_file():
-            return candidate
-    except Exception:
-        return None
-    return None
-
-
-@lru_cache(maxsize=4)
-def template_font_choices(
-    *,
-    chinese_only: bool = False,
-    prefer_chinese_label: bool = False,
-) -> list[tuple[str, str]]:
-    choices: list[tuple[str, str]] = [("自动(系统默认)", DEFAULT_TEMPLATE_FONT_TYPE)]
-    font_entries: list[tuple[str, str]] = []
-    seen_paths: set[str] = set()
-    for font_path in list_available_font_paths():
-        key = str(font_path).strip()
-        if not key or key in seen_paths:
-            continue
-        seen_paths.add(key)
-        if chinese_only and not font_supports_chinese_from_path(key):
-            continue
-        family_label = font_display_label_from_path(key) if prefer_chinese_label else font_family_label_from_path(key)
-        if chinese_only and _is_unwanted_font_for_template_picker(label=family_label, font_path_text=key):
-            continue
-        if family_label:
-            label = f"{family_label} ({font_path.name})"
-        else:
-            label = f"{font_path.stem} ({font_path.name})"
-        font_entries.append((label, key))
-    font_entries.sort(key=lambda item: item[0].lower())
-    choices.extend(font_entries)
-    return choices
 
 
 def path_key(path: Path) -> str:
