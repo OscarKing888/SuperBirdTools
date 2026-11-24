@@ -6405,3 +6405,7 @@ def launch_gui(
     QTimer.singleShot(0, _run_startup_tasks)
     exit_code = app.exec()
     _log.info("qt event loop exited code=%s window_visible=%s", exit_code, window.isVisible())
+    # Release the widget tree and pending Qt sockets while QApplication and
+    # the Python callbacks connected to the window are still alive.
+    window.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
