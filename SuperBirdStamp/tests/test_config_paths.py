@@ -127,3 +127,29 @@ def test_resolve_bundled_path_keeps_meipass_when_resource_exists(tmp_path, monke
     assert config.resolve_bundled_path("config", "templates", "default.json") == default_template.resolve(
         strict=False
     )
+
+
+def test_windows_suite_prefers_stamp_resources_and_reuses_shared_assets(tmp_path, monkeypatch):
+    from birdstamp.export_stage import core
+
+    suite = tmp_path / "SuperBirdTools"
+    runtime = suite / "_internal"
+    private = runtime / "SuperBirdStamp"
+    for path in (runtime / "about.cfg", private / "about.cfg", private / "config/templates/default.json",
+                 runtime / "models/yolo11n.pt", runtime / "imageio_ffmpeg/binaries/ffmpeg-test.exe"):
+        _write_json(path)
+    monkeypatch.setattr(config.sys, "platform", "win32")
+    monkeypatch.setattr(config.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(config.sys, "_MEIPASS", str(runtime), raising=False)
+    monkeypatch.setattr(config.sys, "executable", str(suite / "SuperBirdStamp.exe"))
+    monkeypatch.setattr(core, "get_user_data_dir", lambda: tmp_path / "user")
+    monkeypatch.delenv(core.FFMPEG_ENV_VAR, raising=False)
+
+    assert config.get_app_resource_dir() == private
+    assert config.resolve_bundled_path("about.cfg") == private / "about.cfg"
+    assert config.resolve_bundled_path("models", "yolo11n.pt") == runtime / "models/yolo11n.pt"
+    assert core.find_ffmpeg_executable() == runtime / "imageio_ffmpeg/binaries/ffmpeg-test.exe"
+    _write_json(private / "models/yolo11n.pt")
+    _write_json(private / "tools/ffmpeg/windows/ffmpeg.exe")
+    assert config.resolve_bundled_path("models", "yolo11n.pt") == private / "models/yolo11n.pt"
+    assert core.find_ffmpeg_executable() == private / "tools/ffmpeg/windows/ffmpeg.exe"

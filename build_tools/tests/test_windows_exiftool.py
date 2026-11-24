@@ -1,4 +1,4 @@
-"""Exercise staging, MERGE runtime paths, and real exported metadata."""
+"""Exercise suite staging, runtime paths, and real exported metadata."""
 from pathlib import Path
 import runpy
 import sys
@@ -11,23 +11,28 @@ from build_tools import stage_windows_exiftool as staging
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_staging_keeps_complete_tool_in_both_apps(tmp_path, monkeypatch):
+def make_suite(dist):
+    suite = dist / "SuperBirdTools"
+    suite.mkdir(parents=True)
+    for app in ("SuperViewer", "SuperBirdStamp"):
+        (suite / f"{app}.exe").touch()
+    return suite
+
+
+def test_staging_keeps_one_complete_tool_for_both_apps(tmp_path, monkeypatch):
     source = tmp_path / "source"
     (source / "exiftool_files/lib/Image").mkdir(parents=True)
     (source / "exiftool.exe").write_bytes(b"launcher")
     (source / "exiftool_files/lib/Image/ExifTool.pm").write_bytes(b"library")
     dist = tmp_path / "dist with spaces"
-    for app in staging.APPS:
-        (dist / app).mkdir(parents=True)
-        (dist / app / f"{app}.exe").touch()
+    suite = make_suite(dist)
     checked = []
     monkeypatch.setattr(staging, "check_exiftool", lambda p: checked.append(p) or "13.49")
     staging.stage_exiftool(source, dist)
-    for app in staging.APPS:
-        target = dist / app / "_internal" / staging.RELATIVE_TOOL
-        assert (target / "exiftool.exe").read_bytes() == b"launcher"
-        assert (target / "exiftool_files/lib/Image/ExifTool.pm").read_bytes() == b"library"
-        assert target in checked
+    target = suite / "_internal" / staging.RELATIVE_TOOL
+    assert list(dist.rglob("exiftool.exe")) == [target / "exiftool.exe"]
+    assert (target / "exiftool_files/lib/Image/ExifTool.pm").read_bytes() == b"library"
+    assert checked == [source, target]
 
 
 @pytest.mark.parametrize("override", [None, "EXIFTOOL_EXE", "EXIFTOOL_PATH"])
@@ -57,11 +62,9 @@ def test_runtime_hook_uses_installed_tool_with_temporary_meipass(tmp_path, monke
 @pytest.mark.skipif(sys.platform != "win32", reason="bundled Windows executable")
 def test_staged_exiftool_exports_chinese_metadata(tmp_path, monkeypatch):
     dist = tmp_path / "dist"
-    for app in staging.APPS:
-        (dist / app).mkdir(parents=True)
-        (dist / app / f"{app}.exe").touch()
+    suite = make_suite(dist)
     staging.stage_exiftool(ROOT / staging.RELATIVE_TOOL, dist)
-    executable = dist / "SuperBirdStamp/_internal" / staging.RELATIVE_TOOL / "exiftool.exe"
+    executable = suite / "_internal" / staging.RELATIVE_TOOL / "exiftool.exe"
     monkeypatch.setenv("EXIFTOOL_EXE", str(executable))
     from birdstamp.runtime_diagnostics import check_export
     assert check_export(tmp_path)["jpeg_png_export"] == "ok"

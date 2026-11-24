@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from SuperBirdUpdater.common import UpdateError, hash_file
+from SuperBirdUpdater.common import WINDOWS_APP_DIR, UpdateError, hash_file
 from SuperBirdUpdater.manifest import MAX_ASSET_SIZE, load
 
 
@@ -27,8 +27,9 @@ def validate_release(directory: Path) -> None:
         version = manifest.get("release_version", manifest["version"])
         suffix = ""
         if manifest["platform"] == "windows":
-            cuda_dll = "SuperViewer/_internal/torch/lib/torch_cuda.dll"
-            suffix = "-cuda" if any(entry["path"] == cuda_dll for entry in manifest["files"]) else "-cpu"
+            cuda_paths = {f"{directory}/_internal/torch/lib/torch_cuda.dll"
+                          for directory in (WINDOWS_APP_DIR, "SuperViewer")}
+            suffix = "-cuda" if any(entry["path"] in cuda_paths for entry in manifest["files"]) else "-cpu"
         package = directory / f"SuperBirdTools-{version}-{manifest['platform']}-{manifest['arch']}{suffix}.zip"
         if not package.is_file():
             raise UpdateError(f"缺少首次安装包: {package.name}")

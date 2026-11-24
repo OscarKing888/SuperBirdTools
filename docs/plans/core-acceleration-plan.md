@@ -471,7 +471,7 @@ def to_qimage(buf: PixelBuffer) -> "QImage":  # 仅工作线程调用；一次�
 
 | 检查项 | Windows x64（merged spec）| macOS arm64（build_all.sh + dedupe）|
 | --- | --- | --- |
-| 扩展文件已收集 | `dist/SuperViewer/_internal/…/sbt_imaging*.pyd`；MERGE 之后 BirdStamp 能引用到 | 两个 `.app/Contents/Frameworks` 或 `Resources` 中都有 `.so`；dedupe 之后仍可加载 |
+| 扩展文件已收集 | 两个主程序均能加载 `dist/SuperBirdTools/_internal/…/sbt_imaging*.pyd` | 两个 `.app/Contents/Frameworks` 或 `Resources` 中都有 `.so`；dedupe 之后仍可加载 |
 | 运行库与搜索路径 | MSVC 运行库：静态链接 `/MT`，或确认与 PyQt6/Torch 使用的 `vcruntime140` 共存（参考 `pyinstaller_bootstrap` 已有的 MSVC 冲突经验）| `otool -L` 无 `/usr/local`/Homebrew 绝对路径；`@rpath`/`@loader_path` 正确 |
 | UPX | 已是 `upx=False` | `SuperViewer_mac.spec` 为 `upx=True`：必须 `upx_exclude` 扩展，或确认构建机没有 upx；对扩展做 `codesign --verify` 检查（ad-hoc 签名在 arm64 上是必需的）|
 | 启动 smoke | 两款应用启动，`[imaging.backend]` 日志正确 | 同左 |

@@ -8,6 +8,7 @@ import platform
 import tempfile
 
 APPS = ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater")
+WINDOWS_APP_DIR = "SuperBirdTools"
 INSTALLED_MANIFEST = "installed-update.json"
 CONFIG_NAME = "update_config.json"
 BLOCK_SIZE = 1024 * 1024
@@ -31,6 +32,8 @@ def architecture() -> str:
 
 
 def component_names(target: str) -> tuple[str, ...]:
+    if target == "windows":
+        return WINDOWS_APP_DIR, "SuperBirdUpdater"
     return tuple(f"{app}.app" if target == "macos" else app for app in APPS)
 
 
@@ -40,7 +43,19 @@ def executable(root: Path, app: str, target: str | None = None) -> Path:
     target = target or platform_id()
     if target == "macos":
         return root / f"{app}.app" / "Contents" / "MacOS" / app
-    return root / app / (f"{app}.exe" if target == "windows" else app)
+    if target == "windows":
+        directory = WINDOWS_APP_DIR if app in APPS[:2] else app
+        return root / directory / f"{app}.exe"
+    return root / app / app
+
+
+def installed_executable(root: Path, app: str) -> Path:
+    program = executable(root, app)
+    if platform_id() == "windows" and app in APPS[:2] and not program.is_file():
+        legacy = root / app / f"{app}.exe"
+        if legacy.is_file():
+            return legacy
+    return program
 
 
 def suite_root(program: Path) -> Path:

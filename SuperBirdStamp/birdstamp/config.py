@@ -16,6 +16,7 @@ _RESOURCE_ROOT_SENTINELS: tuple[tuple[str, ...], ...] = (
     ("config", "templates", "default.json"),
     ("config", "template_context_routes.json"),
     ("images", "default.jpg"),
+    ("scripts_dev", "install_ffmpeg_tool.py"),
 )
 
 
@@ -68,6 +69,8 @@ def _iter_app_resource_dirs() -> list[Path]:
 
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
+        if sys.platform == "win32":
+            raw_candidates.append(Path(meipass) / "SuperBirdStamp")
         raw_candidates.append(Path(meipass))
 
     if sys.platform == "darwin":
@@ -103,7 +106,7 @@ def get_app_resource_dir() -> Path:
     """返回打包资源根目录。
 
     开发环境下返回工程根目录；
-    Windows onedir 优先返回 ``_internal``；
+    Windows 套件优先返回 ``_internal/SuperBirdStamp``，单应用使用 ``_internal``；
     macOS .app 优先返回 ``Contents/Resources``。
     """
     candidates = _iter_app_resource_dirs()

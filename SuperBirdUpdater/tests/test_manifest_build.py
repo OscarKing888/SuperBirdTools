@@ -58,6 +58,29 @@ def test_order_is_numeric_not_hash_sorting(versions):
         newer(current, {**candidate, "arch": "arm64"})
 
 
+def test_legacy_windows_manifest_and_relaunch_paths(versions, monkeypatch):
+    from SuperBirdUpdater import common
+
+    root, _, _, current, _ = versions
+    legacy = copy.deepcopy(current)
+    legacy["platform"] = "windows"
+    for app in common.APPS:
+        path = f"{app}/{app}"
+        entry = next(e for e in legacy["files"] if e["path"] == path)
+        entry["path"] += ".exe"
+        (root / path).rename(root / entry["path"])
+    assert validate(legacy) is legacy
+    monkeypatch.setattr(common, "platform_id", lambda: "windows")
+    assert common.installed_executable(root, "SuperBirdStamp") == root / "SuperBirdStamp/SuperBirdStamp.exe"
+    shared = root / "SuperBirdTools/SuperBirdStamp.exe"
+    shared.parent.mkdir()
+    shared.touch()
+    assert common.installed_executable(root, "SuperBirdStamp") == shared
+    legacy["files"].append({"path": "SuperBirdTools", "kind": "directory", "mode": 0o755})
+    with pytest.raises(UpdateError):
+        validate(legacy)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="requires unprivileged symlinks")
 def test_links_modes_and_package(versions, tmp_path):
     _, root, _, _, _ = versions
@@ -133,7 +156,7 @@ def test_release_validation_checks_full_package_names_and_matching_prefixes(tmp_
             entry.parent.mkdir(parents=True, exist_ok=True)
             entry.write_bytes(b"test executable")
         if platform == "windows":
-            library = root / "SuperViewer/_internal/torch/lib/torch_cpu.dll"
+            library = root / "SuperBirdTools/_internal/torch/lib/torch_cpu.dll"
             library.parent.mkdir(parents=True)
             library.write_bytes(b"CPU runtime")
             if cuda:

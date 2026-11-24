@@ -380,7 +380,7 @@ GUI 测试必须在构造窗口前将 `birdstamp.config.get_user_data_dir` patch
 
 两个应用的 [`entry.py`](../entry.py) 均提供 `--check-exiftool [--output 报告.json]`，根 [`exiftool_diagnostics.py`](../../exiftool_diagnostics.py) 在主窗口、工作区恢复及更新登记前核验真实 ExifTool 解析路径。macOS 必须命中模块内的工具，打包态还核对其真实路径位于当前 `.app`；系统安装、环境覆盖和包外符号链接不能掩盖缺失组件。诊断全程使用临时 HOME 和系统 PATH 并清除 PERL 环境变量（结束恢复），库树每个真实文件均须留在同一 ExifTool 目录；保留 EXIFTOOL_EXE/PATH 覆盖，以便明确拒绝外部回退。BirdStamp 复用 [`runtime_diagnostics.check_export()`](../birdstamp/runtime_diagnostics.py) 在临时目录验证 JPEG/PNG 实际导出、中文 EXIF 和自定义侧车 XMP，保持原图与侧车不变并关闭 stay-open 进程。完整 `--check-runtime` 在 macOS 打包态同样执行路径核验，防止本机 Homebrew 造成假阳性；两项诊断均不加载用户工作区。
 
-Windows 合并构建由 [`stage_windows_exiftool.py`](../../build_tools/stage_windows_exiftool.py) 在发布清单生成前为两个应用各复制完整 ExifTool（含 `exiftool_files`），并检查安装副本的版本；失败即停止打包。[`pyi_rthook_cwd.py`](../scripts_dev/pyi_rthook_cwd.py) 优先配置 BirdStamp 安装目录中的副本，避免依赖 MERGE 的临时解压路径，并保留显式 `EXIFTOOL_EXE` / `EXIFTOOL_PATH` 覆盖。`SuperBirdStamp.exe --check-runtime --output <报告.json>` 在临时目录验证中文 EXIF、侧车自定义 XMP 的 JPEG/PNG 实际导出与 CPU 模型推理，不加载用户工作区；加 `--export-only` 可独立检查 ExifTool 导出，不加载模型。
+Windows 合并构建将两个 EXE 放入 `SuperBirdTools/`。[`stage_windows_exiftool.py`](../../build_tools/stage_windows_exiftool.py) 在共享的 `_internal/` 中部署一份完整 ExifTool 并核对版本。[`pyi_rthook_cwd.py`](../scripts_dev/pyi_rthook_cwd.py) 用 [`get_app_resource_dir()`](../birdstamp/config.py) 定位 BirdStamp 的私有资源目录，并保留显式 `EXIFTOOL_EXE` / `EXIFTOOL_PATH` 覆盖。`SuperBirdStamp.exe --check-runtime --output <报告.json>` 在临时目录验证中文元数据的 JPEG/PNG 导出与 CPU 模型推理。`--export-only` 可单独检查元数据导出。
 
 [`entry.py`](../entry.py) 在业务模块导入前进行 `SuperBirdUpdater.runtime.admit_startup()` 登记。`launch_gui()` 在窗口显示后接入更新菜单、后台检查及独立 IPC；图片/GIF、序列和视频导出中的实例拒绝更新退出。通过准备检查后冻结窗口输入，再调用原 `closeEvent`，保留工作区保存及线程/ExifTool 清理语义。
 

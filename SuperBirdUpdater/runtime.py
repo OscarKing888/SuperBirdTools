@@ -16,7 +16,7 @@ import time
 import uuid
 
 from .common import (APPS, CONFIG_NAME, INSTALLED_MANIFEST, UpdateError, atomic_json,
-                     executable, platform_id, read_json, suite_root)
+                     executable, installed_executable, platform_id, read_json, suite_root)
 from .install import journal_path, recover, state_dir
 from .locking import FileLock
 
@@ -199,7 +199,7 @@ def wait_and_relaunch(root: Path, app: str, arguments: list[str] | None = None) 
             recover(root)
     finally:
         with_lock.close()
-    launch_process([str(executable(root, app)), *(arguments or [])], cwd=root)
+    launch_process([str(installed_executable(root, app)), *(arguments or [])], cwd=root)
 
 
 def retire_helper(root: Path) -> None:

@@ -163,8 +163,8 @@ jobs:
         shell: pwsh
         run: |
           $expected = @(
-            "dist/SuperViewer/SuperViewer.exe",
-            "dist/SuperBirdStamp/SuperBirdStamp.exe",
+            "dist/SuperBirdTools/SuperViewer.exe",
+            "dist/SuperBirdTools/SuperBirdStamp.exe",
             "dist/SuperBirdUpdater/SuperBirdUpdater.exe"
           )
           foreach ($path in $expected) {
@@ -172,13 +172,13 @@ jobs:
               throw "Missing build output: $path"
             }
           }
-          .\.venv\Scripts\python.exe build_tools/download_models.py yolo11n.pt yolo11l-seg.pt sam2.1_b.pt --no-denoise --check-only --dest dist/SuperViewer/_internal/models
+          .\.venv\Scripts\python.exe build_tools/download_models.py yolo11n.pt yolo11l-seg.pt sam2.1_b.pt --no-denoise --check-only --dest dist/SuperBirdTools/_internal/models
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv\Scripts\python.exe build_tools/download_denoise_model.py --check-only --dest dist/SuperViewer/_internal/models/denoise/NAFNet-SIDD-width64.pth
+          .\.venv\Scripts\python.exe build_tools/download_denoise_model.py --check-only --dest dist/SuperBirdTools/_internal/models/denoise/NAFNet-SIDD-width64.pth
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SUPERBIRD_DENOISE_MODEL_DIR = ""
           $denoiseReport = Join-Path $env:RUNNER_TEMP "denoise-windows.json"
-          $probe = Start-Process -FilePath "dist/SuperViewer/SuperViewer.exe" `
+          $probe = Start-Process -FilePath "dist/SuperBirdTools/SuperViewer.exe" `
             -ArgumentList @("--check-denoise", "--device", "cpu", "--output", "`"$denoiseReport`"") `
             -Wait -PassThru
           if ($probe.ExitCode -ne 0) { throw "Packaged NAFNet inference failed: $($probe.ExitCode)" }
@@ -186,12 +186,19 @@ jobs:
           if (-not $denoise.ok) { throw "Packaged NAFNet inference failed: $($denoise.error)" }
           Get-Content -LiteralPath $denoiseReport
           $editReport = Join-Path $env:RUNNER_TEMP "photo-edit-windows.json"
-          $editProbe = Start-Process -FilePath "dist/SuperViewer/SuperViewer.exe" `
+          $editProbe = Start-Process -FilePath "dist/SuperBirdTools/SuperViewer.exe" `
             -ArgumentList @("--check-photo-edit", "--output", "`"$editReport`"") `
             -WindowStyle Hidden -Wait -PassThru
           if ($editProbe.ExitCode -ne 0) { throw "Packaged photo editor failed: $($editProbe.ExitCode)" }
           $edit = Get-Content -LiteralPath $editReport -Raw | ConvertFrom-Json
           if (-not $edit.ok) { throw "Packaged photo editor failed: $($edit.error)" }
+          $stampReport = Join-Path $env:RUNNER_TEMP "birdstamp-windows.json"
+          $stamp = Start-Process -FilePath "dist/SuperBirdTools/SuperBirdStamp.exe" `
+            -ArgumentList @("--check-runtime", "--output", "`"$stampReport`"") `
+            -WindowStyle Hidden -Wait -PassThru
+          if ($stamp.ExitCode -ne 0) { throw "Packaged BirdStamp failed: $($stamp.ExitCode)" }
+          $runtime = Get-Content -LiteralPath $stampReport -Raw | ConvertFrom-Json
+          if ($runtime.cpu_inference -ne "ok" -or $runtime.jpeg_png_export -ne "ok") { throw "BirdStamp runtime check failed" }
           & "dist/SuperBirdUpdater/SuperBirdUpdater.exe" --diagnose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv\Scripts\python.exe build_tools/package_release.py --platform windows --arch x86_64

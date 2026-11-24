@@ -4,7 +4,7 @@
 
 ## 安装与使用
 
-首次手动解压完整 `SuperBirdTools-<major>.<minor>.<commit前8位>-<platform>-<arch>.zip`。三个组件必须同处一个当前用户可写的目录：Windows 是 `SuperViewer/`、`SuperBirdStamp/`、`SuperBirdUpdater/`，macOS 是三个同名 `.app`；目录根还必须包含 `installed-update.json` 和 `update_config.json`。不要只移动一个 app，也不要在挂载的只读镜像内更新。
+首次安装或从 Windows 旧双目录版升级时，把完整 ZIP 解压到一个新的可写目录。Windows 的两个主程序位于 `SuperBirdTools/`，独立更新器位于同级的 `SuperBirdUpdater/`。macOS 保留三个应用各自的 `.app`。使用增量更新的本地发行包还会在套件根目录提供 `installed-update.json` 和 `update_config.json`。
 
 两个主应用出窗后延迟五秒检查；同一安装目录只运行一个更新器，自动检查默认间隔一小时。菜单「更新 → 检查更新」可立即检查。源码启动和独立单应用包默认不会替换代码。更新器下载时不关闭应用；安装前所有实例必须先同意正常退出。图片/GIF/视频导出期间暂停安装，用户完成任务后可在更新器点击重试。
 
