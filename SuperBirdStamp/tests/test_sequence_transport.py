@@ -81,7 +81,7 @@ def test_native_tabs_and_filmstrip_real_selection(window, monkeypatch):
     transport.strip.setCurrentRow(1)
     assert window.current_path == paths[1]
     assert window.photo_list.currentItem() is window._find_photo_item_by_path(paths[1])
-    assert transport.position.text() == '2 / 2'
+    assert transport.position.text() == '照片 2 / 2'
     assert window.preview_label.canvas._source_pixmap is not None
     assert path_key(paths[1]) not in window._sequence_frames  # 首帧立即来自小预览。
     wait_until(lambda: path_key(paths[1]) in window._sequence_frames and window._sequence_worker is None)

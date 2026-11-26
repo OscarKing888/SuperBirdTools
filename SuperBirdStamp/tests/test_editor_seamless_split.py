@@ -392,7 +392,7 @@ def test_rendered_geometry_small_window_font_theme(window, tmp_path, dark, large
         directory = Path(folder)
         directory.mkdir(parents=True, exist_ok=True)
     if xhs:
-        window.left_scroll.ensureWidgetVisible(split.ratio_hint)
+        window.inspector_scroll.ensureWidgetVisible(split.ratio_hint)
         _APP.processEvents()
         if folder:
             window.grab().save(str(directory / ('xhs-settings-dark.png' if dark else 'xhs-settings-light.png')))
@@ -403,7 +403,7 @@ def test_rendered_geometry_small_window_font_theme(window, tmp_path, dark, large
                                                      QStyle.SubControl.SC_ComboBoxEditField, split.ratio)
         assert text_rect.width() >= split.ratio.fontMetrics().horizontalAdvance(split.ratio.currentText())
         assert split.ratio_hint.height() >= split.ratio_hint.heightForWidth(split.ratio_hint.width())
-    window.left_scroll.verticalScrollBar().setValue(window.left_scroll.verticalScrollBar().maximum())
+    window.inspector_scroll.verticalScrollBar().setValue(window.inspector_scroll.verticalScrollBar().maximum())
     _APP.processEvents()
     assert window.rect().contains(split.export_button.mapTo(window, split.export_button.rect().bottomRight()))
     assert window.rect().contains(split.export_current_button.mapTo(window, split.export_current_button.rect().bottomRight()))
@@ -628,14 +628,31 @@ def test_batch_cancel_reports_retained_results(window, tmp_path, monkeypatch):
 
 
 
-def test_export_menu_routes_current_slice_and_all_photos(window, monkeypatch):
+def test_export_menu_routes_current_slice_and_all_photos(window, monkeypatch, tmp_path):
+    from test_sequence_transport import populate
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QFileDialog
+    paths = [source(tmp_path, f'连拍{i}.png') for i in range(12)]
+    populate(window, paths)
     split = window.seamless_split
-    window.export_tabs.setCurrentWidget(split.page)
+    window.show()
+    window.mode_bar.setCurrentIndex(3)
+    split.set_source(paths[0])
+    ready(split)
+    assert '共 36 片' in window.export_action_bar.scope.text()
+    assert not window.action_export_current.isEnabled()
+    split.single.setChecked(True)
+    split.move_page(1)
     calls = []
-    monkeypatch.setattr(split, 'pick_export', lambda *, current=False: calls.append(current))
-    window.action_export_current.trigger()
-    window.action_export_all.trigger()
-    assert calls == [True, False]
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *_: str(tmp_path))
+    monkeypatch.setattr(split, 'start_export', lambda *args, **kwargs: calls.append(kwargs.get('page_index')))
+    window.activateWindow()
+    _APP.processEvents()
+    for modifiers in (Qt.KeyboardModifier.ControlModifier,
+                      Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+        QTest.keyClick(window, Qt.Key.Key_E, modifiers)
+    assert calls == [1, None]
 
 
 def test_phone_preset_dimensions_workspace_and_manual_override(window, tmp_path):
@@ -705,7 +722,7 @@ def test_rendered_geometry_phone_preset(window, tmp_path, dark):
     assert split.resolution.currentData() == 'iphone_14_pro_max'
     window._photos_section.set_expanded(False)
     _APP.processEvents()
-    window.left_scroll.ensureWidgetVisible(split.resolution_hint)
+    window.inspector_scroll.ensureWidgetVisible(split.resolution_hint)
     _APP.processEvents()
     option = QStyleOptionComboBox()
     split.resolution.initStyleOption(option)

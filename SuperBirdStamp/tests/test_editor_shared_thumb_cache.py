@@ -155,6 +155,7 @@ def test_corrupt_shared_cache_falls_back_and_rebuilds(tmp_path, monkeypatch):
 
 def test_reads_viewer_local_fallback_without_shared_scope(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "viewer_local"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "viewer_local"))
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "birdstamp_local")
     path = _source(tmp_path / "photos")
     viewer_path = Path(_thumb_disk_cache_path(

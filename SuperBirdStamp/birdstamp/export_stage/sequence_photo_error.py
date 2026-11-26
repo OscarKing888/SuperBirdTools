@@ -6,17 +6,21 @@ from .video_export_cancelled_error import VideoExportCancelledError
 
 
 class SequencePhotoError(ValueError):
-    def __init__(self, source_path, message):
+    def __init__(self, source_path, message, *, reference_path=None, failed_path=None, stage=''):
         self.source_path = Path(source_path)
+        # source_path marks the end of the valid prefix; a bridge can fail on a different photo.
+        self.failed_path = Path(failed_path) if failed_path is not None else self.source_path
+        self.reference_path = Path(reference_path) if reference_path is not None else None
+        self.stage = stage
         self.message = str(message)
         super().__init__(f'{self.source_path.name}：{self.message}')
 
 
 @contextmanager
-def sequence_photo_errors(path):
+def sequence_photo_errors(path, *, reference_path=None, stage=''):
     try:
         yield
     except (SequencePhotoError, VideoExportCancelledError):
         raise
     except Exception as exc:
-        raise SequencePhotoError(path, str(exc)) from exc
+        raise SequencePhotoError(path, str(exc), reference_path=reference_path, stage=stage) from exc

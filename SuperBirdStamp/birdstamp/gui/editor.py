@@ -61,7 +61,8 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
-    QSplitter,
+    QStackedWidget,
+    QTabBar,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -72,7 +73,6 @@ from PyQt6.QtWidgets import (
 
 from app_common.toggle_button import ToggleToolButton
 from app_common.about_dialog import load_about_info, load_about_images, show_about_dialog
-from app_common.app_info_bar import AppInfoBar
 from app_common.exif_io import PhotoMetaDataReportDB, close_exiftool_process, shutdown_exiftool_process
 from app_common.file_utils import is_apple_double_metadata_file
 from app_common.file_browser._work_pool import BrowserWorkPool
@@ -730,6 +730,7 @@ class BirdStampEditorWindow(
         self._preview_decode_worker = None
         self._preview_decode_pending: tuple[int, Path] | None = None
         self._preview_decode_token = 0
+        self._preview_decode_error = None
         self._preview_decode_shutdown = False
         self._preview_action_pool = BrowserWorkPool(4, metadata_workers=2, analysis_workers=1)
         self._preview_action_pool.set_thumbnail_mode(False)
@@ -779,7 +780,9 @@ class BirdStampEditorWindow(
         self._photo_input_discovery_workers: list[_PhotoInputDiscoveryWorker] = []
         self._pending_photo_input_discovery_workers: list[_PhotoInputDiscoveryWorker] = []
         self._photo_input_discovery_import_options: dict[int, dict[str, Any]] = {}
-        self._receive_progress_reset_token: int = 0
+        self._receive_progress_hide_timer = QTimer(self)
+        self._receive_progress_hide_timer.setSingleShot(True)
+        self._receive_progress_hide_timer.timeout.connect(self._hide_receive_progress_if_idle)
         self._pending_preview_fit_reset: bool = False
         self._pending_startup_workspace_restore: bool = False
         self._pending_workspace_current_item: QTreeWidgetItem | None = None
@@ -792,10 +795,15 @@ class BirdStampEditorWindow(
         self._pending_video_export_dirty_keys: set[str] = set()
         self._pending_video_export_summary = ""
         self._image_export_progress_token: int = 0
+        self._image_export_hide_timer = QTimer(self)
+        self._image_export_hide_timer.setSingleShot(True)
+        self._image_export_hide_timer.timeout.connect(self._reset_image_export_progress)
         self._image_export_active_worker_count: int = 0
         self._image_export_last_output_dir: Path | None = self._load_image_export_last_output_dir()
         self._batch_export_last_output_dir: Path | None = self._load_batch_export_last_output_dir()
         self._video_export_last_output_dir: Path | None = self._load_video_export_last_output_dir()
+        self._dejitter_export_last_output_dir = self._load_remembered_output_dir('last_dejitter_output_dir')
+        self._collage_export_last_output_dir = self._load_remembered_output_dir('last_collage_output_dir')
         self._workspace_path: Path | None = None
         # 占位图路径标记：非 None 时表示当前预览的是默认占位图而非用户照片
         self.placeholder_path: Path | None = None
@@ -821,6 +829,7 @@ class BirdStampEditorWindow(
         self._apply_image_export_preferences_from_state()
         self._last_global_export_settings = self._current_global_export_settings()
         self._setup_shortcuts()
+        self.export_action_bar.sync_shortcuts()
         self._setup_menu_bar()
         self._apply_system_adaptive_style()
         self._reload_template_combo(preferred="default")
@@ -1100,65 +1109,85 @@ class BirdStampEditorWindow(
     def _setup_ui(self) -> None:
         root = QWidget()
         self.setCentralWidget(root)
-        root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(10, 10, 10, 10)
+        from .editor_compact_panels import ExportActionBar
+        from .editor_workspace_layout import EditorWorkspaceSplitter
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        root_layout.addWidget(splitter)
-
-        left_scroll = QScrollArea()
-        self.left_scroll = left_scroll
-        left_scroll.setObjectName("EditorLeftScrollArea")
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-        left_panel = QWidget()
-        left_panel.setObjectName("EditorLeftPanel")
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(8, 8, 8, 8)
-        left_layout.setSpacing(10)
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(8, 4, 8, 4)
+        root_layout.setSpacing(4)
+        header = QHBoxLayout()
+        root_layout.addLayout(header)
+        photos = QWidget()
+        photos.setMinimumWidth(164)
+        left_layout = QVBoxLayout(photos)
+        left_layout.setContentsMargins(0, 0, 0, 0)
         self._left_panel_layout = left_layout
 
         _window_icon_path, _info_bar_icon_path = _app_icon_paths()
         _app_icon = QIcon(str(_window_icon_path))
         if not _app_icon.isNull():
             self.setWindowIcon(_app_icon)
-        self._info_bar = AppInfoBar(
-            self,
-            title=_birdstamp_product_name(self._about_info),
-            subtitle=_birdstamp_app_subtitle(self._about_info),
-            icon_path=str(_info_bar_icon_path) if _info_bar_icon_path.exists() else None,
-            on_about_clicked=self._show_about_dialog,
-        )
-        left_layout.addWidget(self._info_bar)
-
+        brand = QToolButton()
+        brand.setText(_birdstamp_product_name(self._about_info))
+        brand.setIcon(QIcon(str(_info_bar_icon_path)))
+        brand.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        brand.setAutoRaise(True)
+        brand.setAccessibleName("关于 SuperBirdStamp")
+        brand.setToolTip(_birdstamp_app_subtitle(self._about_info))
+        brand.clicked.connect(self._show_about_dialog)
+        header.addWidget(brand)
+        header.addStretch()
         self._setup_ui_photos_list(left_layout)
-        self._setup_ui_template_output_actions(left_layout)
-        left_scroll.setWidget(left_panel)
 
-        right_panel = self._setup_ui_preview_panel()
-
-        from .editor_compact_panels import ExportActionBar
-        left_container = QWidget()
-        left_container_layout = QVBoxLayout(left_container)
-        left_container_layout.setContentsMargins(0, 0, 0, 0)
-        left_container_layout.addWidget(left_scroll, 1)
+        inspector = QWidget()
+        inspector_layout = QVBoxLayout(inspector)
+        inspector_layout.setContentsMargins(2, 2, 2, 2)
+        self._setup_ui_template_output_actions()
+        self.mode_bar = QTabBar()
+        self.mode_bar.setAccessibleName("工作模式")
+        for index in range(self.export_tabs.count()):
+            self.mode_bar.addTab(self.export_tabs.tabText(index))
+        self.mode_bar.setCurrentIndex(self.export_tabs.currentIndex())
+        self.mode_bar.currentChanged.connect(self.export_tabs.setCurrentIndex)
+        self.export_tabs.currentChanged.connect(self.mode_bar.setCurrentIndex)
+        self.export_tabs.tabBar().hide()
+        header.addWidget(self.mode_bar)
         self.export_action_bar = ExportActionBar(self)
-        left_container_layout.addWidget(self.export_action_bar)
-        splitter.addWidget(left_container)
-        from PyQt6.QtWidgets import QStackedWidget
+        inspector_layout.addWidget(self.export_action_bar.settings_section)
+        inspector_layout.addWidget(self.export_tabs)
+        inspector_layout.addStretch()
+        self.inspector_scroll = QScrollArea()
+        self.inspector_scroll.setObjectName("EditorInspectorScroll")
+        self.inspector_scroll.setWidgetResizable(True)
+        self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector_scroll.setWidget(inspector)
+        self.inspector_pages = QStackedWidget()
+        self.inspector_pages.setMinimumWidth(230)
+        self.inspector_pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.inspector_pages.addWidget(self.inspector_scroll)
+        for dock in (self.overlay_dock, self.collage.dock):
+            self.inspector_pages.addWidget(dock.create_host())
         self.preview_pages = QStackedWidget()
-        self.preview_pages.addWidget(self.overlay_dock.create_host(right_panel))
+        self.preview_pages.setMinimumWidth(260)
+        self.preview_pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.preview_pages.addWidget(self._setup_ui_preview_panel())
         self.preview_pages.addWidget(self.collage.preview_host)
         self.preview_pages.addWidget(self.seamless_split.preview_host)
-        splitter.addWidget(self.preview_pages)
+        self.workspace_splitter = EditorWorkspaceSplitter(self)
+        for widget in (photos, self.preview_pages, self.inspector_pages):
+            self.workspace_splitter.addWidget(widget)
+        root_layout.addWidget(self.workspace_splitter, 1)
+        root_layout.addWidget(self.export_action_bar)
+        self.workspace_splitter.configure()
         self.export_tabs.currentChanged.connect(self._sync_collage_page)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([600, 920])
-        splitter.setChildrenCollapsible(False)
+        self.ab_preview.enabled.toggled.connect(self._sync_comparison_layout)
+        self._scope_timer = QTimer(self)
+        self._scope_timer.setSingleShot(True)
+        self._scope_timer.timeout.connect(self._sync_photo_scope)
+        model = self.photo_list._tree_widget.model()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            signal.connect(lambda *_args: self._scope_timer.start(0))
+        self._sync_photo_scope()
 
         self.setStatusBar(self.statusBar())
 
@@ -1168,18 +1197,33 @@ class BirdStampEditorWindow(
         was_split = getattr(self, '_split_page_active', False)
         self._split_page_active = split_active
         self.preview_pages.setCurrentIndex(2 if split_active else 1 if active else 0)
-        self.left_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded if active or split_active else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        # 浮动 Dock 不随父页隐藏，切页时收起，内容与撤销历史仍保留。
-        (self.overlay_dock if active else self.collage.dock).hide()
+        self._sync_comparison_layout()
+        for dock, allowed in ((self.overlay_dock, self.export_tabs.currentIndex() == 0),
+                              (self.collage.dock, active)):
+            if not allowed and not dock.isHidden():
+                dock.close()
         if split_active:
-            self.overlay_dock.hide()
             current = self.photo_list.currentItem()
             raw = current.data(PHOTO_COL_ROW, PHOTO_LIST_PATH_ROLE) if current else None
             self.seamless_split.set_source(Path(raw) if isinstance(raw, str) else self.seamless_split.path)
         elif was_split and not active and self.photo_list.currentItem() is not None:
             self._on_photo_selected(self.photo_list.currentItem(), None)
+
+    def _sync_comparison_layout(self, *_args):
+        self.workspace_splitter.set_comparing(
+            self.preview_pages.currentIndex() == 0 and self.ab_preview.enabled.isChecked())
+
+    def _sync_photo_scope(self):
+        count = self.photo_list.topLevelItemCount()
+        self.apply_all_btn.setText(f"应用到全部 {count} 张照片")
+        self.apply_all_btn.setEnabled(count > 0)
+        self.export_action_bar.sync_scope(count)
+        if self.seamless_split.active():
+            self.seamless_split._update_actions()
+
+    def _pick_report_db(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "关联 report.db", "", "Report 数据库 (*.db)")
+        self._add_report_db_paths(Path(name) for name in files)
 
     def _setup_ui_photos_list(self, left_layout: QVBoxLayout) -> None:
         """构建左侧「Report 数据库」+「照片列表」分组 UI。"""
@@ -1212,7 +1256,7 @@ class BirdStampEditorWindow(
 
         db_section = CollapsibleSection("Report 数据库", expanded=False)
         db_section.set_content_widget(db_content)
-        left_layout.addWidget(db_section)
+        db_section.hide()
 
         # ── 照片列表 ────────────────────────────────────────────────────────
         photos_content = QWidget()
@@ -1229,18 +1273,12 @@ class BirdStampEditorWindow(
         add_dir_btn.clicked.connect(self._pick_directory)
         photo_manage_row.addWidget(add_dir_btn)
 
-        refresh_btn = QPushButton("刷新信息")
-        refresh_btn.setAccessibleName("刷新照片信息")
-        refresh_btn.clicked.connect(self._refresh_photo_list_metadata)
-        photo_manage_row.addWidget(refresh_btn)
-
-        remove_btn = QPushButton("删除所选")
-        remove_btn.clicked.connect(self._remove_selected_photos)
-        photo_manage_row.addWidget(remove_btn)
-
-        clear_btn = QPushButton("清空")
-        clear_btn.clicked.connect(self._clear_photos)
-        photo_manage_row.addWidget(clear_btn)
+        more = QToolButton()
+        more.setText("更多")
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(more)
+        more.setMenu(menu)
+        photo_manage_row.addWidget(more)
         photos_layout.addLayout(photo_manage_row)
 
         numbering_row = QHBoxLayout()
@@ -1263,7 +1301,7 @@ class BirdStampEditorWindow(
         ):
             button.setText(text)
             button.setArrowType(arrow)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setAccessibleName(f"照片{text}")
             button.setToolTip(f"将选中的照片{text}一行（支持多选），并使用手动顺序。")
             button.setEnabled(False)
@@ -1293,9 +1331,24 @@ class BirdStampEditorWindow(
 
         self.photo_list = PhotoListWidget()
         self.photo_list.removeSelectedRequested.connect(self._remove_selected_photos)
-        remove_btn.setToolTip(self.photo_list.remove_selected_action.toolTip())
+        menu.addAction(self.photo_list.remove_selected_action)
         self.photo_list.refreshMetadataRequested.connect(self._refresh_photo_list_metadata)
-        refresh_btn.setToolTip(self.photo_list.refresh_metadata_action.toolTip())
+        menu.addAction(self.photo_list.refresh_metadata_action)
+        menu.addAction("清空照片列表", self._clear_photos)
+        menu.addSeparator()
+        thumbnails = menu.addAction("显示小缩略图")
+        thumbnails.setCheckable(True)
+        thumbnails.toggled.connect(self.photo_list.set_row_thumbnails)
+        details = menu.addAction("显示详细列")
+        details.setCheckable(True)
+        details.toggled.connect(self.photo_list.set_detail_columns)
+        menu.addSeparator()
+        menu.addAction("关联 report.db…", self._pick_report_db)
+        manage_db = menu.addAction("管理已关联的数据库")
+        manage_db.setCheckable(True)
+        manage_db.toggled.connect(db_section.setVisible)
+        manage_db.toggled.connect(db_section.set_expanded)
+        photos_layout.addWidget(db_section)
         self.photo_list.set_start_number(self.photo_start_number_spin.value())
         self.photo_start_number_spin.valueChanged.connect(self._on_photo_start_number_changed)
         self.photo_list.rowNumbersChanged.connect(self._on_photo_row_numbers_changed)
@@ -1307,13 +1360,11 @@ class BirdStampEditorWindow(
         self.photo_list.rowNumbersChanged.connect(self._update_photo_move_buttons)
         self.photo_list.manualOrderChanged.connect(self._on_photo_manual_order_changed)
         self.photo_list.header().sortIndicatorChanged.connect(self._on_workspace_state_changed)
-        self.photo_list.setMinimumHeight(240)
+        self.photo_list.setMinimumHeight(100)
         self.photo_list.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         photos_layout.addWidget(self.photo_list, stretch=1)
 
-        hint = QLabel("支持拖入单张照片或整个目录")
-        hint.setStyleSheet("color: #7A7A7A;")
-        photos_layout.addWidget(hint)
+        self.photo_list.setToolTip("可拖入单张照片或整个目录")
 
         photos_section = CollapsibleSection("照片列表", expanded=True)
         photos_section.set_content_widget(photos_content)
@@ -1321,8 +1372,8 @@ class BirdStampEditorWindow(
         self._photos_section = photos_section
         left_layout.addWidget(photos_section)
 
-    def _setup_ui_template_output_actions(self, left_layout: QVBoxLayout) -> None:
-        """构建左侧「处理管线」「导出」分组 UI。"""
+    def _setup_ui_template_output_actions(self) -> None:
+        """构建各工作模式的参数页与导出控件。"""
         self.template_combo = QComboBox()
         self.template_combo.currentTextChanged.connect(self._on_template_changed)
 
@@ -1381,9 +1432,10 @@ class BirdStampEditorWindow(
             "将当前「模板裁切」中的所有设置<br>"
             "批量覆盖到已加载的每张照片，<br>"
             "包括裁切比例、中心模式、平台安全框以及<br>"
-            "当前照片上调整过的裁剪框和文本缩放。<br>"
+            "当前照片上调整过的裁剪框、文本缩放和叠加设置。<br>"
             "<i>仅影响本次会话的照片列表，不修改模板文件。</i>"
         )
+        self.apply_all_btn.setAccessibleDescription("覆盖目标照片的裁切、文本缩放和叠加设置")
         self.apply_all_btn.clicked.connect(self._apply_current_settings_to_all_photos)
 
         # ── 导出设置 ───────────────────────────────────────────────────────
@@ -1437,7 +1489,7 @@ class BirdStampEditorWindow(
         self.max_edge_combo.setCurrentIndex(0)
         self.max_edge_combo.currentIndexChanged.connect(self._on_output_settings_changed)
 
-        pipeline_group = CollapsibleSection("处理管线")
+        pipeline_group = CollapsibleSection("处理顺序", expanded=False)
         pipeline_layout = QVBoxLayout(pipeline_group.body)
         pipeline_layout.setContentsMargins(8, 8, 8, 8)
         pipeline_layout.setSpacing(8)
@@ -1467,9 +1519,7 @@ class BirdStampEditorWindow(
         self.pipeline_stage_options_layout = QVBoxLayout()
         self.pipeline_stage_options_layout.setContentsMargins(0, 0, 0, 0)
         self.pipeline_stage_options_layout.setSpacing(6)
-        pipeline_layout.addLayout(self.pipeline_stage_options_layout)
-        # 列表行与各 Stage 分组都不纵向扩展；分组被拉高时空白只出现在底部，Stage 分组始终紧贴列表。
-        pipeline_layout.addStretch(1)
+        export_root.addLayout(self.pipeline_stage_options_layout)
 
         self._setup_pipeline_stage_option_groups()
         self._set_pipeline_stage_order(normalize_pipeline_stage_order(None), save=False, mark_dirty=False)
@@ -1484,7 +1534,8 @@ class BirdStampEditorWindow(
         self.export_stage_button_group.setExclusive(True)
         self.export_stage_buttons: dict[str, QRadioButton] = {}
         for stage in build_image_proc_export_stages():
-            radio = QRadioButton(stage.label)
+            radio = QRadioButton({'export_png': '图片', 'export_gif': 'GIF', 'export_video': '视频'}.get(stage.stage_id, stage.label))
+            radio.setToolTip(stage.label)
             radio.setProperty("stage_id", stage.stage_id)
             radio.toggled.connect(
                 lambda checked, _stage_id=stage.stage_id: self._on_export_stage_changed()
@@ -1550,6 +1601,10 @@ class BirdStampEditorWindow(
         self.export_batch_btn = QPushButton("批量导出")
         self.export_batch_btn.clicked.connect(self.export_all)
         export_btn_row.addWidget(self.export_batch_btn)
+        self.image_cancel_btn = QPushButton('取消导出')
+        self.image_cancel_btn.clicked.connect(self._cancel_image_export)
+        export_btn_row.addWidget(self.image_cancel_btn)
+        self.image_cancel_btn.hide()
         image_export_layout.addLayout(image_export_form)
 
         self.gif_export_panel = GifExportPanel()
@@ -1588,10 +1643,8 @@ class BirdStampEditorWindow(
         # 本页被拉高时多余空间留在底部，避免撑开「处理管线」把列表挤到中间。
         export_root.addStretch(1)
 
-        export_section = CollapsibleSection("处理设置", expanded=True)
-        self._export_section = export_section
         self.export_tabs = CurrentPageTabWidget()
-        self.export_tabs.addTab(export_content, "图片处理")
+        self.export_tabs.addTab(export_content, "模板出图")
         self.export_tabs.addTab(self.dejitter_page, "去抖动")
         from .editor_collage import CollageEditor
         self.collage = CollageEditor(self)
@@ -1600,9 +1653,6 @@ class BirdStampEditorWindow(
         self.seamless_split = SeamlessSplitEditor(self)
         self.export_tabs.addTab(self.seamless_split.page, "连屏切图")
         self.export_tabs.currentChanged.connect(self._on_export_tab_changed)
-        export_section.set_content_widget(self.export_tabs)
-        left_layout.addWidget(export_section)
-        left_layout.addStretch(1)
         self._on_photos_section_toggled(self._photos_section.is_expanded())
 
     def _on_photos_section_toggled(self, expanded: bool) -> None:
@@ -1713,11 +1763,11 @@ class BirdStampEditorWindow(
         override_btn_layout.addWidget(self.reset_override_btn)
         override_btn_layout.addWidget(self.apply_all_btn)
         override_btn_layout.addStretch()
-        template_form.addRow("重载", override_btn_widget)
+        template_form.addRow(override_btn_widget)
         
-        template_hint = QLabel("这些参数仍会作为当前模板重载参与预览、批量应用和导出。")
+        template_hint = QLabel("应用到全部照片会覆盖各自的裁切、文本缩放和叠加设置。")
         template_hint.setWordWrap(True)
-        template_form.addRow("说明", template_hint)
+        template_form.addRow(template_hint)
         template_form.addRow("裁切比例", self.ratio_combo)
         template_form.addRow("裁切中心", self.center_mode_widget)
         safe_area_row = QWidget()
@@ -2092,6 +2142,7 @@ class BirdStampEditorWindow(
         right_layout.setSpacing(8)
 
         self.current_file_label = QLabel("当前照片: 未选择")
+        self.current_file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         right_layout.addWidget(self.current_file_label)
 
         right_layout.addWidget(self._build_dejitter_view_bar())
@@ -2263,14 +2314,14 @@ class BirdStampEditorWindow(
         self.action_export_current = QAction("导出当前", self)
         self.action_export_current.setShortcut(QKeySequence("Ctrl+E"))
         self.action_export_current.triggered.connect(
-            lambda: self.seamless_split.pick_export(current=True) if self.seamless_split.active() else self.collage.pick_export() if self.export_tabs.currentWidget() is self.collage.page else self.export_current()
+            lambda: self.export_action_bar.trigger(current=True)
         )
         self.addAction(self.action_export_current)
 
         self.action_export_all = QAction("批量导出", self)
         self.action_export_all.setShortcut(QKeySequence("Ctrl+Shift+E"))
         self.action_export_all.triggered.connect(
-            lambda: self.seamless_split.pick_export() if self.seamless_split.active() else self.collage.pick_export() if self.export_tabs.currentWidget() is self.collage.page else self.export_all()
+            lambda: self.export_action_bar.trigger(current=False)
         )
         self.addAction(self.action_export_all)
 
@@ -2381,13 +2432,6 @@ class BirdStampEditorWindow(
             f"""
             QWidget {{
                 font-size: 13px;
-            }}
-            QScrollArea#EditorLeftScrollArea {{
-                background: transparent;
-                border: none;
-            }}
-            QWidget#EditorLeftPanel {{
-                background: transparent;
             }}
             QLineEdit {{
                 border: 1px solid {border_color.name()};
@@ -2508,13 +2552,16 @@ class BirdStampEditorWindow(
         except Exception as exc:
             _log.warning("save export state failed: key=%s err=%s", key, exc)
 
-    def _save_remembered_output_dir(self, key: str, directory: Path) -> None:
+    def _save_remembered_output_dir(self, key: str, directory: Path, *, workspace_setting: bool = True) -> None:
         try:
             target_dir = directory.expanduser().resolve(strict=False)
         except Exception:
             target_dir = Path(directory)
         self._save_editor_export_state_value(key, str(target_dir))
-        self._schedule_workspace_autosave()
+        if hasattr(self, 'export_action_bar'):
+            self.export_action_bar.sync_directory()
+        if workspace_setting:
+            self._schedule_workspace_autosave()
 
     def _load_video_export_last_output_dir(self) -> Path | None:
         return self._load_remembered_output_dir("last_video_output_dir")
@@ -2921,6 +2968,10 @@ class BirdStampEditorWindow(
         self._exiftool_shutdown_thread.start()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if getattr(self, '_image_cancel_event', None) is not None:
+            self._cancel_image_export()
+            event.ignore()
+            return
         if hasattr(self, "overlay_panel"):
             self.overlay_panel.flush_text()
         active_worker = self._video_export_worker
@@ -2928,6 +2979,7 @@ class BirdStampEditorWindow(
             QMessageBox.information(self, "视频导出进行中", "请先中断当前视频导出，或等待导出完成后再关闭窗口。")
             event.ignore()
             return
+        self.workspace_splitter.flush_preferences()
         if not getattr(self, "_workspace_close_confirmed", False):
             if not self._confirm_save_workspace_changes("退出"):
                 event.ignore()
@@ -4222,7 +4274,7 @@ class BirdStampEditorWindow(
         self.receive_progress.setFormat(f"{phase_text} {current_value}/{total_value}")
         if total_value > 0:
             self.receive_progress.show()
-        self._receive_progress_reset_token += 1
+        self._receive_progress_hide_timer.stop()
 
     def _reset_receive_progress(self) -> None:
         self.receive_progress.setMaximum(1)
@@ -4231,18 +4283,11 @@ class BirdStampEditorWindow(
         self.receive_progress.hide()
 
     def _schedule_receive_progress_reset(self) -> None:
-        self._receive_progress_reset_token += 1
-        token = self._receive_progress_reset_token
-        QTimer.singleShot(
-            _RECEIVE_PROGRESS_HIDE_DELAY_MS,
-            lambda expected_token=token: self._reset_receive_progress()
-            if (
-                expected_token == self._receive_progress_reset_token
-                and not self._received_photo_import_pending_paths
-                and not self._received_photo_import_timer.isActive()
-            )
-            else None,
-        )
+        self._receive_progress_hide_timer.start(_RECEIVE_PROGRESS_HIDE_DELAY_MS)
+
+    def _hide_receive_progress_if_idle(self) -> None:
+        if not self._received_photo_import_pending_paths and not self._received_photo_import_timer.isActive():
+            self._reset_receive_progress()
 
     def _emit_received_photo_import_progress(
         self,
@@ -5397,12 +5442,19 @@ class BirdStampEditorWindow(
             transport._ordinary_first_step = False
             quick_only = False
         if not path.exists():
-            self._show_error("文件不存在", str(path))
+            if self._preview_decode_error != path or self.current_path != path:
+                self._cancel_preview_decode()
+                self._cancel_async_bird_detect()
+                self._preview_decode_error = path
+                self._begin_photo_selection(path, current)
+                self.preview_label.set_source_mode(f'读取失败 · {path.name}')
+                self._show_error("文件不存在", str(path))
             return
 
         if not quick_only:
             self.sequence_transport.shared_scope.ensure(path, self)
 
+        self._preview_decode_error = None
         self._preview_decode_token += 1
         token = self._preview_decode_token
         self._cancel_async_bird_detect()
@@ -5543,6 +5595,10 @@ class BirdStampEditorWindow(
         path = Path(path_text)
         if int(token) != self._preview_decode_token or not self._selected_item_matches_path(path):
             return
+        if self._preview_decode_shutdown:
+            return
+        self._preview_decode_error = path
+        self.preview_label.set_source_mode(f'读取失败 · {path.name}')
         self._show_error("读取失败", str(message or path))
 
     def _on_preview_decode_finished(self) -> None:
@@ -5650,7 +5706,8 @@ class BirdStampEditorWindow(
                 self._set_photo_crop_box_for_path(path, settings.get("crop_box"))
                 self._apply_render_settings_to_ui(settings)
             # 列表数据只在元数据/设置变化时更新；点击本身不重新排序整个列表。
-            self.current_file_label.setText(f"当前照片: {path}")
+            self.current_file_label.setText(f"当前照片 · {path.name}")
+            self.current_file_label.setToolTip(str(path))
 
     def _metadata_snapshot_for_selection(self, path: Path) -> dict[str, Any]:
         """Return already-known metadata only; never block selection on ExifTool."""

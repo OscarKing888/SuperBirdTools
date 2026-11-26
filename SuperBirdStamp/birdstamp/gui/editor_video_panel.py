@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -66,6 +67,7 @@ class VideoExportPanel(CollapsibleSection):
 
     exportRequested = pyqtSignal(object)
     cancelRequested = pyqtSignal()
+    busyChanged = pyqtSignal()
     autoFpsRequested = pyqtSignal()
     frameSizeChanged = pyqtSignal(object)  # (width, height), or None for automatic size
 
@@ -82,7 +84,8 @@ class VideoExportPanel(CollapsibleSection):
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(10)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setHorizontalSpacing(8)
         form.setVerticalSpacing(4)
 
         (
@@ -121,8 +124,10 @@ class VideoExportPanel(CollapsibleSection):
         fps_layout = QHBoxLayout(fps_widget)
         fps_layout.setContentsMargins(0, 0, 0, 0)
         fps_layout.setSpacing(8)
-        fps_layout.addWidget(self.fps_combo, stretch=1)
+        self.fps_combo.setMaximumWidth(112)
+        fps_layout.addWidget(self.fps_combo)
         fps_layout.addWidget(self.auto_fps_button)
+        fps_layout.addStretch()
         form.addRow("FPS", fps_widget)
 
         self.repeat_editor = RepeatFpsEditor(self._current_fps, presets=VIDEO_FPS_OPTIONS)
@@ -156,8 +161,8 @@ class VideoExportPanel(CollapsibleSection):
         self.show_safe_frame_check.setChecked(True)
         self.show_safe_frame_check.setToolTip("仅在选择视频导出时，在预览中显示目标尺寸的构图安全框。")
         self.show_safe_frame_check.toggled.connect(self._emit_frame_size_changed)
-        frame_size_layout.addWidget(self.show_safe_frame_check)
         form.addRow("尺寸", frame_size_widget)
+        form.addRow(self.show_safe_frame_check)
 
         (
             self.orientation_widget,
@@ -194,11 +199,6 @@ class VideoExportPanel(CollapsibleSection):
         custom_size_layout.addStretch(1)
         form.addRow("自定义尺寸", custom_size_widget)
 
-        preset_widget = QWidget()
-        preset_layout = QHBoxLayout(preset_widget)
-        preset_layout.setContentsMargins(0, 0, 0, 0)
-        preset_layout.setSpacing(6)
-
         (
             self.preset_widget,
             self.preset_button_group,
@@ -208,15 +208,13 @@ class VideoExportPanel(CollapsibleSection):
             DEFAULT_VIDEO_PRESET,
             property_name="preset",
         )
-        preset_layout.addWidget(self.preset_widget, stretch=1)
+        form.addRow("编码预设", self.preset_widget)
 
         self.crf_spin = QSpinBox()
         self.crf_spin.setRange(0, 51)
         self.crf_spin.setValue(DEFAULT_VIDEO_CRF)
         self.crf_spin.setToolTip("CRF 越小画质越高，体积通常也越大。")
-        preset_layout.addWidget(QLabel("CRF"))
-        preset_layout.addWidget(self.crf_spin)
-        form.addRow("编码质量", preset_widget)
+        form.addRow("编码质量 CRF", self.crf_spin)
 
         self.preserve_temp_files_check = QCheckBox("保留临时文件")
         self.preserve_temp_files_check.setChecked(True)
@@ -290,9 +288,10 @@ class VideoExportPanel(CollapsibleSection):
         on_changed: Callable[[], None] | None = None,
     ) -> tuple[QWidget, QButtonGroup, dict[str, QRadioButton]]:
         widget = QWidget()
-        layout = QHBoxLayout(widget)
+        layout = QGridLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setHorizontalSpacing(8)
+        layout.setVerticalSpacing(2)
 
         group = QButtonGroup(self)
         group.setExclusive(True)
@@ -305,8 +304,9 @@ class VideoExportPanel(CollapsibleSection):
             radio.setProperty(property_name, normalized)
             group.addButton(radio)
             buttons[normalized] = radio
-            layout.addWidget(radio)
-        layout.addStretch(1)
+            index = len(buttons) - 1
+            layout.addWidget(radio, index // 2, index % 2)
+        layout.setColumnStretch(2, 1)
         self._set_radio_group_value(buttons, default_value)
         if callable(on_changed):
             for radio in buttons.values():
@@ -588,6 +588,7 @@ class VideoExportPanel(CollapsibleSection):
         self.preserve_temp_files_check.setEnabled(not busy)
         self.export_button.setVisible(not busy)
         self.cancel_button.setVisible(busy)
+        self.busyChanged.emit()
         if status_text is not None:
             self.set_status_text(status_text)
 

@@ -29,7 +29,7 @@ class _BirdStampOverlaysMixin:
         self.overlay_panel.selectionChanged.connect(self._update_overlay_summary)
 
     def _update_overlay_summary(self, *_args):
-        following = '跟随模板' if self.overlay_panel.following else '当前照片已自定义'
+        following = '跟随模板' if self.overlay_panel.following else '仅当前照片'
         count = len(self.overlay_panel.doc['overlays'])
         self.overlay_summary.setText(f'{following} · {count} 个图层' if self.current_path else '请选择照片')
         selected = self.overlay_panel.selected()
@@ -79,9 +79,9 @@ class _BirdStampOverlaysMixin:
             self._set_edit_mode_button_checked('none')
             self._set_status('请选择照片后编辑叠加层，或在模板管理中编辑默认图层。')
             return
+        if self._dejitter_tab_active(): self.export_tabs.setCurrentIndex(0)
         self._reveal_overlay_panel()
         if hasattr(self,'sequence_transport'): self.sequence_transport.stop(commit=False)
-        if self._dejitter_tab_active(): self.export_tabs.setCurrentIndex(0)
         self._dejitter_view='edit'
         if hasattr(self,'ab_preview'): self.ab_preview.activate('b')
         self._set_edit_mode_button_checked(EDIT_MODE_OVERLAY)

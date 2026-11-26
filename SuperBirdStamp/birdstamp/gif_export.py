@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from fractions import Fraction
 import logging
@@ -255,7 +255,18 @@ def export_gif(
     options: GifExportOptions,
     *,
     progress_callback: GifExportProgressCallback | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[Path]:
+    def check_cancel():
+        if cancelled is not None and cancelled():
+            raise CancelledError()
+
+    def report(progress):
+        check_cancel()
+        if progress_callback is not None:
+            progress_callback(progress)
+
+    check_cancel()
     validated = validate_gif_export_options(options)
     normalized_frame_paths = [Path(path).resolve(strict=False) for path in frame_paths]
     if not normalized_frame_paths:
@@ -284,6 +295,7 @@ def export_gif(
     total_outputs = len(output_specs)
     written_paths: list[Path] = []
     for index, (scale, variant_output_path) in enumerate(output_specs, start=1):
+        check_cancel()
         variant_target_size = _scaled_target_size(target_size, scale if scale is not None else 1.0)
         _emit_progress(
             progress_callback,
@@ -296,24 +308,23 @@ def export_gif(
             total_outputs=total_outputs,
         )
         save_variant = _save_wechat_gif_variant if scale is None else _save_gif_variant
-        save_variant(
-            sampled_frame_paths,
-            variant_output_path,
-            durations_ms=timing.durations_ms,
-            loop=validated.loop,
-            target_size=variant_target_size,
-            background_color=validated.background_color,
-            frame_prepared_callback=lambda current: _emit_progress(
-                progress_callback,
-                phase="encode",
-                current=current,
-                total=timing.encoded_frame_count,
-                message=f"GIF {index}/{total_outputs} 已准备编码帧 {current}/{timing.encoded_frame_count} | {timing.summary()}",
-                timing=timing,
-                output_index=index,
-                total_outputs=total_outputs,
-            ),
-        )
+        with tempfile.TemporaryDirectory(prefix=".birdstamp-gif-", dir=variant_output_path.parent) as folder:
+            staged = Path(folder) / variant_output_path.name
+            save_variant(
+                sampled_frame_paths,
+                staged,
+                durations_ms=timing.durations_ms,
+                loop=validated.loop,
+                target_size=variant_target_size,
+                background_color=validated.background_color,
+                frame_prepared_callback=lambda current: _emit_progress(
+                    report, phase="encode", current=current, total=timing.encoded_frame_count,
+                    message=f"GIF {index}/{total_outputs} 已准备编码帧 {current}/{timing.encoded_frame_count} | {timing.summary()}",
+                    timing=timing, output_index=index, total_outputs=total_outputs,
+                ),
+            )
+            check_cancel()
+            os.replace(staged, variant_output_path)
         written_paths.append(variant_output_path)
         _emit_progress(
             progress_callback,

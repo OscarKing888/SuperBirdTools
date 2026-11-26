@@ -23,6 +23,7 @@ def exported_workspace_payload(source_payload, paths, workspace_path, *, sequenc
     settings.update(ratio='no_crop', center_mode='image', crop_box=None,
                     custom_center_x=None, custom_center_y=None,
                     crop_padding_top=0, crop_padding_bottom=0, crop_padding_left=0, crop_padding_right=0)
+    state['work_mode'] = 'template'
     state['dejitter_manual_matches'] = []
     state['dejitter_relay_anchors'] = []
     state['sequence_preview'].update(input_key=None, active=False, view='edit')

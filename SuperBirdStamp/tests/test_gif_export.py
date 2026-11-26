@@ -309,3 +309,25 @@ def test_blocking_task_helper_relays_positional_progress_in_order_and_propagates
 
     with pytest.raises(RuntimeError, match="boom"):
         helper._run_blocking_task_off_gui_thread(_failing)
+def test_cancelled_gif_keeps_previous_file(tmp_path):
+    from concurrent.futures import CancelledError
+    from threading import Event
+    from birdstamp.gif_export import export_gif, GifExportOptions
+    import pytest
+
+    frame = tmp_path / '源图.png'
+    Image.new('RGB', (32, 24), 'red').save(frame)
+    target = tmp_path / '输出.gif'
+    Image.new('RGB', (16, 16), 'blue').save(target)
+    previous = target.read_bytes()
+    stop = Event()
+
+    def cancel_during_encoding(progress):
+        if progress.phase == 'encode' and progress.current:
+            stop.set()
+
+    with pytest.raises(CancelledError):
+        export_gif([frame], GifExportOptions(target), progress_callback=cancel_during_encoding,
+                   cancelled=stop.is_set)
+    assert target.read_bytes() == previous
+    assert not list(tmp_path.glob('.birdstamp-gif-*'))

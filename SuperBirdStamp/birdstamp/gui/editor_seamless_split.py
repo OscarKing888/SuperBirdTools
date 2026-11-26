@@ -311,12 +311,12 @@ class SeamlessSplitEditor(QObject):
         root.addWidget(self.preview, 1)
         self.pager = QWidget()
         row = QHBoxLayout(self.pager)
-        self.previous_button = self._button('上一张', lambda: self.move_page(-1), row)
+        self.previous_button = self._button('上一切片', lambda: self.move_page(-1), row)
         self.page_label = QLabel()
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(self.page_label)
-        self.next_button = self._button('下一张', lambda: self.move_page(1), row)
-        root.addWidget(self.pager)
+        self.next_button = self._button('下一切片', lambda: self.move_page(1), row)
+        root.insertWidget(root.indexOf(self.preview), self.pager)
         self.pager.hide()
         self.single.toggled.connect(self._view_changed)
         self.crop_tool.toggled.connect(self._sync_overlays)
@@ -331,14 +331,15 @@ class SeamlessSplitEditor(QObject):
 
     def _build_actions(self):
         self.actions = QWidget()
-        root = QVBoxLayout(self.actions)
+        root = QHBoxLayout(self.actions)
+        root.setContentsMargins(0, 0, 0, 0)
         self.status = QLabel('选择照片后可调整构图并导出。')
         self.status.setWordWrap(True)
-        root.addWidget(self.status)
+        root.addWidget(self.status, 1)
         self.progress = QProgressBar()
         self.progress.hide()
         root.addWidget(self.progress)
-        self.export_current_button = self._button('导出当前张', lambda: self.pick_export(current=True), root)
+        self.export_current_button = self._button('导出当前切片', lambda: self.pick_export(current=True), root)
         row = QHBoxLayout()
         root.addLayout(row)
         self.export_button = self._button('导出整组', self.pick_export, row)
@@ -623,7 +624,7 @@ class SeamlessSplitEditor(QObject):
         size = (options.width, options.height) if single else self.source_size if options.fit == 'cover' else options.size
         self.preview.set_original_size(*size)
         self.summary.setText(f'{self.path.name} · 每张 {options.width} × {options.height} px · 共 {options.count} 张')
-        self.page_label.setText(f'{self.page_index + 1} / {options.count}')
+        self.page_label.setText(f'切片 {self.page_index + 1} / {options.count}')
         self.previous_button.setEnabled(self.page_index > 0)
         self.next_button.setEnabled(self.page_index < options.count - 1)
         self._sync_overlays(save=False)
@@ -729,16 +730,23 @@ class SeamlessSplitEditor(QObject):
         self.preview.canvas.setEnabled(ready and not exporting and not self.closed)
         error = self.output_form.validation_error()
         can_export = ready and not self.pending and self.worker is None and not error
-        self.export_button.setEnabled(can_export and bool(self.editor._list_photo_paths()))
+        photo_count = len(self.editor._list_photo_paths())
+        self.export_button.setEnabled(can_export and photo_count > 0)
         self.export_button.setToolTip(error or '将照片列表中全部照片逐一连屏分割，每张切片同时生成 XMP')
         self.export_current_button.setEnabled(can_export and self.single.isChecked())
-        self.export_current_button.setText(f'导出当前张（{self.page_index + 1}/{self.count.value()}）' if self.single.isChecked() else '导出当前张')
+        self.export_current_button.setText(f'导出当前切片（{self.page_index + 1}/{self.count.value()}）' if self.single.isChecked() else '导出当前切片')
         self.export_current_button.setToolTip(error or ('导出当前照片在逐张预览中显示的切片和同名 XMP' if self.single.isChecked() else '请先切换到逐张预览，选择要导出的切片'))
         self.cancel_button.setEnabled(not self.closed and (self.worker is not None or self.pending))
         key = path_key(self.path) if self.path else ''
         self.undo_button.setEnabled(bool(self.undo_stacks.get(key)) and not exporting)
         self.redo_button.setEnabled(bool(self.redo_stacks.get(key)) and not exporting)
         self.reset_button.setEnabled(ready and not exporting)
+        bar = getattr(self.editor, 'export_action_bar', None)
+        if bar is not None:
+            bar.sync_running_tasks()
+            if self.active():
+                bar.sync_scope(photo_count)
+                bar.sync_shortcuts()
 
     def pick_export(self, *, current=False):
         button = self.export_current_button if current else self.export_button

@@ -1,7 +1,7 @@
 """A/B 对照：照片列表刷新激活侧，独立视图模式与可选视野联动。"""
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, Qt, QTimer
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, QTimer
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QSplitter
 
@@ -219,21 +219,23 @@ class ABPreview(QObject):
             return True
         return False
 
-    def compare_analysis_failure(self, failed_path):
-        """左侧显示列表第一张，激活右侧并通过正常选图流程显示失败原图。"""
-        if self.stopping or failed_path is None:
+    def compare_analysis_failure(self, failed_path, reference_path):
+        """左侧显示失败匹配实际使用的参考图，右侧选中失败原图。"""
+        if self.stopping or failed_path is None or not reference_path:
             return
         editor = self.editor
         paths = tuple(editor._list_photo_paths())
         failed = next((path for path in paths if path_key(path) == path_key(failed_path)), None)
         item = editor._find_photo_item_by_path(failed) if failed is not None else None
-        if not paths or item is None:
+        reference = next((path for path in paths if path_key(path) == path_key(Path(reference_path))), None)
+        if reference is None or item is None:
             return
         self.activate('b', sync_selection=False)
-        self.mode.blockSignals(True)
-        self.mode.setCurrentIndex(0)
-        self.mode.blockSignals(False)
-        self.path = paths[0]
+        with QSignalBlocker(self.mode), QSignalBlocker(self.a_panel), QSignalBlocker(self.b_panel):
+            self.mode.setCurrentIndex(0)
+            self.a_panel.set_source_mode('default')
+            self.b_panel.set_source_mode('default')
+        self.path = reference
         editor.sequence_transport.stop(commit=False)
         editor.export_tabs.setCurrentWidget(editor.dejitter_page)
         if editor.photo_list.currentItem() is item:

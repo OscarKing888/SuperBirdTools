@@ -73,6 +73,14 @@ def test_manual_order_preserves_selection_and_survives_metadata_sort(sorting_ena
         widget.resort()
         assert [widget.topLevelItem(i).text(PHOTO_COL_NAME) for i in range(3)] == ["b", "c", "a"]
         assert [widget.topLevelItem(i).text(PHOTO_COL_SEQ) for i in range(3)] == ["1", "2", "3"]
+        widget.set_start_number(97)
+        for thumbnails in (True, False):
+            widget.set_row_thumbnails(thumbnails)
+            assert widget.currentItem() is items[2]
+            assert {id(item) for item in widget.selectedItems()} == {id(items[0]), id(items[2])}
+            assert [widget.topLevelItem(i).text(PHOTO_COL_NAME) for i in range(3)] == ["b", "c", "a"]
+            assert [widget.topLevelItem(i).text(PHOTO_COL_SEQ) for i in range(3)] == ["97", "98", "99"]
+            assert not changed
         assert not widget.can_move_selected(-1)
         assert not widget.move_selected(-1)
         assert reordered == [True]

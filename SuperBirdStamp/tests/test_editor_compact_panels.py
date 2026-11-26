@@ -32,31 +32,25 @@ def test_export_actions_stay_visible_when_scrolled_and_collapsed(window):
     settle()
     bar = window.export_action_bar
     assert window.overlay_dock.isHidden()
-    assert not window.left_scroll.isAncestorOf(window.overlay_panel)
-    assert not window.left_scroll.isAncestorOf(bar)
+    scroll = window.inspector_scroll
+    assert scroll.isAncestorOf(window.image_export_group)
+    assert not scroll.isAncestorOf(bar)
     origin = window.export_current_btn.mapTo(window, QPoint())
-    scroll = window.left_scroll.verticalScrollBar()
-    assert scroll.maximum() > 0
-    for value in (scroll.maximum(), 0):
-        scroll.setValue(value)
+    mode_position = window.mode_bar.mapTo(window, QPoint())
+    for value in (scroll.verticalScrollBar().maximum(), 0):
+        scroll.verticalScrollBar().setValue(value)
         settle()
-        assert window.export_current_btn.isVisible()
         assert window.export_current_btn.mapTo(window, QPoint()) == origin
-        assert window.rect().contains(bar.mapTo(window, bar.rect().bottomRight()))
-    window._export_section.set_expanded(False)
-    settle()
-    assert window.export_current_btn.isVisible()
-    bar.settings_section.header_button.click()
-    settle()
-    assert not bar.settings_section.is_expanded()
-    assert window.export_current_btn.isVisible()
-    bar.settings_section.header_button.click()
-    settle()
-    assert bar.settings_section.is_expanded()
-    assert not window._export_section.is_expanded()
-    assert bar.settings_scroll.isAncestorOf(window.image_export_group)
-    assert not window.left_scroll.isAncestorOf(window.image_export_group)
+        assert window.mode_bar.mapTo(window, QPoint()) == mode_position
+    bar.settings_section.set_expanded(True)
     assert window.image_export_group.isVisible()
+    window.workspace_splitter.set_panel_visible(2, False)
+    assert window.export_current_btn.isVisible()
+    for index in range(4):
+        window.mode_bar.setCurrentIndex(index)
+        assert window.export_tabs.currentIndex() == index
+        assert window.mode_bar.isVisible()
+        assert window.rect().contains(bar.mapTo(window, bar.rect().bottomRight()))
 
 
 def test_export_modes_busy_and_video_cancel_use_original_actions(window):
@@ -78,13 +72,18 @@ def test_export_modes_busy_and_video_cancel_use_original_actions(window):
     panel.set_busy(True)
     assert panel.cancel_button.isVisible()
     assert not panel.export_button.isVisible()
+    window.mode_bar.setCurrentIndex(2)
+    assert panel.cancel_button.isVisible() and window.collage.export_button.isVisible()
     cancelled = []
     panel.cancelRequested.connect(lambda: cancelled.append(True))
     panel.cancel_button.click()
     assert cancelled == [True]
     panel.set_busy(False)
+    assert not panel.cancel_button.isVisible()
+    window.mode_bar.setCurrentIndex(0)
     window._set_selected_export_stage_id('export_image', save=False)
     assert window.export_current_btn.isVisible()
+
     assert window.export_current_btn.isEnabled()
     window.export_tabs.setCurrentWidget(window.dejitter_page)
     settle()
@@ -94,6 +93,91 @@ def test_export_modes_busy_and_video_cancel_use_original_actions(window):
     assert not window.export_current_btn.isVisible()
     window.export_tabs.setCurrentIndex(0)
     assert window.export_current_btn.isVisible()
+
+@pytest.mark.parametrize('stage', ['export_png', 'export_gif'])
+def test_footer_cancels_photo_list_export_during_preparation(window, tmp_path, monkeypatch, stage):
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QFileDialog
+    path = tmp_path / '连拍.jpg'
+    with Image.new('RGB', (40, 30), 'blue') as source:
+        source.save(path)
+    window.show()
+    window._add_photo_paths([path])
+    wait_until(lambda: window.photo_list.topLevelItemCount() == 1 and window.current_path == path)
+    window._set_selected_export_stage_id(stage, save=False)
+    output = tmp_path / '导出'
+    output.mkdir()
+    clicked = []
+
+    def cancel():
+        clicked.append(window.image_cancel_btn.isVisible() and window.image_cancel_btn.isEnabled())
+        window.image_cancel_btn.click()
+
+    def choose(*_args):
+        QTimer.singleShot(0, cancel)
+        return (str(output / '成片.gif'), '') if stage == 'export_gif' else str(output)
+
+    picker = 'getSaveFileName' if stage == 'export_gif' else 'getExistingDirectory'
+    monkeypatch.setattr(QFileDialog, picker, choose)
+    window.export_batch_btn.click()
+    assert clicked == [True]
+    assert '已取消导出' in window.statusBar().currentMessage()
+    assert not list(output.iterdir())
+    assert window.mode_bar.isEnabled() and window.export_batch_btn.isEnabled()
+
+
+def test_export_directory_selection_supplies_actual_dialogs(window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+    bar = window.export_action_bar
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *_args: str(tmp_path))
+    for index, keys in ((0, ('image', 'batch')), (1, ('dejitter',)), (2, ('collage',))):
+        window.mode_bar.setCurrentIndex(index)
+        bar._choose_directory()
+        assert bar.directory.text() == str(tmp_path)
+        assert all(getattr(window, f'_{key}_export_last_output_dir') == tmp_path for key in keys)
+    window.mode_bar.setCurrentIndex(0)
+    window._set_selected_export_stage_id('export_video', save=False)
+    bar._choose_directory()
+    assert window._suggest_video_output_path('mp4').parent == tmp_path
+
+
+def test_sidebar_preferences_survive_workspace_switch_restart_and_temporary_compare(window, tmp_path):
+    from birdstamp.gui.editor import BirdStampEditorWindow
+    from test_workspace_restore_autosave import _finish_close
+    window.resize(1120, 720)
+    window.show()
+    settle()
+    splitter = window.workspace_splitter
+    splitter.moveSplitter(splitter.handle(2).x() - 38, 2)
+    saved_right = splitter.sizes()[2]
+    splitter.toggle_panel_for_handle(splitter.handle(2))
+    manual = splitter.sizes()
+    assert manual[0] and not manual[2]
+    splitter.flush_preferences()
+    filename = tmp_path / '第一组.birdstamp-workspace.json'
+    payload = window._collect_workspace_payload(filename)
+    assert 'workspace_sidebars' not in str(payload)
+    window.ab_preview.enabled.setChecked(True)
+    settle()
+    assert splitter.sizes()[0] == 0 and splitter.sizes()[2] == saved_right
+    window.ab_preview.enabled.setChecked(False)
+    assert splitter.sizes() == manual
+    for name in ('第二组', '第一组'):
+        window._restore_workspace_payload(payload, tmp_path / f'{name}.birdstamp-workspace.json',
+                                          mark_as_current_workspace=False, autosave_after_restore=False)
+        wait_until(lambda: not window._workspace_restore_in_progress())
+        assert splitter.sizes() == manual
+    other = BirdStampEditorWindow()
+    try:
+        other.resize(1120, 720)
+        other.show()
+        settle()
+        assert other.workspace_splitter.sizes() == manual
+        other.workspace_splitter.toggle_panel_for_handle(other.workspace_splitter.handle(2))
+        assert other.workspace_splitter.sizes()[2] == saved_right
+    finally:
+        _finish_close(other)
+        other.deleteLater()
 
 
 @pytest.mark.parametrize("close_method", ["close", "escape"])
@@ -114,7 +198,7 @@ def test_overlay_dock_close_commits_text_and_preserves_history(window, overlay_d
     settle()
     assert dialog.isVisible() and isinstance(dialog, QDockWidget)
     assert '中文照片.png' in dialog.context_label.text()
-    assert dialog.findChild(QScrollArea) is not window.left_scroll
+    assert dialog.findChild(QScrollArea) is not window.inspector_scroll
     before = window.overlay_panel.doc.copy()
     window.overlay_panel.text.setPlainText('收起时保留的中文')
     assert window.overlay_panel._text_timer.isActive()
@@ -128,7 +212,7 @@ def test_overlay_dock_close_commits_text_and_preserves_history(window, overlay_d
     assert dialog.isHidden()
     assert window.overlay_panel.selected()['text'] == '收起时保留的中文'
     assert not window.overlay_panel._text_timer.isActive()
-    assert '已自定义' in window.overlay_summary.text()
+    assert '仅当前照片' in window.overlay_summary.text()
     window._reveal_overlay_panel()
     window.overlay_panel.undo()
     assert window.overlay_panel.doc == before
@@ -136,7 +220,7 @@ def test_overlay_dock_close_commits_text_and_preserves_history(window, overlay_d
 
 
 @pytest.mark.parametrize('width', [1120, 1420, 1800])
-def test_editor_docks_between_settings_and_preview_and_returns_space(window, overlay_doc, width):
+def test_editor_layers_replace_inspector_and_keep_canvas_geometry(window, overlay_doc, width):
     window.overlay_panel.setEnabled(True)
     window.overlay_panel.set_document(overlay_doc, 'test:size')
     window.overlay_panel.select(overlay_doc['overlays'][1]['id'])
@@ -144,15 +228,17 @@ def test_editor_docks_between_settings_and_preview_and_returns_space(window, ove
     window.show()
     settle()
     size = window.size()
-    canvas_size = window.preview_label.size()
+    canvas = window.preview_label.canvas
+    before = canvas.rect().translated(canvas.mapTo(window, QPoint()))
     window._reveal_overlay_panel()
     settle()
     dock = window.overlay_dock
-    preview = dock.host.centralWidget()
+    preview = window.preview_pages
     assert dock.isVisible() and not dock.isFloating()
-    assert dock.host.dockWidgetArea(dock) == Qt.DockWidgetArea.LeftDockWidgetArea
-    assert window.left_scroll.mapTo(window, window.left_scroll.rect().topRight()).x() < dock.mapTo(window, QPoint()).x()
-    assert dock.mapTo(window, dock.rect().topRight()).x() < preview.mapTo(window, QPoint()).x()
+    assert dock.host.dockWidgetArea(dock) == Qt.DockWidgetArea.RightDockWidgetArea
+    assert window.inspector_pages.currentWidget() is dock.host
+    assert dock.mapTo(window, QPoint()).x() > preview.mapTo(window, preview.rect().topRight()).x()
+    assert canvas.rect().translated(canvas.mapTo(window, QPoint())) == before
     assert window.size() == size
     assert dock.scroll.horizontalScrollBar().maximum() == 0
     panel = window.overlay_panel
@@ -164,7 +250,8 @@ def test_editor_docks_between_settings_and_preview_and_returns_space(window, ove
     assert window.export_current_btn.isVisible()
     dock.close()
     settle()
-    assert window.preview_label.width() >= canvas_size.width()
+    assert canvas.rect().translated(canvas.mapTo(window, QPoint())) == before
+    assert window.inspector_pages.currentWidget() is window.inspector_scroll
     assert window.export_current_btn.isVisible()
 
 
@@ -176,7 +263,7 @@ def test_float_redock_and_reopen_keep_width_and_document(window, overlay_doc):
     window._reveal_overlay_panel()
     settle()
     dock = window.overlay_dock
-    dock.host.resizeDocks([dock], [450], Qt.Orientation.Horizontal)
+    window.workspace_splitter.setSizes([240, 1060, 450])
     settle()
     dock_width = dock.width()
     dock.float_button.click()
@@ -305,121 +392,43 @@ def test_footer_settings_collapse_preserves_values_and_bounds(window, stage):
     window.gif_export_panel.fps_combo.setValue(17)
     window.video_export_panel.fps_combo.setCurrentText('24')
     settle()
-    expanded_height = bar.height()
-    if stage == 'export_video':
-        assert bar.settings_scroll.verticalScrollBar().maximum() == 0
-    else:
-        assert bar.settings_scroll.height() <= 240
-    assert window.rect().contains(bar.mapTo(window, bar.rect().bottomRight()))
-    assert window.left_scroll.height() > 100
+    footer = bar.geometry()
     for _ in range(3):
-        bar.settings_section.header_button.click()
+        bar.settings_section.set_expanded(True)
         settle()
-        assert bar.height() < expanded_height
-        assert bar.actions.isVisible()
-        bar.settings_section.header_button.click()
-        settle()
-    assert window.gif_export_panel.fps_combo.value() == 17
-    assert window.video_export_panel.fps_combo.currentText() == '24'
-    window.export_tabs.setCurrentWidget(window.dejitter_page)
-    settle()
-    assert bar.settings_scroll.isAncestorOf(window.dejitter_export_group)
-    assert window.dejitter_export_group.isVisible()
-    assert not window.image_export_group.isVisible()
-    assert not window.video_export_panel.isVisible()
-    window.export_tabs.setCurrentIndex(0)
-    settle()
-    assert window.video_export_panel.isVisible() == (stage == 'export_video')
-    assert window.image_export_group.isVisible() == (stage != 'export_video')
-
-
-@pytest.mark.parametrize('width,height,font_px,repeat_fps', [
-    (1120, 720, 13, []),
-    (1120, 720, 13, [12, 6]),
-    (1120, 720, 17, []),
-    (1420, 920, 17, [12, 6]),
-])
-def test_video_settings_fit_without_scrolling(window, width, height, font_px, repeat_fps):
-    window.setStyleSheet(window.styleSheet().replace('font-size: 13px;', f'font-size: {font_px}px;'))
-    window.resize(width, height)
-    window.show()
-    window._set_selected_export_stage_id('export_video', save=False)
-    panel = window.video_export_panel
-    panel.repeat_editor.set_values(repeat_fps)
-    panel.fps_combo.setCurrentText('24')
-    settle()
-    before = panel.current_state()
-    bar = window.export_action_bar
-    controls = [
-        panel.video_format_widget, panel.codec_widget, panel.fps_combo,
-        panel.auto_fps_button, panel.repeat_editor.add_button,
-        panel.frame_size_combo, panel.show_safe_frame_check, panel.orientation_widget,
-        panel.frame_width_spin, panel.frame_height_spin, panel.preset_widget,
-        panel.crf_spin, panel.preserve_temp_files_check, panel.hint_label, panel.status_label,
-        *(row for row, _label, _combo in panel.repeat_editor.rows),
-    ]
-    for _ in range(2):
-        viewport = bar.settings_scroll.viewport()
-        # 字体/新增行会连带触发滚动条、可用宽度和换行的多轮布局。
-        wait_until(lambda: bar.settings_scroll.verticalScrollBar().maximum() == 0
-                   and all(viewport.rect().contains(control.rect().translated(
-                       control.mapTo(viewport, QPoint()))) for control in controls))
-        assert bar.settings_scroll.verticalScrollBar().maximum() == 0
-        assert bar.settings_scroll.horizontalScrollBar().maximum() == 0
-        for control in controls:
-            assert control.isVisible()
-            rect = control.rect().translated(control.mapTo(viewport, QPoint()))
-            assert viewport.rect().contains(rect), type(control).__name__
-            assert control.height() >= control.minimumSizeHint().height()
-        assert window.rect().contains(bar.rect().translated(bar.mapTo(window, QPoint())))
-        assert panel.export_button.isVisible()
-        # 键盘收起/展开、切换导出类型后，尺寸与参数均应恢复。
+        assert window.inspector_scroll.isAncestorOf(window.image_export_group)
+        assert window.inspector_scroll.isAncestorOf(window.video_export_panel)
         bar.settings_section.header_button.setFocus()
         QTest.keyClick(bar.settings_section.header_button, Qt.Key.Key_Space)
         settle()
-        assert not panel.fps_combo.isVisible()
-        assert panel.export_button.isVisible()
-        QTest.keyClick(bar.settings_section.header_button, Qt.Key.Key_Space)
-        window._set_selected_export_stage_id('export_image', save=False)
-        settle()
-        assert bar.settings_scroll.height() <= 240
-        window._set_selected_export_stage_id('export_video', save=False)
-        settle()
-        assert panel.current_state() == before
-
-    window.export_tabs.setCurrentWidget(window.collage.page)
-    settle()
-    assert not bar.settings_section.isVisible()
-    assert bar.actions.currentWidget() is window.collage.actions
-    window.export_tabs.setCurrentIndex(0)
-    wait_until(lambda: bar.settings_section.isVisible()
-               and bar.settings_scroll.verticalScrollBar().maximum() == 0)
-    assert panel.current_state() == before
-    assert panel.export_button.isVisible()
+        assert not bar.settings_section.is_expanded()
+        assert bar.geometry() == footer
+        assert bar.actions.isVisible()
+    assert window.gif_export_panel.fps_combo.value() == 17
+    assert window.video_export_panel.fps_combo.currentText() == '24'
+    window.mode_bar.setCurrentIndex(1)
+    bar.settings_section.set_expanded(True)
+    assert window.dejitter_export_group.isVisible()
+    assert bar.isAncestorOf(window.dejitter_preprocess_btn)
 
 
-def test_video_repeat_rows_resize_settings_and_keep_cancel_reachable(window):
+@pytest.mark.parametrize('font_px', [13, 17])
+def test_video_settings_scroll_and_cancel_stays_reachable(window, font_px):
     window.resize(1120, 720)
+    window.setStyleSheet(window.styleSheet().replace('font-size: 13px;', f'font-size: {font_px}px;'))
     window.show()
     window._set_selected_export_stage_id('export_video', save=False)
     panel = window.video_export_panel
-    settle()
-    bar = window.export_action_bar
-    original_height = bar.height()
-    panel.repeat_editor.add_button.click()
-    settle()
-    assert bar.height() > original_height
-    assert bar.settings_scroll.verticalScrollBar().maximum() == 0
-    # 极端列表仍可访问每一行，不能压扁控件或把取消按钮挤出窗口。
     panel.repeat_editor.set_values([12] * 16)
+    window.export_action_bar.settings_section.set_expanded(True)
     panel.set_busy(True)
     settle()
-    assert bar.settings_scroll.verticalScrollBar().maximum() > 0
-    assert panel.cancel_button.isVisible()
-    assert window.rect().contains(panel.cancel_button.rect().translated(
-        panel.cancel_button.mapTo(window, QPoint())))
-    panel.set_busy(False)
-    panel.repeat_editor.set_values([])
-    settle()
-    assert bar.settings_scroll.verticalScrollBar().maximum() == 0
-    assert bar.height() == original_height
+    scroll = window.inspector_scroll
+    assert scroll.verticalScrollBar().maximum() > 0
+    for row in (panel.fps_combo, panel.repeat_editor.rows[-1][0], panel.crf_spin):
+        scroll.ensureWidgetVisible(row)
+        settle()
+        assert scroll.viewport().rect().contains(row.mapTo(scroll.viewport(), row.rect().center()))
+        assert panel.cancel_button.isVisible()
+        assert window.rect().contains(panel.cancel_button.mapTo(window, panel.cancel_button.rect().bottomRight()))
+    assert panel.repeat_editor.values() == [12] * 16

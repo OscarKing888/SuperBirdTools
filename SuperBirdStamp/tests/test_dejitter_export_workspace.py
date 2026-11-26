@@ -64,6 +64,8 @@ def test_export_saves_original_then_loads_only_exported_images(window, monkeypat
     assert saved_original['editor_state']['current_render_settings']['dejitter_reference_source'] == str(paths[0])
     assert saved_original['photos'][1]['render_settings']['crop_box'] == [.2, .2, .7, .7]
     saved_target, outputs = workspace_photos(target)
+    assert saved_original['editor_state']['work_mode'] == 'dejitter'
+    assert saved_target['editor_state']['work_mode'] == 'template'
     assert [entry['sequence'] for entry in saved_target['photos']] == [1, 2]
     assert outputs == [target.parent / f'{index:04d}_{path.stem}.{output_format}'
                        for index, path in enumerate(paths, 1)]
