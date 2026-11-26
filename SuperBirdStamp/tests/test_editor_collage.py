@@ -38,8 +38,8 @@ def test_tab_order_preview_export_overlay_and_workspace(window, tmp_path):
     window.export_tabs.setCurrentWidget(collage.page)
     assert window.preview_pages.currentWidget() is collage.preview_host
     assert window.export_action_bar.actions.currentWidget() is collage.actions
-    assert window.export_action_bar.settings_section.isVisible()
-    window.export_action_bar.settings_section.set_expanded(True)
+    assert window.export_action_bar.settings_button.isVisible()
+    window.export_action_bar.settings_button.click()
     assert window.export_action_bar.collage_format.isVisible()
     collage.add_paths([source(tmp_path)])
     ready(collage)

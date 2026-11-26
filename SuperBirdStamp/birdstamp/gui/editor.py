@@ -51,7 +51,6 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -154,6 +153,7 @@ from birdstamp.gui.editor_photo_list import (
     PhotoListItem,
     PhotoListWidget,
 )
+from birdstamp.gui.editor_photo_toolbar import PhotoListToolBar
 from birdstamp.gui.editor_collapsible import CollapsibleSection, CurrentPageTabWidget
 from birdstamp.gui.editor_gif_panel import GifExportPanel
 from birdstamp.gui.editor_video_panel import (
@@ -1153,7 +1153,6 @@ class BirdStampEditorWindow(
         self.export_tabs.tabBar().hide()
         header.addWidget(self.mode_bar)
         self.export_action_bar = ExportActionBar(self)
-        inspector_layout.addWidget(self.export_action_bar.settings_section)
         inspector_layout.addWidget(self.export_tabs)
         inspector_layout.addStretch()
         self.inspector_scroll = QScrollArea()
@@ -1264,22 +1263,9 @@ class BirdStampEditorWindow(
         photos_layout.setContentsMargins(0, 0, 0, 0)
         photos_layout.setSpacing(6)
 
-        photo_manage_row = QHBoxLayout()
-        add_files_btn = QPushButton("添加照片")
-        add_files_btn.clicked.connect(self._pick_files)
-        photo_manage_row.addWidget(add_files_btn)
-
-        add_dir_btn = QPushButton("添加目录")
-        add_dir_btn.clicked.connect(self._pick_directory)
-        photo_manage_row.addWidget(add_dir_btn)
-
-        more = QToolButton()
-        more.setText("更多")
-        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(more)
-        more.setMenu(menu)
-        photo_manage_row.addWidget(more)
-        photos_layout.addLayout(photo_manage_row)
+        self.photo_list = PhotoListWidget()
+        self.photo_toolbar = PhotoListToolBar(self, self.photo_list, db_section)
+        photos_layout.addWidget(self.photo_toolbar)
 
         numbering_row = QHBoxLayout()
         numbering_label = QLabel("起始编号")
@@ -1329,25 +1315,8 @@ class BirdStampEditorWindow(
         self.receive_progress.hide()
         photos_layout.addWidget(self.receive_progress)
 
-        self.photo_list = PhotoListWidget()
         self.photo_list.removeSelectedRequested.connect(self._remove_selected_photos)
-        menu.addAction(self.photo_list.remove_selected_action)
         self.photo_list.refreshMetadataRequested.connect(self._refresh_photo_list_metadata)
-        menu.addAction(self.photo_list.refresh_metadata_action)
-        menu.addAction("清空照片列表", self._clear_photos)
-        menu.addSeparator()
-        thumbnails = menu.addAction("显示小缩略图")
-        thumbnails.setCheckable(True)
-        thumbnails.toggled.connect(self.photo_list.set_row_thumbnails)
-        details = menu.addAction("显示详细列")
-        details.setCheckable(True)
-        details.toggled.connect(self.photo_list.set_detail_columns)
-        menu.addSeparator()
-        menu.addAction("关联 report.db…", self._pick_report_db)
-        manage_db = menu.addAction("管理已关联的数据库")
-        manage_db.setCheckable(True)
-        manage_db.toggled.connect(db_section.setVisible)
-        manage_db.toggled.connect(db_section.set_expanded)
         photos_layout.addWidget(db_section)
         self.photo_list.set_start_number(self.photo_start_number_spin.value())
         self.photo_start_number_spin.valueChanged.connect(self._on_photo_start_number_changed)
@@ -1544,21 +1513,10 @@ class BirdStampEditorWindow(
             self.export_stage_button_group.addButton(radio)
             self.export_stage_buttons[stage.stage_id] = radio
             export_stage_layout.addWidget(radio)
-        export_stage_layout.addStretch(1)
         self._set_selected_export_stage_id(DEFAULT_EXPORT_STAGE_ID, save=False)
 
-        image_export_group = QWidget(self)
-        self.image_export_group = image_export_group
-        image_export_layout = QVBoxLayout(image_export_group)
-        image_export_layout.setContentsMargins(8, 8, 8, 8)
-        image_export_layout.setSpacing(6)
-
-        image_export_form = QFormLayout()
-        image_export_form.setContentsMargins(0, 0, 0, 0)
-        _configure_form_layout(image_export_form)
-
-        output_format_widget = QWidget()
-        output_format_layout = QHBoxLayout(output_format_widget)
+        self.image_export_group = QWidget()
+        output_format_layout = QHBoxLayout(self.image_export_group)
         output_format_layout.setContentsMargins(0, 0, 0, 0)
         output_format_layout.setSpacing(10)
         self.output_format_button_group = QButtonGroup(self)
@@ -1588,7 +1546,6 @@ class BirdStampEditorWindow(
                 self.output_format_buttons[suffix] = radio
                 output_format_layout.addWidget(radio)
         output_format_layout.addStretch(1)
-        image_export_form.addRow("输出格式", output_format_widget)
         self._set_selected_output_suffix("png", save=False)
 
         self.image_export_actions = QWidget()
@@ -1605,12 +1562,10 @@ class BirdStampEditorWindow(
         self.image_cancel_btn.clicked.connect(self._cancel_image_export)
         export_btn_row.addWidget(self.image_cancel_btn)
         self.image_cancel_btn.hide()
-        image_export_layout.addLayout(image_export_form)
 
         self.gif_export_panel = GifExportPanel()
         self.gif_export_panel.optionsChanged.connect(self._on_image_export_preferences_changed)
         self.gif_export_panel.autoFpsRequested.connect(self._on_gif_auto_fps_requested)
-        image_export_layout.addWidget(self.gif_export_panel)
 
         self.image_export_progress = QProgressBar()
         self.image_export_progress.setMinimum(0)

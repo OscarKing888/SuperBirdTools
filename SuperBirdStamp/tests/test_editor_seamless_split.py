@@ -60,7 +60,11 @@ def test_page_workspace_ratios_and_navigation(window, tmp_path):
     window.export_tabs.setCurrentWidget(split.page)
     assert window.preview_pages.currentWidget() is split.preview_host
     assert window.export_action_bar.actions.currentWidget() is split.actions
-    assert not window.export_action_bar.settings_section.isVisible()
+    bar = window.export_action_bar
+    assert bar.settings_button.isVisible() and not split.output_form.isVisible()
+    bar.settings_button.click()
+    assert split.output_form.isVisible() and bar.settings_popup.isAncestorOf(split.quality)
+    bar.settings_button.click()
     split.set_source(source(tmp_path))
     ready(split)
     assert split.options().size == (3240, 1440)
@@ -280,7 +284,9 @@ def test_invalid_options_contain_and_fold_state(window, tmp_path, monkeypatch):
     ready(split)
     assert split.crop() == pytest.approx(before)
     snapshot = deepcopy(split.state(tmp_path / '工作区.json'))
-    for section in (split.layout_group, split.framing_group, split.output_group):
+    window.export_action_bar.settings_button.click()
+    window.export_action_bar.settings_button.click()
+    for section in (split.layout_group, split.framing_group):
         for _ in range(2):
             section.header_button.click()
             section.header_button.click()
@@ -416,7 +422,7 @@ def test_rendered_geometry_small_window_font_theme(window, tmp_path, dark, large
     split.single.setChecked(True)
     _APP.processEvents()
     assert split.export_current_button.isEnabled()
-    assert split.export_current_button.width() >= split.export_current_button.sizeHint().width()
+    wait_for(lambda: split.export_current_button.width() >= split.export_current_button.sizeHint().width())
     if folder:
         window.grab().save(str(directory / (prefix + ('split-single-dark.png' if dark else 'split-single-light.png'))))
     assert split.crop() == tuple(before['crops'][0]['box'])

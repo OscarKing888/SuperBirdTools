@@ -3,6 +3,7 @@ from time import monotonic
 
 import pytest
 from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDockWidget, QScrollArea, QTabWidget
 from PIL import Image
@@ -33,7 +34,8 @@ def test_export_actions_stay_visible_when_scrolled_and_collapsed(window):
     bar = window.export_action_bar
     assert window.overlay_dock.isHidden()
     scroll = window.inspector_scroll
-    assert scroll.isAncestorOf(window.image_export_group)
+    assert bar.settings_popup.isAncestorOf(window.image_export_group)
+    assert not scroll.isAncestorOf(bar.settings_popup)
     assert not scroll.isAncestorOf(bar)
     origin = window.export_current_btn.mapTo(window, QPoint())
     mode_position = window.mode_bar.mapTo(window, QPoint())
@@ -42,7 +44,7 @@ def test_export_actions_stay_visible_when_scrolled_and_collapsed(window):
         settle()
         assert window.export_current_btn.mapTo(window, QPoint()) == origin
         assert window.mode_bar.mapTo(window, QPoint()) == mode_position
-    bar.settings_section.set_expanded(True)
+    bar.settings_button.click()
     assert window.image_export_group.isVisible()
     window.workspace_splitter.set_panel_visible(2, False)
     assert window.export_current_btn.isVisible()
@@ -51,6 +53,89 @@ def test_export_actions_stay_visible_when_scrolled_and_collapsed(window):
         assert window.export_tabs.currentIndex() == index
         assert window.mode_bar.isVisible()
         assert window.rect().contains(bar.mapTo(window, bar.rect().bottomRight()))
+
+
+def test_popup_tracks_output_type_and_leaves_outside_clicks_to_their_target(window):
+    window.resize(1120, 720)
+    window.show()
+    settle()
+    bar = window.export_action_bar
+    window.workspace_splitter.set_panel_visible(2, False)
+    QTest.mouseClick(bar.settings_button, Qt.MouseButton.LeftButton)
+    settle()
+    popup = bar.settings_popup
+    assert popup.isVisible() and window.image_export_group.isVisible()
+    QTest.mouseClick(window.output_format_buttons['jpg'], Qt.MouseButton.LeftButton)
+    assert popup.isVisible() and bar.scope.text().startswith('JPG')
+    QTest.mouseClick(window.export_stage_buttons['export_gif'], Qt.MouseButton.LeftButton)
+    settle()
+    assert popup.isVisible() and window.gif_export_panel.isVisible()
+    assert not window.image_export_group.isVisible()
+    QTest.mouseClick(window.export_stage_buttons['export_video'], Qt.MouseButton.LeftButton)
+    settle()
+    assert popup.isVisible() and window.video_export_panel.isVisible()
+    bar.directory_button.setFocus()
+    QTest.keyClick(bar.directory_button, Qt.Key.Key_Tab)
+    assert window.video_export_panel.isAncestorOf(_APP.focusWidget())
+    QTest.keyClick(_APP.focusWidget(), Qt.Key.Key_Backtab)
+    assert bar.directory_button.hasFocus()
+    combo = window.video_export_panel.frame_size_combo
+    combo.showPopup()
+    settle()
+    QTest.keyClick(combo.view(), Qt.Key.Key_Escape)
+    assert popup.isVisible() and not combo.view().isVisible()
+    window.resize(940, 620)
+    settle()
+    assert window.centralWidget().rect().contains(popup.geometry())
+    assert 0 < bar.y() - popup.geometry().bottom() <= 8
+    anchor = bar.settings_button.mapTo(window.centralWidget(), bar.settings_button.rect().center())
+    assert popup.geometry().left() <= anchor.x() <= popup.geometry().right()
+    QTest.mouseClick(window.mode_bar, Qt.MouseButton.LeftButton, pos=window.mode_bar.tabRect(2).center())
+    assert not popup.isVisible() and window.export_tabs.currentIndex() == 2
+    window.mode_bar.setCurrentIndex(0)
+    QTest.mouseClick(window.export_stage_buttons['export_png'], Qt.MouseButton.LeftButton)
+    bar.settings_button.click()
+    assert window.output_format_buttons['jpg'].isVisible() and window.output_format_buttons['jpg'].isChecked()
+
+
+def test_photo_toolbar_shows_direct_actions_and_preserves_tree_shortcuts(window, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+    window.resize(1120, 720)
+    window.show()
+    settle()
+    toolbar = window.photo_toolbar
+    edit, view = toolbar.edit_tools, toolbar.view_tools
+    actions = edit.actions() + view.actions()
+    assert len(actions) == 9
+    for action in actions:
+        group = edit if action in edit.actions() else view
+        button = group.widgetForAction(action)
+        assert button.isVisibleTo(toolbar) and not button.icon().isNull()
+        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert button.accessibleName() == action.text() and action.text() in button.toolTip()
+    remove = window.photo_list.remove_selected_action
+    assert remove.shortcut().toString(QKeySequence.SequenceFormat.NativeText) in edit.widgetForAction(remove).toolTip()
+    assert 'F5' in edit.widgetForAction(window.photo_list.refresh_metadata_action).toolTip()
+    assert view.y() >= edit.geometry().bottom()
+    window.workspace_splitter.moveSplitter(window.workspace_splitter.widget(0).minimumWidth(), 1)
+    settle()
+    assert all(group.widgetForAction(action).isVisible() for group in (edit, view) for action in group.actions())
+    window.workspace_splitter.moveSplitter(520, 1)
+    settle()
+    assert view.y() == edit.y()
+    calls = []
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *_args: (calls.append('photos') or [], ''))
+    edit.widgetForAction(edit.actions()[0]).click()
+    assert calls == ['photos']
+    thumbs, details, _, manage = view.actions()
+    for action in (thumbs, details, manage):
+        button = view.widgetForAction(action)
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert action.isChecked() and button.isChecked()
+    assert window.photo_list.row_thumbnails and window.photo_list._details
+    assert window.report_db_list.isVisible()
+    QTest.keyClick(view.widgetForAction(manage), Qt.Key.Key_Space)
+    assert not window.report_db_list.isVisible()
 
 
 def test_export_modes_busy_and_video_cancel_use_original_actions(window):
@@ -110,6 +195,8 @@ def test_footer_cancels_photo_list_export_during_preparation(window, tmp_path, m
     clicked = []
 
     def cancel():
+        assert not window.export_action_bar.settings_popup.isVisible()
+        assert not window.export_action_bar.options.isEnabled()
         clicked.append(window.image_cancel_btn.isVisible() and window.image_cancel_btn.isEnabled())
         window.image_cancel_btn.click()
 
@@ -119,25 +206,31 @@ def test_footer_cancels_photo_list_export_during_preparation(window, tmp_path, m
 
     picker = 'getSaveFileName' if stage == 'export_gif' else 'getExistingDirectory'
     monkeypatch.setattr(QFileDialog, picker, choose)
-    window.export_batch_btn.click()
+    window.export_action_bar.settings_button.click()
+    assert window.export_action_bar.settings_popup.isVisible()
+    QTest.mouseClick(window.export_batch_btn, Qt.MouseButton.LeftButton)
     assert clicked == [True]
     assert '已取消导出' in window.statusBar().currentMessage()
     assert not list(output.iterdir())
     assert window.mode_bar.isEnabled() and window.export_batch_btn.isEnabled()
+    assert window.export_action_bar.options.isEnabled()
 
 
 def test_export_directory_selection_supplies_actual_dialogs(window, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QFileDialog
     bar = window.export_action_bar
+    window.show()
+    bar.settings_button.click()
     monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *_args: str(tmp_path))
     for index, keys in ((0, ('image', 'batch')), (1, ('dejitter',)), (2, ('collage',))):
         window.mode_bar.setCurrentIndex(index)
-        bar._choose_directory()
+        QTest.mouseClick(bar.directory_button, Qt.MouseButton.LeftButton)
+        assert bar.settings_popup.isVisible()
         assert bar.directory.text() == str(tmp_path)
         assert all(getattr(window, f'_{key}_export_last_output_dir') == tmp_path for key in keys)
     window.mode_bar.setCurrentIndex(0)
     window._set_selected_export_stage_id('export_video', save=False)
-    bar._choose_directory()
+    QTest.mouseClick(bar.directory_button, Qt.MouseButton.LeftButton)
     assert window._suggest_video_output_path('mp4').parent == tmp_path
 
 
@@ -384,7 +477,7 @@ def test_stage_folding_survives_reorder_and_keeps_parameters(window):
 
 
 @pytest.mark.parametrize('stage', ['export_image', 'export_gif', 'export_video'])
-def test_footer_settings_collapse_preserves_values_and_bounds(window, stage):
+def test_footer_popup_preserves_values_canvas_and_footer_bounds(window, stage):
     window.resize(1120, 720)
     window.show()
     window._set_selected_export_stage_id(stage, save=False)
@@ -393,21 +486,26 @@ def test_footer_settings_collapse_preserves_values_and_bounds(window, stage):
     window.video_export_panel.fps_combo.setCurrentText('24')
     settle()
     footer = bar.geometry()
+    canvas = window.preview_pages.geometry()
+    popup = bar.settings_popup
     for _ in range(3):
-        bar.settings_section.set_expanded(True)
+        bar.settings_button.setFocus()
+        QTest.keyClick(bar.settings_button, Qt.Key.Key_Space)
         settle()
-        assert window.inspector_scroll.isAncestorOf(window.image_export_group)
-        assert window.inspector_scroll.isAncestorOf(window.video_export_panel)
-        bar.settings_section.header_button.setFocus()
-        QTest.keyClick(bar.settings_section.header_button, Qt.Key.Key_Space)
+        assert popup.isVisible() and popup.scroll.isAncestorOf(window.video_export_panel)
+        assert popup.geometry().bottom() < footer.top()
+        assert window.centralWidget().rect().contains(popup.geometry())
+        assert popup.close_button.hasFocus()
+        QTest.keyClick(popup.close_button, Qt.Key.Key_Escape)
         settle()
-        assert not bar.settings_section.is_expanded()
-        assert bar.geometry() == footer
+        assert not popup.isVisible() and not bar.settings_button.isChecked()
+        assert bar.settings_button.hasFocus()
+        assert bar.geometry() == footer and window.preview_pages.geometry() == canvas
         assert bar.actions.isVisible()
     assert window.gif_export_panel.fps_combo.value() == 17
     assert window.video_export_panel.fps_combo.currentText() == '24'
     window.mode_bar.setCurrentIndex(1)
-    bar.settings_section.set_expanded(True)
+    bar.settings_button.click()
     assert window.dejitter_export_group.isVisible()
     assert bar.isAncestorOf(window.dejitter_preprocess_btn)
 
@@ -420,10 +518,10 @@ def test_video_settings_scroll_and_cancel_stays_reachable(window, font_px):
     window._set_selected_export_stage_id('export_video', save=False)
     panel = window.video_export_panel
     panel.repeat_editor.set_values([12] * 16)
-    window.export_action_bar.settings_section.set_expanded(True)
+    window.export_action_bar.settings_button.click()
     panel.set_busy(True)
     settle()
-    scroll = window.inspector_scroll
+    scroll = window.export_action_bar.settings_popup.scroll
     assert scroll.verticalScrollBar().maximum() > 0
     for row in (panel.fps_combo, panel.repeat_editor.rows[-1][0], panel.crf_spin):
         scroll.ensureWidgetVisible(row)

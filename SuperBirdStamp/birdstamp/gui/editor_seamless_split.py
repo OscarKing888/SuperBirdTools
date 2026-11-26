@@ -244,7 +244,10 @@ class SeamlessSplitEditor(QObject):
         self.undo_button = self._button('撤销', lambda: self.undo_crop(False), row)
         self.redo_button = self._button('重做', lambda: self.undo_crop(True), row)
         form.addRow(row)
-        self.output_group, form = self._section('输出设置', root)
+        self.output_group = QWidget()
+        form = QFormLayout(self.output_group)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.output_form = ImageOutputOptionsForm({'split_subdir': '连屏切图', 'split_format': 'png',
                                                    'split_output_mode': 'ask'}, prefix='split', formats=('jpeg', 'png'))
         self.output_form.format.setItemText(0, 'JPEG')
@@ -255,7 +258,7 @@ class SeamlessSplitEditor(QObject):
         form.addRow('JPEG 质量', self.quality)
         hint = QLabel('导出整组会处理照片列表中的全部照片，使用统一切分参数和各自裁剪框。\n每张照片导出到独立结果目录，切片同时生成同名 XMP。\n不套用普通裁剪、模板或去抖动；逐张预览可导出当前照片的当前切片。')
         hint.setWordWrap(True)
-        root.addWidget(hint)
+        form.addRow(hint)
         root.addStretch()
         self.ratio.currentIndexChanged.connect(self._ratio_changed)
         self.resolution.currentIndexChanged.connect(self._resolution_changed)
@@ -725,6 +728,7 @@ class SeamlessSplitEditor(QObject):
         exporting = self.exporting()
         ready = self._valid and self.path is not None and not self.closed
         self.page.setEnabled(not exporting and not self.closed)
+        self.output_group.setEnabled(not exporting and not self.closed)
         self.tools.setEnabled(not exporting and not self.closed)
         self.pager.setEnabled(not exporting and not self.closed)
         self.preview.canvas.setEnabled(ready and not exporting and not self.closed)

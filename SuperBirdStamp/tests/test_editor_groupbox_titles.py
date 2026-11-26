@@ -99,7 +99,7 @@ def test_all_editor_group_titles_clear_content(tmp_path, monkeypatch, style_name
             _APP.processEvents()
             titles = _assert_titles_clear(window, font_px)
             window.overlay_dock.close()
-            window.export_action_bar.settings_section.set_expanded(True)
+            window.export_action_bar.settings_button.setChecked(True)
             window.export_tabs.setCurrentIndex(0)
             for stage_id in window.export_stage_buttons:
                 window._set_selected_export_stage_id(stage_id, save=False)
@@ -109,7 +109,8 @@ def test_all_editor_group_titles_clear_content(tmp_path, monkeypatch, style_name
             window.export_tabs.setCurrentIndex(1)
             _APP.processEvents()
             titles.update(_assert_titles_clear(window, font_px))
-            assert {"处理顺序", "导出设置", "GIF 选项", "视频导出", "1. 方式", "叠加层属性"} <= titles
+            assert window.export_action_bar.settings_button.text() == '导出设置'
+            assert {"处理顺序", "播放与尺寸", "画面与编码", "1. 方式", "叠加层属性"} <= titles
             assert window.export_action_bar.isVisible()
 
             # 模板管理器继承同一套样式；不允许只修主窗口里已知的两个分组。

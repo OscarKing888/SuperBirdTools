@@ -1,36 +1,52 @@
 """三栏工作区的导出设置与常驻操作。"""
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
-    QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QWidget,
 )
 
-from .editor_collapsible import CollapsibleSection
+from app_common.toggle_button import ToggleToolButton
+from .editor_export_settings_popup import ExportSettingsPopup
+from .editor_utils import configure_form_layout
 
 
 class _CurrentExportActions(QWidget):
     """当前模式和仍在后台运行的任务使用各自原有的进度与取消控件。"""
 
-    def __init__(self):
+    def __init__(self, options):
         super().__init__()
-        self.rows = QVBoxLayout(self)
+        self.rows = QGridLayout(self)
         self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setColumnStretch(0, 1)
+        self.options = options
         self.pages = []
-        self.index = 0
+        self.index = -1
 
-    def addWidget(self, widget):
-        self.pages.append(widget)
-        self.rows.addWidget(widget)
+    def add_task(self, actions, *status_widgets):
+        index = len(self.pages)
+        status = QWidget()
+        status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row = QHBoxLayout(status)
+        row.setContentsMargins(0, 0, 0, 0)
+        for widget in status_widgets:
+            row.addWidget(widget)
+        self.rows.addWidget(status, index, 0)
+        self.rows.addWidget(actions, index, 2, Qt.AlignmentFlag.AlignRight)
+        self.pages.append((status, actions))
 
     def currentWidget(self):
-        return self.pages[self.index]
+        return self.pages[self.index][1]
 
     def show_tasks(self, current, running):
-        self.index = current
-        for index, page in enumerate(self.pages):
-            page.setVisible(index == current or index in running)
+        if self.index != current:
+            self.rows.addWidget(self.options, current, 1, Qt.AlignmentFlag.AlignRight)
+            self.index = current
+        for index, (status, actions) in enumerate(self.pages):
+            visible = index == current or index in running
+            status.setVisible(visible)
+            actions.setVisible(visible)
 
 
 class ExportActionBar(QFrame):
@@ -46,16 +62,24 @@ class ExportActionBar(QFrame):
         self.scope = QLabel()
         self.scope.setWordWrap(True)
         layout.addWidget(self.mode_label)
-        layout.addWidget(editor.export_stage_widget)
-        layout.addWidget(self.scope, 1)
+        layout.addWidget(self.scope)
 
-        self.settings_section = CollapsibleSection('导出设置', expanded=False)
-        settings = QVBoxLayout(self.settings_section.body)
-        for group in (editor.image_export_group, editor.video_export_panel, editor.dejitter_export_group):
-            settings.addWidget(group)
+        self.options = QWidget()
+        options = QHBoxLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.addWidget(editor.export_stage_widget)
+        self.settings_button = ToggleToolButton('导出设置')
+        self.settings_button.setAccessibleName('导出设置')
+        self.settings_button.setArrowType(Qt.ArrowType.UpArrow)
+        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.settings_button.setToolTip('展开当前输出类型的格式与目录设置')
+        options.addWidget(self.settings_button)
+        self.settings_popup = ExportSettingsPopup(editor, self, self.options, self.settings_button)
+        settings = self.settings_popup.form
 
         self.output_form = QFormLayout()
-        self.output_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        configure_form_layout(self.output_form)
+        self.output_form.addRow('输出格式', editor.image_export_group)
         self.collage_format = QComboBox()
         self.collage_format.addItem('PNG', '.png')
         self.collage_format.addItem('JPEG', '.jpg')
@@ -65,38 +89,33 @@ class ExportActionBar(QFrame):
         self.directory.setReadOnly(True)
         self.directory.setPlaceholderText('导出时选择')
         self.directory.setAccessibleName('默认导出目录')
-        browse = QPushButton('选择…')
-        browse.clicked.connect(self._choose_directory)
+        self.directory_button = QPushButton('选择…')
+        self.directory_button.setAccessibleName('选择默认导出目录')
+        self.directory_button.clicked.connect(self._choose_directory)
         directory.addWidget(self.directory, 1)
-        directory.addWidget(browse)
+        directory.addWidget(self.directory_button)
         self.output_form.addRow('默认目录', directory)
+        self.directory_row = directory
         settings.addLayout(self.output_form)
 
-        self.actions = _CurrentExportActions()
-        layout.addWidget(self.actions, 2)
-        image = QWidget()
-        row = QHBoxLayout(image)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(editor.image_export_progress, 1)
-        row.addWidget(editor.image_export_actions)
-        self.actions.addWidget(image)
-        video = QWidget()
-        row = QHBoxLayout(video)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(editor.video_export_panel.status_label, 1)
-        row.addWidget(editor.video_export_panel.export_actions)
-        self.actions.addWidget(video)
-
+        editor.gif_export_panel.setTitle('播放与尺寸')
+        editor.video_export_panel.setTitle('画面与编码')
+        for group in (editor.gif_export_panel, editor.video_export_panel, editor.dejitter_export_group,
+                      editor.seamless_split.output_group):
+            settings.addWidget(group)
+        self.actions = _CurrentExportActions(self.options)
+        layout.addWidget(self.actions, 1)
+        self.actions.add_task(editor.image_export_actions, editor.image_export_progress)
+        self.actions.add_task(editor.video_export_panel.export_actions, editor.video_export_panel.status_label)
         dejitter = QWidget()
         row = QHBoxLayout(dejitter)
         row.setContentsMargins(0, 0, 0, 0)
-        for widget in (editor.dejitter_analysis_progress, editor.dejitter_analysis_complete,
-                       editor.dejitter_export_progress, editor.dejitter_export_complete,
-                       editor.dejitter_preprocess_btn, editor.dejitter_export_btn):
-            row.addWidget(widget)
-        self.actions.addWidget(dejitter)
-        self.actions.addWidget(editor.collage.actions)
-        self.actions.addWidget(editor.seamless_split.actions)
+        row.addWidget(editor.dejitter_preprocess_btn)
+        row.addWidget(editor.dejitter_export_btn)
+        self.actions.add_task(dejitter, editor.dejitter_analysis_progress, editor.dejitter_analysis_complete,
+                             editor.dejitter_export_progress, editor.dejitter_export_complete)
+        for task in (editor.collage, editor.seamless_split):
+            self.actions.add_task(task.actions, task.status, task.progress)
         self._current_button = self._batch_button = None
         for button in (editor.export_current_btn, editor.export_batch_btn, editor.video_export_panel.export_button,
                        editor.dejitter_export_btn, editor.collage.export_button,
@@ -113,12 +132,19 @@ class ExportActionBar(QFrame):
         gif = index == 0 and e._is_gif_output_selected()
         self.mode_label.setText(('导出', '去抖动导出', '拼图导出', '连屏切图导出')[index])
         e.export_stage_widget.setVisible(index == 0)
-        self.settings_section.setVisible(index != 3)
+        target = ('视频' if video else 'GIF' if gif else '图片', '去抖动', '拼图', '连屏切图')[index]
+        title = f'{target}导出设置'
+        if self.settings_popup.title.text() != title:
+            self.settings_popup.title.setText(title)
+            self.settings_popup.scroll.verticalScrollBar().setValue(0)
+        self.output_form.setRowVisible(e.image_export_group, index == 0 and not video and not gif)
         self.output_form.setRowVisible(self.collage_format, index == 2)
+        self.output_form.setRowVisible(self.directory_row, index != 3)
         self.sync_directory()
-        e.image_export_group.setVisible(index == 0 and not video)
+        e.gif_export_panel.setVisible(gif)
         e.video_export_panel.setVisible(video)
         e.dejitter_export_group.setVisible(index == 1)
+        e.seamless_split.output_group.setVisible(index == 3)
         e.export_current_btn.setVisible(not gif)
         if index == 3:
             current, batch, page = e.seamless_split.export_current_button, e.seamless_split.export_button, 4
@@ -172,9 +198,10 @@ class ExportActionBar(QFrame):
     def _choose_directory(self):
         e = self.editor
         initial = self.directory.text() or (str(e.current_path.parent) if e.current_path else '')
-        picked = QFileDialog.getExistingDirectory(self, '选择默认导出目录', initial)
+        keys = self._directory_keys()
+        picked = QFileDialog.getExistingDirectory(self.settings_popup, '选择默认导出目录', initial)
         if picked:
-            for key in self._directory_keys():
+            for key in keys:
                 setattr(e, f'_{key}_export_last_output_dir', Path(picked))
                 e._save_remembered_output_dir(f'last_{key}_output_dir', Path(picked),
                                              workspace_setting=key in ('image', 'batch', 'video'))

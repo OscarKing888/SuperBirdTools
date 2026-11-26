@@ -212,27 +212,6 @@ class _BirdStampExporterMixin:
             except Exception:
                 pass
 
-        image_export_group = getattr(self, "image_export_group", None)
-        if image_export_group is not None:
-            try:
-                image_export_group.setVisible(not is_video)
-            except Exception:
-                pass
-
-        gif_export_panel = getattr(self, "gif_export_panel", None)
-        if gif_export_panel is not None:
-            try:
-                gif_export_panel.setVisible(is_gif)
-            except Exception:
-                pass
-
-        video_export_panel = getattr(self, "video_export_panel", None)
-        if video_export_panel is not None:
-            try:
-                video_export_panel.setVisible(is_video)
-            except Exception:
-                pass
-
         action_bar = getattr(self, "export_action_bar", None)
         if action_bar is not None:
             action_bar.sync()
@@ -333,7 +312,9 @@ class _BirdStampExporterMixin:
         # for the duration of this synchronous command, including the transitions between phases.
         controls = []
         if hasattr(self, 'workspace_splitter'):
-            controls = [self.workspace_splitter, self.mode_bar, self.menuBar(), *self.actions()]
+            self.export_action_bar.settings_button.setChecked(False)
+            controls = [self.workspace_splitter, self.mode_bar, self.menuBar(), self.export_action_bar.options,
+                        *self.actions()]
         enabled = [control for control in controls if control.isEnabled()]
         for control in enabled:
             control.setEnabled(False)
