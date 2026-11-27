@@ -52,6 +52,29 @@ def test_filter_and_keyboard_choice_commit_once_and_undo(panel, query):
     assert panel.selected()['text_source']['key'] == 'bird_species_pinyin'
 
 
+def test_pinyin_alignment_follows_the_field_and_supports_keyboard_undo(panel):
+    option = panel.widgets['align_pinyin_to_name']
+    assert not option.isVisible()
+    source = {'type': 'auto', 'key': '{bird_pinyin}'}
+    panel.edit('text_source', source)
+    assert option.isVisible() and option.isChecked()
+    option.setFocus()
+    QTest.keyClick(option, Qt.Key.Key_Space)
+    assert panel.selected()['align_pinyin_to_name'] is False
+    assert panel.selected()['text_source'] == source
+    panel.undo()
+    assert option.isChecked()
+    panel.redo()
+    assert not option.isChecked()
+    panel.edit('locked', True)
+    assert not option.isEnabled()
+    panel.edit('locked', False)
+    panel.edit('text_mode', 'literal')
+    assert not option.isVisible()
+    panel.edit('text_mode', 'metadata')
+    assert option.isVisible() and not option.isChecked()
+
+
 def test_empty_clear_escape_and_reopen_do_not_modify_existing_layer(panel):
     combo = panel.metadata
     panel.edit('text_source', {'type': 'auto', 'key': 'iso'})

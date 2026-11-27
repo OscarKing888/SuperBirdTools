@@ -157,6 +157,8 @@ Badge 的 `badge_shape` 支持默认 `rounded_rect` 与 `circle`；缺失/无效
 
 模板列表上方固定提供“导入 / 导出”原生按钮，列表独立滚动；无有效选择时禁用导出。`editor_template.import_template_file` 校验外部 JSON，兼容旧 `fields` 与新 `overlays`（含内嵌素材），按源文件名导入，遇到同名文件自动加序号并选中新模板。导出先提交待输入文字，经既有 `save_template_payload` 原子写入当前模板，文件对话框补全 `.json` 并负责覆盖确认。取消或导入失败保持当前模板。核心文件操作可直接复用；此入口用于窗口内模板交换，不扩展 CLI，现有 `render --template` 可直接使用导出文件。回归见 [test_template_transfer.py](../tests/test_template_transfer.py)。
 
+鸟名逐字注音由 [overlays/pinyin.py](../birdstamp/overlays/pinyin.py) 使用场景已解析的元数据文字和实际字体排版。拼音层的 `align_pinyin_to_name` 默认开启，模板、逐照片覆盖及旧字段模板共用 [build_scene](../birdstamp/overlays/render.py)。配对规则与编辑操作见 [叠加层编辑](OVERLAY_EDITOR.md)，逐字像素与预览/导出回归见 [test_overlay_pinyin_alignment.py](../tests/test_overlay_pinyin_alignment.py)。
+
 ## 4. 预览与导出图像管线
 
 ```mermaid

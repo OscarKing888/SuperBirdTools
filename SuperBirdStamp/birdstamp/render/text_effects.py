@@ -51,10 +51,34 @@ def effect_geometry(effects, scale):
     return stroke, dx, dy, blur, margins
 
 
-def styled_text_layer(text, box, *, font, color, style, effects, scale, return_ink_bounds=False):
+def apply_text_shadow(layer, effects, scale):
+    """在整行字形背后合成一次阴影，接管输入图层并返回合成结果。"""
+    if not effects['shadow_enabled'] or effects['shadow_opacity'] <= 0:
+        return layer
+    _, dx, dy, blur, _ = effect_geometry(effects, scale)
+    alpha = layer.getchannel('A')
+    if blur:
+        blurred = alpha.filter(ImageFilter.GaussianBlur(blur))
+        alpha.close()
+        alpha = blurred
+    opacity = effects['shadow_opacity'] / 100
+    mask = alpha.point([round(i*opacity) for i in range(256)])
+    alpha.close()
+    shadow = Image.new('RGBA', layer.size, effects['shadow_color'])
+    shadow.putalpha(mask)
+    mask.close()
+    combined = Image.new('RGBA', layer.size)
+    combined.alpha_composite(shadow, (dx, dy))
+    combined.alpha_composite(layer)
+    shadow.close()
+    layer.close()
+    return combined
+
+
+def styled_text_layer(text, box, *, font, color, style, effects, scale, return_ink_bounds=False, draw_shadow=True):
     """返回局部图层及文字原点；排版可额外取合成阴影前的字形边界。"""
     left, top, right, bottom = box
-    stroke, dx, dy, blur, margins = effect_geometry(effects, scale)
+    stroke, _, _, _, margins = effect_geometry(effects, scale)
     ml, mt, mr, mb = margins
     layer = Image.new('RGBA', (max(1, right-left)+10+ml+mr, max(1, bottom-top)+10+mt+mb))
     draw = ImageDraw.Draw(layer)
@@ -85,24 +109,8 @@ def styled_text_layer(text, box, *, font, color, style, effects, scale, return_i
         layer.close()
         layer = transformed
     ink_bounds = layer.getbbox() if return_ink_bounds else None
-    if effects['shadow_enabled'] and effects['shadow_opacity'] > 0:
-        alpha = layer.getchannel('A')
-        if blur:
-            blurred = alpha.filter(ImageFilter.GaussianBlur(blur))
-            alpha.close()
-            alpha = blurred
-        opacity = effects['shadow_opacity'] / 100
-        mask = alpha.point([round(i*opacity) for i in range(256)])
-        alpha.close()
-        shadow = Image.new('RGBA', layer.size, effects['shadow_color'])
-        shadow.putalpha(mask)
-        mask.close()
-        combined = Image.new('RGBA', layer.size)
-        combined.alpha_composite(shadow, (dx, dy))
-        combined.alpha_composite(layer)
-        shadow.close()
-        layer.close()
-        layer = combined
+    if draw_shadow:
+        layer = apply_text_shadow(layer, effects, scale)
     origin = (5+ml, 5+mt)
     if return_ink_bounds:
         return layer, origin, ink_bounds
