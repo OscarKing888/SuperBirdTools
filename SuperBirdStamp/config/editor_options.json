@@ -101,9 +101,9 @@
     {"value": "h265", "label": "H.265 / libx265"}
   ],
   "video_preset_options": [
-    {"value": "fast", "label": "fast"},
-    {"value": "medium", "label": "medium"},
-    {"value": "slow", "label": "slow"}
+    {"value": "fast", "label": "最差质量"},
+    {"value": "medium", "label": "中等质量"},
+    {"value": "slow", "label": "最佳质量"}
   ],
   "video_orientation_options": [
     {"value": "landscape", "label": "横屏"},

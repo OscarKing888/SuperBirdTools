@@ -27,7 +27,11 @@ _FALLBACK_DEFAULT_GIF_FPS = 24.0
 _FALLBACK_DEFAULT_GIF_LOOP = 0
 _FALLBACK_VIDEO_CONTAINER_OPTIONS: list[tuple[str, str]] = [("mp4", "MP4"), ("mov", "MOV"), ("raw", "无压缩")]
 _FALLBACK_VIDEO_CODEC_OPTIONS: list[tuple[str, str]] = [("h264", "H.264 / libx264"), ("h265", "H.265 / libx265")]
-_FALLBACK_VIDEO_PRESET_OPTIONS: list[tuple[str, str]] = [("fast", "fast"), ("medium", "medium"), ("slow", "slow")]
+_FALLBACK_VIDEO_PRESET_OPTIONS: list[tuple[str, str]] = [
+    ("最差质量", "fast"),
+    ("中等质量", "medium"),
+    ("最佳质量", "slow"),
+]
 _FALLBACK_VIDEO_ORIENTATION_OPTIONS: list[tuple[str, str]] = [("横屏", "landscape"), ("竖屏", "portrait")]
 _FALLBACK_VIDEO_FRAME_SIZE_OPTIONS: list[dict[str, Any]] = [
     {"label": "首帧尺寸", "mode": "auto", "width": 0, "height": 0},
@@ -313,9 +317,9 @@ def load_editor_options() -> dict[str, Any]:
         default_video_codec = video_codec_options[0][0] if video_codec_options else _FALLBACK_DEFAULT_VIDEO_CODEC
 
     default_video_preset = str(raw.get("default_video_preset") or "").strip().lower() or _FALLBACK_DEFAULT_VIDEO_PRESET
-    preset_values = {value for value, _label in video_preset_options}
+    preset_values = {value for _label, value in video_preset_options}
     if default_video_preset not in preset_values:
-        default_video_preset = video_preset_options[0][0] if video_preset_options else _FALLBACK_DEFAULT_VIDEO_PRESET
+        default_video_preset = video_preset_options[0][1] if video_preset_options else _FALLBACK_DEFAULT_VIDEO_PRESET
 
     default_video_orientation = (
         str(raw.get("default_video_orientation") or "").strip().lower() or _FALLBACK_DEFAULT_VIDEO_ORIENTATION

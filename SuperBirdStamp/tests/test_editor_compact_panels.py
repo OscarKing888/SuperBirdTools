@@ -540,6 +540,24 @@ def test_option_forms_align_short_and_long_labels_at_the_field_column(window):
             assert form.labelAlignment() & Qt.AlignmentFlag.AlignRight
 
 
+def test_video_preset_labels_preserve_encoder_values_and_default(window, monkeypatch):
+    from birdstamp.gui import editor_options
+
+    expected = [('最差质量', 'fast'), ('中等质量', 'medium'), ('最佳质量', 'slow')]
+    panel = window.video_export_panel
+    assert [(button.text(), value) for value, button in panel.preset_buttons.items()] == expected
+    assert panel.current_request().preset == 'slow'
+    for label, value in expected:
+        panel.set_state({'preset': value})
+        assert panel.preset_button_group.checkedButton().text() == label
+        assert panel.current_state()['preset'] == panel.current_request().preset == value
+
+    monkeypatch.setattr(editor_options, '_load_builtin_editor_options_raw', lambda: {})
+    fallback = editor_options.load_editor_options()
+    assert fallback['video_preset_options'] == expected
+    assert fallback['default_video_preset'] == 'slow'
+
+
 def test_video_popup_sizes_to_current_options_and_font(window):
     window.resize(1120, 720)
     window.show()
