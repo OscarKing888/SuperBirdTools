@@ -8,7 +8,7 @@ from typing import Any
 
 from birdstamp.config import resolve_bundled_path
 from birdstamp.photo_numbering import normalize_start_number
-from birdstamp.overlays.model import number as _overlay_number
+from birdstamp.overlays.model import flag as _overlay_flag, number as _overlay_number
 from birdstamp.image_dejitter.matching_options import normalize_matching_settings
 from birdstamp.render.text_effects import normalize_text_effects
 from birdstamp.render.text_scale import TEXT_SCALE_DEFAULT, TEXT_SCALE_MIN, TEXT_SCALE_MAX
@@ -486,6 +486,7 @@ from birdstamp.overlays.badge import normalize_badge
 BADGE_DEFAULTS = normalize_badge(_load_builtin_editor_options_raw().get("overlay_badge", {}))
 
 OVERLAY_NEW_TEXT_SIZE = _bounded_preview_option("overlay_new_text_size", 48, 8, 300)
+OVERLAY_ALIGN_PINYIN_TO_NAME = _overlay_flag(_load_builtin_editor_options_raw().get("overlay_align_pinyin_to_name"))
 OVERLAY_IMAGE_WIDTH_PCT = _bounded_preview_option("overlay_image_width_pct", 30, 1, 100)
 OVERLAY_SNAP_DISTANCE = _bounded_preview_option("overlay_snap_distance", 6, 0, 30)
 OVERLAY_ROTATION_STEP = _bounded_preview_option("overlay_rotation_step", 15, 1, 90)

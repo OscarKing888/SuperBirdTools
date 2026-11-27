@@ -6,6 +6,7 @@ import math
 from PIL import Image, ImageColor, ImageDraw
 from .model import document, number
 from .assets import decode_asset
+from .pinyin import TextRun, metadata_field_key, position_pinyin_layers, prepare_pinyin_layers
 
 
 @dataclass
@@ -17,6 +18,7 @@ class Layer:
     rotation: float = 0
     effective_scale: float = 1
     content_box: tuple[int, int, int, int] | None = None  # 素材像素中的字形或可见图像边界
+    pinyin_target: str | None = None  # 本次场景匹配到的中文鸟名图层。
 
     def corners(self, *, content=False):
         c, s = math.cos(math.radians(self.rotation)), math.sin(math.radians(self.rotation))
@@ -56,8 +58,19 @@ class Scene:
             layer.pixels.close()
 
 
-def _text_layer(t, field, size, photo_info, raw_metadata, text_scale):
-    effects = t.normalize_text_effects(field)
+def _render_text(t, field, text, font, effect_scale, runs):
+    with Image.new('RGB', (1, 1)) as probe:
+        text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
+    pixels, origin, ink = t.styled_text_layer(
+        text, box, font=font, color=field['color'], style=field['style'], effects=t.normalize_text_effects(field),
+        scale=effect_scale, return_ink_bounds=True)
+    key = metadata_field_key(field)
+    if field['opacity'] > 0 and (key == 'bird_species_cn' or (key == 'bird_species_pinyin' and field['align_pinyin_to_name'])):
+        runs[field['id']] = TextRun(key, text, font, (origin[0] - box[0], origin[1] - box[1]), effect_scale)
+    return pixels, origin, ink
+
+
+def _text_layer(t, field, size, photo_info, font_scale, runs):
     if field.get('text_mode') == 'literal':
         text = field.get('text', '')
     else:
@@ -66,18 +79,16 @@ def _text_layer(t, field, size, photo_info, raw_metadata, text_scale):
         text = t._resolve_template_field_text(provider, photo_info)
     if not text:
         return None
-    factor = t._template_font_scale_for_canvas(*size) * text_scale * field['scale']
+    factor = font_scale * field['scale']
     font = t.load_font(field.get('font_type'), max(1, round(field['font_size']*factor)))
-    with Image.new('RGB', (1,1)) as probe:
-        text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
-    pixels, _, ink = t.styled_text_layer(text, box, font=font, color=field['color'], style=field['style'],
-                                         effects=effects, scale=font.size/field['font_size'], return_ink_bounds=True)
+    pixels, _, ink = _render_text(t, field, text, font, font.size/field['font_size'], runs)
     return Layer(field, pixels, (field['x']*size[0], field['y']*size[1]), pixels.size,
                  field['rotation'], field['scale'], content_box=ink)
 
 
 def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, photo_info=None,
-                text_scale=1.0, draw_text=True, draw_images=True, draw_banner=True, platform_safe_area='off'):
+                text_scale=1.0, draw_text=True, draw_images=True, draw_banner=True, platform_safe_area='off',
+                auto_scale_font=True):
     from birdstamp.gui import editor_template as t
     from birdstamp.render.text_scale import normalize_text_scale
     doc = document(payload)
@@ -89,9 +100,14 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
         enabled = {'badge': draw_text, 'text': draw_text, 'image': draw_images, 'background': draw_banner}
         for item in doc['overlays']:
             item['visible'] = item['visible'] and enabled[item['type']] and item['opacity'] > 0
-    raw_metadata = raw_metadata or {}
+    if raw_metadata is None:
+        raw_metadata = getattr(photo_info, 'raw_metadata', None) or {}
     photo_info = t.ensure_photo_info(photo_info or raw_metadata.get('SourceFile') or '.', raw_metadata=raw_metadata)
     text_scale = normalize_text_scale(text_scale)
+    # auto_scale_font 是旧字段模板的参数，图层文档沿用按逻辑画幅缩放的字号。
+    auto_scale_font = auto_scale_font or 'overlays' in payload
+    font_scale = (t._template_font_scale_for_canvas(*size) if auto_scale_font else 1.) * text_scale
+    runs = {}
     layers = {}
     auto = [i for i in doc['overlays'] if i['type']=='text' and i['visible'] and i['layout_mode']=='auto']
     from .layout import indexes, arrange
@@ -104,16 +120,13 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
         with Image.new('RGB', (1,1)) as probe:
             t._render_legacy_template_overlay(probe, raw_metadata=raw_metadata, metadata_context=metadata_context or {},
                 photo_info=photo_info, template_payload={'fields': fields}, layout_size=size,
-                text_scale=text_scale, _capture=commands)
+                text_scale=text_scale, auto_scale_font=auto_scale_font, _capture=commands)
     try:
         for field, command in commands:
-            text, x, y, color, font, style, rect, effects, effect_scale = command
+            text, x, y, _, font, _, _, _, effect_scale = command
             original = next(i for i in auto if i['id']==field['id'])
-            with Image.new('RGB', (1,1)) as probe:
-                text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
-            pixels, origin, ink = t.styled_text_layer(text, box, font=font, color=color, style=style,
-                                                       effects=effects, scale=effect_scale, return_ink_bounds=True)
-            base = original['font_size'] * t._template_font_scale_for_canvas(*size) * text_scale
+            pixels, origin, ink = _render_text(t, original, text, font, effect_scale, runs)
+            base = original['font_size'] * font_scale
             layers[field['id']] = Layer(original, pixels, (x-origin[0]+pixels.width/2, y-origin[1]+pixels.height/2),
                                         pixels.size, original['rotation'], font.size/max(.001,base), content_box=ink)
         for item in doc['overlays']:
@@ -121,7 +134,7 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
                 continue
             kind = item['type']
             if kind == 'text' and (item['layout_mode'] == 'manual' or item['id'] in grouped):
-                layer = _text_layer(t, item, size, photo_info, raw_metadata, text_scale)
+                layer = _text_layer(t, item, size, photo_info, font_scale, runs)
                 if layer:
                     layers[item['id']] = layer
             elif kind == 'badge':
@@ -155,9 +168,16 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
                     center = (item['x']*size[0],item['y']*size[1])
                 layers[item['id']] = Layer(item,pixels,center,(w,h),item['rotation'], content_box=pixels.getbbox())
         arrange(doc, layers, size, rect=area)
+        aligned = draw_text and prepare_pinyin_layers(doc, layers, runs)
+        if aligned:
+            # 重新计入注音行的实际宽度，嵌套组合、固定边与安全区共用最终几何。
+            arrange(doc, layers, size, rect=area)
+            position_pinyin_layers(layers)
         if area:
             free = [layer for key, layer in layers.items() if key not in grouped]
             layers.update(arrange_free_layers(free, area, size))
+            if aligned:
+                position_pinyin_layers(layers)
         text_layers = [v for v in layers.values() if v.item['type']=='text']
         for item in doc['overlays']:
             if item['type']!='background' or not item['visible']:

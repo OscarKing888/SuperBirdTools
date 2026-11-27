@@ -28,7 +28,7 @@ from birdstamp.gui.editor_core import (
 )
 from birdstamp.gui.editor_core import parse_bool_value as _parse_bool_value
 from birdstamp.gui.editor_core import parse_ratio_value as _parse_ratio_value
-from birdstamp.gui.editor_options import DEFAULT_FIELD_TAG, STYLE_OPTIONS
+from birdstamp.gui.editor_options import DEFAULT_FIELD_TAG, OVERLAY_ALIGN_PINYIN_TO_NAME, STYLE_OPTIONS
 from birdstamp.gui.template_context import (
     PhotoInfo,
     TEMPLATE_SOURCE_AUTO,
@@ -36,6 +36,7 @@ from birdstamp.gui.template_context import (
     TEMPLATE_SOURCE_FROM_FILE,
     TEMPLATE_SOURCE_REPORT_DB,
     build_template_context_provider,
+    canonical_meta_field_key,
     ensure_photo_info,
     normalize_template_source_type,
 )
@@ -272,7 +273,7 @@ def _normalize_template_field(data: dict[str, Any], index: int) -> dict[str, Any
         fallback = source_key
     elif data_source == TEMPLATE_SOURCE_EXIF:
         tag = source_key
-    return {
+    field = {
         "name": str(data.get("name") or f"字段{index + 1}"),
         "tag": tag,
         "fallback": fallback,
@@ -289,6 +290,9 @@ def _normalize_template_field(data: dict[str, Any], index: int) -> dict[str, Any
         "style": style,
         **normalize_text_effects(data),
     }
+    if canonical_meta_field_key(source_key) == "bird_species_pinyin":
+        field["align_pinyin_to_name"] = _parse_bool_value(data.get("align_pinyin_to_name"), OVERLAY_ALIGN_PINYIN_TO_NAME)
+    return field
 
 
 def _resolve_template_field_text(provider, photo_info: PhotoInfo) -> str:
@@ -980,13 +984,27 @@ def _render_legacy_template_overlay(
     return canvas if canvas.mode == "RGB" else canvas.convert("RGB")
 
 
+def _legacy_has_pinyin_pair(fields):
+    """只有包含鸟名与已开启注音的旧字段模板需要进入场景排版。"""
+    if not isinstance(fields, list):
+        return False
+    keys = set()
+    for field in fields:
+        if isinstance(field, dict) and field.get("text_mode") != "literal":
+            key = canonical_meta_field_key(_normalize_template_text_source(field)["key"])
+            if key != "bird_species_pinyin" or _parse_bool_value(field.get("align_pinyin_to_name"), OVERLAY_ALIGN_PINYIN_TO_NAME):
+                keys.add(key)
+    return {"bird_species_cn", "bird_species_pinyin"} <= keys
+
+
 def render_template_overlay(image, *, raw_metadata, metadata_context, photo_info=None,
                             template_payload, auto_scale_font=True, draw_banner=True,
                             draw_text=True, draw_images=True, text_scale=1.0, layout_size=None,
                             scene_callback=None, platform_safe_area='off'):
     from birdstamp.overlays.safe_area import normalize_platform
     platform_safe_area = normalize_platform(platform_safe_area)
-    if 'overlays' not in template_payload and scene_callback is None and platform_safe_area == 'off':
+    if ('overlays' not in template_payload and scene_callback is None and platform_safe_area == 'off'
+            and not (draw_text and _legacy_has_pinyin_pair(template_payload.get('fields') or []))):
         return _render_legacy_template_overlay(image, raw_metadata=raw_metadata,
             metadata_context=metadata_context, photo_info=photo_info, template_payload=template_payload,
             auto_scale_font=auto_scale_font, draw_banner=draw_banner, draw_text=draw_text,
@@ -995,7 +1013,7 @@ def render_template_overlay(image, *, raw_metadata, metadata_context, photo_info
     scene = build_scene(template_payload, layout_size or image.size, raw_metadata=raw_metadata,
                         metadata_context=metadata_context, photo_info=photo_info, text_scale=text_scale,
                         draw_text=draw_text, draw_images=draw_images, draw_banner=draw_banner,
-                        platform_safe_area=platform_safe_area)
+                        platform_safe_area=platform_safe_area, auto_scale_font=auto_scale_font)
     try:
         result = compose_scene(image, scene)
         if scene_callback is not None:
