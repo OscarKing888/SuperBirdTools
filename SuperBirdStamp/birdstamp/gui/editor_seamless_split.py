@@ -29,6 +29,7 @@ from birdstamp.seamless_split import (
 from birdstamp.workspace import resolve_workspace_path, serialize_workspace_path
 from .color_editor import ColorEditor
 from .editor_utils import pil_to_qpixmap, path_key
+from .editor_workspace_style import OPTION_LABEL_ALIGNMENT, option_form
 from .split_preview_canvas import SplitPreviewCanvas
 
 
@@ -175,7 +176,7 @@ class SeamlessSplitEditor(QObject):
     def _section(self, title, root):
         section = CollapsibleSection(title)
         root.addWidget(section)
-        form = QFormLayout(section.body)
+        form = option_form(section.body)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         return section, form
 
@@ -198,7 +199,7 @@ class SeamlessSplitEditor(QObject):
             self.ratio.addItem(label, ratio)
         form.addRow('每张比例', self.ratio)
         self.calibration_fields = QWidget()
-        calibration_form = QFormLayout(self.calibration_fields)
+        calibration_form = option_form(self.calibration_fields)
         calibration_form.setContentsMargins(0, 0, 0, 0)
         calibration_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.display_width = QLineEdit(str(DEFAULT_FULLSCREEN_CALIBRATION['width']))
@@ -245,20 +246,21 @@ class SeamlessSplitEditor(QObject):
         self.redo_button = self._button('重做', lambda: self.undo_crop(True), row)
         form.addRow(row)
         self.output_group = QWidget()
-        form = QFormLayout(self.output_group)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        output = QVBoxLayout(self.output_group)
+        output.setContentsMargins(0, 0, 0, 0)
         self.output_form = ImageOutputOptionsForm({'split_subdir': '连屏切图', 'split_format': 'png',
                                                    'split_output_mode': 'ask'}, prefix='split', formats=('jpeg', 'png'))
         self.output_form.format.setItemText(0, 'JPEG')
         self.output_form.format.setItemText(1, 'PNG（8 位，无损）')
-        form.addRow(self.output_form)
+        output.addWidget(self.output_form)
+        form = self.output_form.layout()
+        form.setLabelAlignment(OPTION_LABEL_ALIGNMENT)
         self.quality = self._spin(1, 100, 95)
         self.quality.setEnabled(False)
         form.addRow('JPEG 质量', self.quality)
         hint = QLabel('导出整组会处理照片列表中的全部照片，使用统一切分参数和各自裁剪框。\n每张照片导出到独立结果目录，切片同时生成同名 XMP。\n不套用普通裁剪、模板或去抖动；逐张预览可导出当前照片的当前切片。')
         hint.setWordWrap(True)
-        form.addRow(hint)
+        output.addWidget(hint)
         root.addStretch()
         self.ratio.currentIndexChanged.connect(self._ratio_changed)
         self.resolution.currentIndexChanged.connect(self._resolution_changed)

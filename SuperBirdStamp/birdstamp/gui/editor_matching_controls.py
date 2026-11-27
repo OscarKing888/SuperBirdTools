@@ -1,10 +1,11 @@
 """Compact reference matching controls; algorithms live in image_dejitter."""
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox, QDoubleSpinBox, QPushButton
+from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLabel, QComboBox, QDoubleSpinBox, QPushButton
 
 from birdstamp.image_dejitter.matching_options import (
     MATCHING_KEYS, ROTATION_RANGE, TOLERANCE_RANGE, normalize_matching_settings,
 )
+from .editor_workspace_style import option_form
 
 
 class DejitterMatchingControls(QWidget):
@@ -13,19 +14,18 @@ class DejitterMatchingControls(QWidget):
     def __init__(self, defaults, parent=None):
         super().__init__(parent)
         self.defaults = normalize_matching_settings(defaults)
-        layout = QVBoxLayout(self)
+        layout = option_form(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel('匹配设置'))
         self.mode = QComboBox()
         self.mode.addItem('自动（推荐）', 'auto')
         self.mode.addItem('高级自定义', 'custom')
         row.addWidget(self.mode, 1)
         self.reset = QPushButton('恢复默认')
         row.addWidget(self.reset)
-        layout.addLayout(row)
+        layout.addRow('匹配设置', row)
         self.advanced = QWidget()
-        form = QFormLayout(self.advanced)
+        form = option_form(self.advanced)
         form.setContentsMargins(0, 0, 0, 0)
         self.rotation = QDoubleSpinBox()
         self.rotation.setRange(*ROTATION_RANGE)
@@ -46,10 +46,10 @@ class DejitterMatchingControls(QWidget):
         note = QLabel('仅在几何匹配失败时调整；数值越大越容易错配。重复纹理或选区出画面，请调整选区。旋转纠正对齐到参考图。')
         note.setWordWrap(True)
         form.addRow(note)
-        layout.addWidget(self.advanced)
+        layout.addRow(self.advanced)
         self.summary = QLabel('自动：允许轻微旋转 2°，位置容差为图像短边的 0.3%。')
         self.summary.setWordWrap(True)
-        layout.addWidget(self.summary)
+        layout.addRow(self.summary)
         self.set_settings(self.defaults)
         self.mode.currentIndexChanged.connect(self._changed)
         self.rotation.valueChanged.connect(self._changed)

@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app_common.settings_dialog import SettingsDialog
+from .editor_workspace_style import OPTION_LABEL_ALIGNMENT, option_form
 
 from birdstamp.overlays.safe_area_options import current_options, default_options, save_options
 from .safe_area_reference import ReferenceImageLoader
@@ -151,7 +152,7 @@ class UserOptionsDialog(SettingsDialog):
         right = QVBoxLayout(self.form_widget)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(12)
-        form = QFormLayout()
+        form = option_form()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         right.addLayout(form)
         self.name_edit = QLineEdit()
@@ -172,7 +173,7 @@ class UserOptionsDialog(SettingsDialog):
             grid.setColumnStretch(column, 1)
         self.margin_spins = {}
         for row, (orientation, label) in enumerate((('portrait', '竖屏'), ('landscape', '横屏')), start=1):
-            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(QLabel(label), row, 0, OPTION_LABEL_ALIGNMENT)
             spins = []
             for column, side in enumerate(('左', '上', '右', '下'), start=1):
                 spin = QDoubleSpinBox()
@@ -199,9 +200,11 @@ class UserOptionsDialog(SettingsDialog):
         preview_layout.addWidget(self.preview)
         self.reference_path_edits = {}
         self.reference_status = {}
+        references = option_form()
+        references.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        preview_layout.addLayout(references)
         for orientation, title in (('portrait', '竖屏'), ('landscape', '横屏')):
             row = QHBoxLayout()
-            row.addWidget(QLabel(title))
             edit = QLineEdit()
             edit.setReadOnly(True)
             edit.setPlaceholderText(f'{title}参考图（可选）')
@@ -216,12 +219,12 @@ class UserOptionsDialog(SettingsDialog):
             clear.setAccessibleName(f'清除{title}参考图')
             clear.clicked.connect(lambda checked=False, o=orientation: self._set_reference(o, ''))
             row.addWidget(clear)
-            preview_layout.addLayout(row)
+            references.addRow(title, row)
             status = QLabel()
             status.setWordWrap(True)
             status.setVisible(False)
             self.reference_status[orientation] = status
-            preview_layout.addWidget(status)
+            references.addRow(status)
         self.reference_visible_check = QCheckBox('显示参考图')
         self.reference_visible_check.setChecked(True)
         self.reference_visible_check.toggled.connect(self._toggle_reference)

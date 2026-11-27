@@ -5,10 +5,11 @@ import math
 from typing import Callable, Iterable
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from birdstamp.gui.editor_collapsible import refresh_layout_chain
 from birdstamp.gui.editor_fps_combo import FpsComboBox
+from birdstamp.gui.editor_workspace_style import option_form
 
 REPEAT_FPS_MIN = 1
 REPEAT_FPS_MAX = 240
@@ -63,9 +64,10 @@ class RepeatFpsEditor(QWidget):
         self._presets = None if presets is None else list(presets)
         self._rows: list[tuple[QWidget, QLabel, FpsComboBox]] = []
 
-        self._layout = QVBoxLayout(self)
+        self._layout = option_form(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(4)
+        self._layout.setHorizontalSpacing(8)
+        self._layout.setVerticalSpacing(4)
         self.add_button = QPushButton("添加一遍")
         self.add_button.setToolTip("在完整序列之后再按新的 FPS 播放一遍，可添加多遍，例如 20 → 10 → 5 FPS。")
         self.add_button.clicked.connect(self._on_add_clicked)
@@ -73,7 +75,7 @@ class RepeatFpsEditor(QWidget):
         add_row.setContentsMargins(0, 0, 0, 0)
         add_row.addWidget(self.add_button)
         add_row.addStretch(1)
-        self._layout.addLayout(add_row)
+        self._layout.addRow(add_row)
 
     @property
     def rows(self) -> list[tuple[QWidget, QLabel, FpsComboBox]]:
@@ -88,10 +90,8 @@ class RepeatFpsEditor(QWidget):
 
     def set_values(self, values: object, reverse_values: object = ()) -> None:
         """恢复状态：新行在连接信号前设定初值，不发出 changed。"""
-        for row, _label, _combo in self._rows:
-            self._layout.removeWidget(row)
-            row.hide()
-            row.deleteLater()
+        for row, label, _combo in self._rows:
+            self._discard_row(row, label)
         self._rows.clear()
         directions = reverse_values if isinstance(reverse_values, (list, tuple)) else ()
         # 过滤无效 FPS 时同步过滤方向，避免后续遍的设置错位。
@@ -110,16 +110,21 @@ class RepeatFpsEditor(QWidget):
         self._after_rows_changed()
         self.changed.emit()
 
+    def _discard_row(self, row: QWidget, label: QLabel) -> None:
+        # The field can contain the button currently dispatching the remove click.
+        self._layout.removeWidget(row)
+        self._layout.removeRow(label)
+        row.hide()
+        row.deleteLater()
+
     def _on_remove_clicked(self, row: QWidget) -> None:
-        for index, (candidate, _label, _combo) in enumerate(self._rows):
+        for index, (candidate, label, _combo) in enumerate(self._rows):
             if candidate is row:
                 del self._rows[index]
                 break
         else:
             return
-        self._layout.removeWidget(row)
-        row.hide()
-        row.deleteLater()
+        self._discard_row(row, label)
         self._after_rows_changed()
         self.changed.emit()
 
@@ -135,7 +140,6 @@ class RepeatFpsEditor(QWidget):
         remove_button = QPushButton("删除")
         remove_button.setToolTip("删除这一遍重复播放。")
         remove_button.clicked.connect(lambda _checked=False, target=row: self._on_remove_clicked(target))
-        row_layout.addWidget(label)
         row_layout.addWidget(combo)
         row_layout.addWidget(QLabel("FPS"))
         if self._allow_reverse:
@@ -146,7 +150,7 @@ class RepeatFpsEditor(QWidget):
             row_layout.addWidget(check)
         row_layout.addWidget(remove_button)
         row_layout.addStretch(1)
-        self._layout.insertWidget(len(self._rows), row)
+        self._layout.insertRow(len(self._rows), label, row)
         self._rows.append((row, label, combo))
 
     def _after_rows_changed(self) -> None:

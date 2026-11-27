@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 from birdstamp.gui import editor_options
 from birdstamp.gui.editor_collapsible import CollapsibleSection
 from birdstamp.gui.editor_export_choices import ExportChoiceRow
+from birdstamp.gui.editor_workspace_style import option_form
 from birdstamp.gui.editor_fps_combo import FpsComboBox
 from birdstamp.gui.editor_repeat_fps import REPEAT_FPS_MAX, REPEAT_FPS_MIN, REPEAT_PASS_LIMIT, RepeatFpsEditor
 
@@ -55,7 +56,7 @@ class GifExportPanel(CollapsibleSection):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 
-        form = QFormLayout()
+        form = option_form()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(10)

@@ -23,6 +23,7 @@ from birdstamp.workspace import resolve_workspace_path, serialize_workspace_path
 from .color_editor import ColorEditor
 from .editor_preview_canvas import EditorPreviewCanvas
 from .editor_utils import pil_to_qpixmap
+from .editor_workspace_style import option_form
 from .overlay_edit import OverlaySession
 from .overlay_editor_dock import OverlayEditorDock
 from .overlay_panel import OverlayPanel
@@ -97,7 +98,7 @@ class CollageEditor(QObject):
         root = QVBoxLayout(self.page)
         root.setContentsMargins(0, 6, 0, 0)
         self.layout_group = CollapsibleSection('拼图排版')
-        form = QFormLayout(self.layout_group.body)
+        form = option_form(self.layout_group.body)
         self.layout_form = form
         form.setContentsMargins(0, 0, 0, 0)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)

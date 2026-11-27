@@ -1,7 +1,8 @@
 """BirdStamp 工作区的深浅配色和横向导航外观。"""
 from dataclasses import dataclass
 
-from PyQt6.QtWidgets import QTabBar
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QFormLayout, QTabBar
 
 from app_common.qt_theme import scheme_from_palette
 
@@ -35,6 +36,16 @@ _LIGHT = WorkspaceColors(
     disabled='#6c798b', accent='#205fa0', selection='#dbeafe',
     primary='#2869ab', on_primary='#ffffff',
 )
+
+
+OPTION_LABEL_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+
+
+def option_form(parent=None) -> QFormLayout:
+    """让字段标题靠向输入列，各表单自行设置间距和换行。"""
+    form = QFormLayout(parent)
+    form.setLabelAlignment(OPTION_LABEL_ALIGNMENT)
+    return form
 
 
 def navigation_tabs(*, compact=False):

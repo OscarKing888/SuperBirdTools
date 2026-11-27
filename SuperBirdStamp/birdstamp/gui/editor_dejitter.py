@@ -20,7 +20,7 @@ from birdstamp.image_dejitter.relay_anchors import RELAY_ANCHORS_KEY
 from . import editor_core, editor_options
 from .edit_modes import EDIT_MODE_NONE, EDIT_MODE_REFERENCE_REGION
 from .editor_preview_canvas import EditorPreviewOverlayState
-from .editor_workspace_style import navigation_tabs
+from .editor_workspace_style import navigation_tabs, option_form
 from .editor_sequence_preview_worker import EditorSequencePreviewWorker, EditorSequenceExportWorker
 from .sequence_preview_cache import SequencePreviewCache
 from .editor_matching_controls import DejitterMatchingControls
@@ -281,31 +281,28 @@ class _BirdStampDejitterMixin:
         self.dejitter_matching_section = CollapsibleSection('匹配参数', expanded=False)
         self.dejitter_matching_section.toggled.connect(self._schedule_workspace_autosave)
         matching = QWidget()
-        matching_layout = QVBoxLayout(matching)
+        matching_layout = option_form(matching)
+        matching_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         matching_layout.setContentsMargins(0, 0, 0, 0)
         strength = QHBoxLayout()
-        strength.addWidget(QLabel('补偿强度'))
         self.dejitter_reference_strength_slider = QSlider(Qt.Orientation.Horizontal)
         self.dejitter_reference_strength_slider.setRange(0, 100)
         self.dejitter_reference_strength_slider.setValue(editor_options.DEJITTER_REFERENCE_STRENGTH)
         self.dejitter_reference_value_label = QLabel('100%')
         strength.addWidget(self.dejitter_reference_strength_slider, 1)
         strength.addWidget(self.dejitter_reference_value_label)
-        matching_layout.addLayout(strength)
-        alignment_row = QHBoxLayout()
+        matching_layout.addRow('补偿强度', strength)
         self.dejitter_alignment_label = QLabel('对齐方式')
-        alignment_row.addWidget(self.dejitter_alignment_label)
         self.dejitter_alignment_combo = QComboBox()
         self.dejitter_alignment_combo.addItem('平移＋旋转', 'rigid')
         self.dejitter_alignment_combo.addItem('仅平移', 'translation')
         self.dejitter_alignment_combo.setCurrentIndex(0 if editor_options.DEJITTER_ALIGNMENT_MODE == 'rigid' else 1)
         self.dejitter_alignment_combo.setToolTip('对齐到参考图的角度和位置；旋转需要重采样。角度证据不足时退回平移并标记，原图不变。')
         self.dejitter_alignment_combo.currentIndexChanged.connect(self._on_dejitter_matching_changed)
-        alignment_row.addWidget(self.dejitter_alignment_combo,1)
-        matching_layout.addLayout(alignment_row)
+        matching_layout.addRow(self.dejitter_alignment_label, self.dejitter_alignment_combo)
         self.dejitter_matching_controls = DejitterMatchingControls(editor_options.DEJITTER_MATCHING_DEFAULTS)
         self.dejitter_matching_controls.changed.connect(self._on_dejitter_matching_changed)
-        matching_layout.addWidget(self.dejitter_matching_controls)
+        matching_layout.addRow(self.dejitter_matching_controls)
         self.dejitter_matching_section.set_content_widget(matching)
         analysis.addWidget(self.dejitter_matching_section)
         self.dejitter_pad_to_union_check = QCheckBox('补边保留完整画面（供二次裁切）')

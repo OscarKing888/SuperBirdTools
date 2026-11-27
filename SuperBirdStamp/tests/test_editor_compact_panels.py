@@ -5,7 +5,7 @@ import pytest
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QDockWidget, QScrollArea, QTabWidget
+from PyQt6.QtWidgets import QDockWidget, QFormLayout, QLabel, QScrollArea, QTabWidget
 from PIL import Image
 
 from test_overlay_editor import window, _APP
@@ -509,6 +509,35 @@ def test_footer_popup_preserves_values_canvas_and_footer_bounds(window, stage):
     bar.settings_button.click()
     assert window.dejitter_export_group.isVisible()
     assert bar.isAncestorOf(window.dejitter_preprocess_btn)
+
+
+def test_option_forms_align_short_and_long_labels_at_the_field_column(window):
+    window.resize(1120, 720)
+    window.setStyleSheet(window.styleSheet() + '\nQWidget { font-size: 19px; }')
+    window.show()
+    bar = window.export_action_bar
+    bar.settings_button.click()
+    for stage, panel in (('export_video', window.video_export_panel), ('export_gif', window.gif_export_panel)):
+        window.export_stage_buttons[stage].click()
+        form = panel.body.layout().itemAt(0).layout()
+        labels = [item.widget() for row in range(form.rowCount())
+                  if (item := form.itemAt(row, QFormLayout.ItemRole.LabelRole)) and item.widget().text()]
+        wait_until(lambda: all(label.isVisible() for label in labels)
+                   and len({label.geometry().right() for label in labels}) == 1)
+        assert len({label.geometry().left() for label in labels}) > 1
+        assert bar.settings_popup.scroll.horizontalScrollBar().maximum() == 0
+
+        panel.repeat_editor.set_values([12] * 9)
+        repeat_labels = [label for _row, label, _combo in panel.repeat_editor.rows]
+        assert repeat_labels[-1].text() == '第 10 遍'
+        wait_until(lambda: repeat_labels[-1].width() > repeat_labels[0].width()
+                   and len({label.geometry().right() for label in repeat_labels}) == 1)
+        panel.repeat_editor.set_values([])
+
+    for form in window.findChildren(QFormLayout):
+        if any(isinstance(item.widget(), QLabel) for i in range(form.rowCount())
+               if (item := form.itemAt(i, QFormLayout.ItemRole.LabelRole))):
+            assert form.labelAlignment() & Qt.AlignmentFlag.AlignRight
 
 
 def test_video_popup_sizes_to_current_options_and_font(window):

@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QAbstractSpinBox, QFormLayout, QLabel, QSizePolicy, QWidget
 
 from birdstamp.config import resolve_bundled_path
+from birdstamp.gui.editor_workspace_style import OPTION_LABEL_ALIGNMENT
 from birdstamp.gui.template_context import (
     PhotoInfo,
     build_template_context,
@@ -63,7 +64,7 @@ def configure_form_layout(form: QFormLayout) -> None:
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
     form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    form.setLabelAlignment(OPTION_LABEL_ALIGNMENT)
     if form.horizontalSpacing() < 12:
         form.setHorizontalSpacing(12)
     if form.verticalSpacing() < 8:

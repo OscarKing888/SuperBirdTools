@@ -19,6 +19,7 @@ from .color_editor import ColorEditor
 from app_common.filterable_combo import FilterableComboBox
 from .percent_editor import PercentEditor
 from .editor_utils import get_template_context_field_options
+from .editor_workspace_style import option_form
 from .font_picker import FontPicker
 
 
@@ -156,7 +157,7 @@ class OverlayPanel(QWidget):
         self.properties=CollapsibleSection('叠加层属性')
         property_layout = QVBoxLayout(self.properties.body)
         header = QWidget()
-        self.form=QFormLayout(header)
+        self.form=option_form(header)
         self.form.setContentsMargins(0, 0, 0, 0)
         property_layout.addWidget(header)
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -254,7 +255,7 @@ class OverlayPanel(QWidget):
         for name in ('内容','布局','效果'):
             page = CollapsibleSection(name)
             self.property_groups[name] = page
-            forms[name]=QFormLayout(page.body)
+            forms[name]=option_form(page.body)
             forms[name].setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             # 模板与实例使用完全相同的三列属性；窄列中的长控件换到标签下方。
             forms[name].setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -281,7 +282,7 @@ class OverlayPanel(QWidget):
 
     def _build_layout_controls(self):
         self.layout_box = CollapsibleSection('自动行 / 列组合')
-        form = QFormLayout(self.layout_box.body)
+        form = option_form(self.layout_box.body)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.layout_group = QComboBox()
         self.layout_group.currentIndexChanged.connect(lambda _: self._layout_properties())

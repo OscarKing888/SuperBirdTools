@@ -1,8 +1,10 @@
 """可替换识别方法的表单；核心参数独立于 Qt。"""
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QWidget, QFormLayout, QComboBox, QSpinBox, QLabel, QCheckBox
+from PyQt6.QtWidgets import QWidget, QComboBox, QSpinBox, QLabel, QCheckBox
+
 from birdstamp.image_dejitter.recognition import (SubjectSettings, METHOD_CHOICES, METHOD_KEY, MODE_KEY, WINDOW_KEY,
                                                  FOLLOW_KEY, FOLLOW_WINDOW_KEY)
+from .editor_workspace_style import option_form
 
 
 _ADVANCED_HINT = ('在同一目标上框选有纹理的局部，或使用实验性部位推荐；只平移，不缩放、不旋转。'
@@ -19,7 +21,7 @@ class SubjectControls(QWidget):
 
     def __init__(self, defaults=None):
         super().__init__()
-        layout = QFormLayout(self)
+        layout = option_form(self)
         self.form = layout
         layout.setContentsMargins(0,0,0,0)
         self.method = QComboBox()
