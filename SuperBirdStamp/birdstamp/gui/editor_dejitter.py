@@ -8,7 +8,7 @@ from app_common.raw_preview_geometry import RAW_FOCUS_CROP_KEY
 from app_common.collapsible_section import CollapsibleSection
 
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QTabBar, QCheckBox, QComboBox, QFileDialog, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget
 from PyQt6.QtCore import Qt, QTimer
 
 from app_common.toggle_button import ToggleToolButton
@@ -20,6 +20,7 @@ from birdstamp.image_dejitter.relay_anchors import RELAY_ANCHORS_KEY
 from . import editor_core, editor_options
 from .edit_modes import EDIT_MODE_NONE, EDIT_MODE_REFERENCE_REGION
 from .editor_preview_canvas import EditorPreviewOverlayState
+from .editor_workspace_style import navigation_tabs
 from .editor_sequence_preview_worker import EditorSequencePreviewWorker, EditorSequenceExportWorker
 from .sequence_preview_cache import SequencePreviewCache
 from .editor_matching_controls import DejitterMatchingControls
@@ -41,13 +42,6 @@ def _add_progress_completion_label(layout, progress_bar, accessible_name):
     return label
 
 
-_PRIMARY_BUTTON_STYLE = """
-QPushButton { background: #2F80ED; color: white; font-weight: 600; border: none; border-radius: 6px; padding: 6px 12px; }
-QPushButton:hover { background: #3D8BF2; }
-QPushButton:pressed { background: #1F6FD8; }
-QPushButton:disabled { background: rgba(47, 128, 237, 90); color: rgba(255, 255, 255, 150); }
-"""
-
 _EXPORT_NOTE = ('默认保留对齐后整组共同区域；交集太小时可开启补边，导出完整画面后再裁切。'
                 '独立输出原图对齐结果，不叠加模板或文字；参考线、焦点和鸟体框仅用于预览。')
 _REGION_EDIT_HINT = ('框内拖动；手柄缩放（Shift 保持比例，Alt 对称）。'
@@ -57,7 +51,6 @@ _REGION_EDIT_HINT = ('框内拖动；手柄缩放（Shift 保持比例，Alt 对
 def _make_primary_button(button):
     """每步唯一的主操作按钮：强调色，与次要按钮区分主次。"""
     button.setProperty('primary', True)
-    button.setStyleSheet(_PRIMARY_BUTTON_STYLE)
     button.setMinimumHeight(32)
 
 
@@ -503,27 +496,31 @@ class _BirdStampDejitterMixin:
 
     def _build_dejitter_view_bar(self):
         bar = QWidget()
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.dejitter_view_tabs = QTabBar()
-        self.dejitter_view_tabs.setExpanding(False)
+        layout = QFormLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.dejitter_view_tabs = navigation_tabs(compact=True)
+        self.dejitter_view_tabs.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.dejitter_view_tabs.addTab('编辑构图')
         self.dejitter_view_tabs.addTab('成片预览')
         self.dejitter_view_tabs.currentChanged.connect(
             lambda index: self._set_dejitter_view('result' if index else 'edit'))
-        row.addWidget(self.dejitter_view_tabs)
-        row.addStretch(1)
+        options = QHBoxLayout()
+        options.addStretch(1)
         # 纯视图开关放在预览区，不影响分析结果，也不占参数面板。
         self.dejitter_show_intersection_check = QCheckBox('显示交集／并集框')
         self.dejitter_show_intersection_check.setChecked(editor_options.DEJITTER_SHOW_INTERSECTION)
         self.dejitter_show_intersection_check.setToolTip('成片预览显示交集框（所有照片共同覆盖的最大无黑边矩形）和并集框（整组完整范围）。\n开启补边可在成片中完整查看两框；状态面板中的示意图始终显示两个范围。')
         self.dejitter_show_intersection_check.toggled.connect(self._on_dejitter_intersection_options_changed)
-        row.addWidget(self.dejitter_show_intersection_check)
+        options.addWidget(self.dejitter_show_intersection_check)
         self.dejitter_debug_check = QCheckBox('DEBUG：局部对应点')
         self.dejitter_debug_check.setChecked(editor_options.DEJITTER_SUBJECT_DEBUG)
         self.dejitter_debug_check.setToolTip('绿点：通过拟合；红点：拒绝。线段连接关键帧点与当前实测点；不表示世界静止，不进入导出。')
         self.dejitter_debug_check.toggled.connect(self._on_dejitter_debug_changed)
-        row.addWidget(self.dejitter_debug_check)
+        options.addWidget(self.dejitter_debug_check)
+        layout.addRow(self.dejitter_view_tabs, options)
         bar.setVisible(False)
         self.dejitter_view_bar = bar
         return bar

@@ -131,6 +131,8 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 主窗口的 [EditorWorkspaceSplitter](../birdstamp/gui/editor_workspace_layout.py) 承载照片树、可伸缩预览和右侧参数栏。模板照片与拼图各自的 [OverlayEditorDock](../birdstamp/gui/overlay_editor_dock.py) 在右栏替换参数页，可浮动、重新停靠、Esc 关闭。关闭和切换模式先提交待输入文字，保留所选层及撤销历史。照片列表的 [PhotoListToolBar](../birdstamp/gui/editor_photo_toolbar.py) 将导入、列表、显示和数据库操作显示为带提示的图标，随栏宽换行。照片工作区与本机栏宽分别保存。参见[工作区设计](../../docs/ui-design/birdstamp-workspace.md)。
 
+[工作区样式](../birdstamp/gui/editor_workspace_style.py) 根据编辑器的 Qt 配色调整页面表面、顶部和去抖动页签、缩略图选中态与导出按钮。模式选择仍由现有的 QTabBar 与参数页同步。
+
 [ExportActionBar](../birdstamp/gui/editor_compact_panels.py) 位于整个窗口底部，复用各模式的操作、进度与取消按钮。四个工作模式在窗口顶端常驻。底栏右侧排列输出类型、设置及执行按钮。[ExportSettingsPopup](../birdstamp/gui/editor_export_settings_popup.py) 在按钮上方显示当前格式和目录，连屏使用同一入口配置逐图输出目录规则。切换工作模式后，仍在运行的任务保留原有进度和取消按钮。菜单快捷键调用本模式底栏的同一按钮，禁用状态同步，逐片、整组和拼图导出各有明确范围。回归见 [test_editor_compact_panels.py](../tests/test_editor_compact_panels.py)。
 
 自动行/列组合由 [overlays/layout.py](../birdstamp/overlays/layout.py) 的 `normalize_layouts` / `arrange` / `snap_candidate` / `join` 提供无 Qt 核心。可选 `overlay_layouts` 保存独立于绘制顺序的树；`build_scene` 按真实内容与旋转/效果边界测量后递归布局，组合成员跳过旧字号避让，背景最后根据已排版文字计算。新横行默认垂直居中，居中线取图像的非透明范围、合成阴影前的字形范围或徽章外框，各成员仍按含效果的完整边界留位。行/列可嵌套，空/隐藏项折叠，固定边控制动态生长。`OverlaySession` 在缓存图层上预览组合，松手才提交完整文档，Command/Ctrl 移动/组合整组，Alt 移出，取消不写入。`OverlayPanel` 提供所在/外层组合方向、间距、对齐和固定边，精确独立定位默认折叠；同一历史覆盖组合与内容。模板/照片/工作区与现有 CLI、图片/GIF/视频共享保存和渲染入口，源帧缓存版本随排版更新。操作与边界见 [OVERLAY_EDITOR.md](OVERLAY_EDITOR.md)，回归见 [test_overlay_layout.py](../tests/test_overlay_layout.py)。

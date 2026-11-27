@@ -61,7 +61,6 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSpinBox,
     QStackedWidget,
-    QTabBar,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -153,6 +152,7 @@ from birdstamp.gui.editor_photo_list import (
     PhotoListWidget,
 )
 from birdstamp.gui.editor_photo_toolbar import PhotoListToolBar
+from birdstamp.gui.editor_workspace_style import apply_workspace_style, navigation_tabs
 from birdstamp.gui.editor_collapsible import CollapsibleSection, CurrentPageTabWidget
 from birdstamp.gui.editor_gif_panel import GifExportPanel
 from birdstamp.gui.editor_video_panel import (
@@ -1104,6 +1104,7 @@ class BirdStampEditorWindow(
 
     def _setup_ui(self) -> None:
         root = QWidget()
+        root.setObjectName('BirdStampWorkspace')
         self.setCentralWidget(root)
         from .editor_compact_panels import ExportActionBar
         from .editor_workspace_layout import EditorWorkspaceSplitter
@@ -1111,8 +1112,12 @@ class BirdStampEditorWindow(
         root_layout = QVBoxLayout(root)
         root_layout.setContentsMargins(8, 4, 8, 4)
         root_layout.setSpacing(4)
-        header = QHBoxLayout()
-        root_layout.addLayout(header)
+        navigation = QFrame()
+        navigation.setObjectName('BirdStampNavigation')
+        header = QHBoxLayout(navigation)
+        header.setContentsMargins(4, 0, 0, 0)
+        header.setSpacing(6)
+        root_layout.addWidget(navigation)
         photos = QWidget()
         photos.setMinimumWidth(164)
         left_layout = QVBoxLayout(photos)
@@ -1124,6 +1129,7 @@ class BirdStampEditorWindow(
         if not _app_icon.isNull():
             self.setWindowIcon(_app_icon)
         brand = QToolButton()
+        brand.setObjectName("BirdStampBrand")
         brand.setText(_birdstamp_product_name(self._about_info))
         brand.setIcon(QIcon(str(_info_bar_icon_path)))
         brand.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -1132,14 +1138,14 @@ class BirdStampEditorWindow(
         brand.setToolTip(_birdstamp_app_subtitle(self._about_info))
         brand.clicked.connect(self._show_about_dialog)
         header.addWidget(brand)
-        header.addStretch()
         self._setup_ui_photos_list(left_layout)
 
         inspector = QWidget()
+        inspector.setObjectName('BirdStampInspector')
         inspector_layout = QVBoxLayout(inspector)
         inspector_layout.setContentsMargins(2, 2, 2, 2)
         self._setup_ui_template_output_actions()
-        self.mode_bar = QTabBar()
+        self.mode_bar = navigation_tabs()
         self.mode_bar.setAccessibleName("工作模式")
         for index in range(self.export_tabs.count()):
             self.mode_bar.addTab(self.export_tabs.tabText(index))
@@ -1147,7 +1153,9 @@ class BirdStampEditorWindow(
         self.mode_bar.currentChanged.connect(self.export_tabs.setCurrentIndex)
         self.export_tabs.currentChanged.connect(self.mode_bar.setCurrentIndex)
         self.export_tabs.tabBar().hide()
+        self.export_tabs.setObjectName('BirdStampInspectorModes')
         header.addWidget(self.mode_bar)
+        header.addStretch()
         self.export_action_bar = ExportActionBar(self)
         inspector_layout.addWidget(self.export_tabs)
         inspector_layout.addStretch()
@@ -2366,73 +2374,10 @@ class BirdStampEditorWindow(
             self._set_status("性能探针已关闭。")
 
     def _apply_system_adaptive_style(self) -> None:
+        apply_workspace_style(self)
         palette = self.palette()
-        window_color = palette.color(QPalette.ColorRole.Window)
-        base_color = palette.color(QPalette.ColorRole.Base)
         text_color = palette.color(QPalette.ColorRole.Text)
-        button_color = palette.color(QPalette.ColorRole.Button)
         button_text = palette.color(QPalette.ColorRole.ButtonText)
-        disabled_text = palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-
-        dark_mode = window_color.lightness() < 128
-        border_color = window_color.lighter(132) if dark_mode else window_color.darker(130)
-        hover_color = button_color.lighter(115) if dark_mode else button_color.darker(105)
-        preview_bg = window_color.lighter(108) if dark_mode else window_color.darker(103)
-
-        self.setStyleSheet(
-            f"""
-            QWidget {{
-                font-size: 13px;
-            }}
-            QLineEdit {{
-                border: 1px solid {border_color.name()};
-                border-radius: 7px;
-                background: {base_color.name()};
-                color: {text_color.name()};
-                min-height: 28px;
-            }}
-            QLineEdit {{
-                padding: 5px 8px;
-            }}
-            QComboBox QAbstractItemView {{
-                background: {base_color.name()};
-                color: {text_color.name()};
-                border: 1px solid {border_color.name()};
-                selection-background-color: {hover_color.name()};
-                selection-color: {text_color.name()};
-                outline: none;
-            }}
-            QListWidget, QTreeWidget {{
-                border: 1px solid {border_color.name()};
-                border-radius: 7px;
-                background: {base_color.name()};
-                color: {text_color.name()};
-            }}
-            QPushButton {{
-                border: 1px solid {border_color.name()};
-                border-radius: 7px;
-                background: {button_color.name()};
-                color: {button_text.name()};
-                padding: 6px 10px;
-            }}
-            QPushButton:hover {{
-                background: {hover_color.name()};
-            }}
-            QPushButton:disabled {{
-                color: {disabled_text.name()};
-            }}
-            QLabel#PreviewLabel {{
-                border: 1px solid {border_color.name()};
-                border-radius: 10px;
-                background: {preview_bg.name()};
-                color: {text_color.name()};
-            }}
-            QLabel#PreviewInfoLabel {{
-                color: {text_color.name()};
-                padding: 2px 4px;
-            }}
-            """
-        )
         ab_preview = getattr(self, "ab_preview", None)
         if ab_preview is not None:
             ab_preview.enabled.setIcon(_make_preview_tool_icon("compare", color=text_color))

@@ -111,6 +111,7 @@ class SequenceTransport(QObject):
         self._playback_wrapped = False
         layout.addLayout(self._controls)
         self.strip = QListWidget()
+        self.strip.setObjectName('BirdStampFilmstrip')
         self.strip.setFlow(QListWidget.Flow.LeftToRight)
         self.strip.setWrapping(False)
         self.strip.setViewMode(QListWidget.ViewMode.IconMode)

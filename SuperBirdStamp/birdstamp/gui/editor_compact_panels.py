@@ -60,6 +60,7 @@ class ExportActionBar(QFrame):
         layout.setContentsMargins(8, 4, 8, 4)
         self.mode_label = QLabel()
         self.scope = QLabel()
+        self.scope.setObjectName('BirdStampExportScope')
         self.scope.setWordWrap(True)
         layout.addWidget(self.mode_label)
         layout.addWidget(self.scope)
@@ -116,6 +117,9 @@ class ExportActionBar(QFrame):
                              editor.dejitter_export_progress, editor.dejitter_export_complete)
         for task in (editor.collage, editor.seamless_split):
             self.actions.add_task(task.actions, task.status, task.progress)
+        for primary in (editor.export_batch_btn, editor.video_export_panel.export_button,
+                        editor.collage.export_button, editor.seamless_split.export_button):
+            primary.setProperty('primary', True)
         self._current_button = self._batch_button = None
         for button in (editor.export_current_btn, editor.export_batch_btn, editor.video_export_panel.export_button,
                        editor.dejitter_export_btn, editor.collage.export_button,

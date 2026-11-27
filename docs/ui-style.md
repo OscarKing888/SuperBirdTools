@@ -35,6 +35,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L0/L2 Viewer 布局切换 | 主工具栏右端两个原生 `QAction`、[`ViewerMainSplitter`](../SuperViewer/superviewer/view_layout.py) 继承 `TriangleToggleSplitter`、已有目录和文件视图 | 「默认布局」展开目录树，恢复目录、文件、预览、详情四栏及常规网格。「选图模式」收起目录树，左侧显示三列 128 px 档缩略图，详情栏取最小宽度，余宽留给单图预览。窄窗口自动缩小卡片。两个按钮均可重复应用，分隔条仍可拖动，布局随原有配置保存。 |
 | L1 用户选项 | [`SettingsDialog / SettingsPage`](../app_common/settings_dialog.py) | 用 `add_page` 注册页面；确认/取消固定在滚动区外 |
 | L2 左侧页面导航 | [`SidebarTabWidget`](../app_common/sidebar_tabs.py) | 复用统一的左侧图标/文字页签 |
+| L0/L2 BirdStamp 工作区外观 | [工作区配色与样式](../SuperBirdStamp/birdstamp/gui/editor_workspace_style.py)、原生 `QTabBar`、`QPalette` | 顶部模式与去抖动视图使用蓝色底线页签。侧栏分组、列表和底栏沿用同一深浅配色，独立滚动与动作接线由各原控件管理。见[工作区设计](ui-design/birdstamp-workspace.md) |
 | L2 可调分栏 | `QSplitter`；需折叠整块侧栏时用 [`TriangleToggleSplitter`](../app_common/triangle_toggle_splitter.py) | 分栏折叠与表单分组折叠是不同职责；不以分组替代整幅画布/目录树 |
 | L2 滚动与操作区 | BirdStamp [EditorWorkspaceSplitter](../SuperBirdStamp/birdstamp/gui/editor_workspace_layout.py)、原生模式栏、[ExportActionBar](../SuperBirdStamp/birdstamp/gui/editor_compact_panels.py) | 左侧照片树，中央预览，右侧参数或图层。右栏滚动显示任务参数。底栏右端聚合输出类型、设置与执行；原生 QFrame 浮层承载当前模式的输出表单，共用 QScrollArea。范围、进度和取消常驻。照片列表使用可换行的原生图标工具栏，复用 QAction 与快捷键。本机记住手动栏宽及显隐。小窗口进入 A/B 时临时收起照片栏，展开参数栏。见[布局与交互](ui-design/birdstamp-workspace.md) |
 | L3 有标题分组 | [`CollapsibleSection`](../app_common/collapsible_section.py) | 替代应用自建 `QGroupBox`；内容放 `body` 或 `set_content_widget`；默认展开 |

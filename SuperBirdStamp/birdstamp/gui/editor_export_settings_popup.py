@@ -17,8 +17,6 @@ class ExportSettingsPopup(QFrame):
         self.setAccessibleName('导出设置')
         self.setAutoFillBackground(True)
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet('QFrame#BirdStampExportSettingsPopup { background: palette(window); '
-                           'border: 1px solid palette(mid); border-radius: 6px; }')
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(14)
         shadow.setOffset(0, 2)
@@ -46,6 +44,7 @@ class ExportSettingsPopup(QFrame):
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scroll.setWidgetResizable(True)
         self.body = QWidget()
+        self.body.setObjectName('BirdStampExportSettingsForm')
         self.form = QVBoxLayout(self.body)
         self.form.setContentsMargins(0, 0, 0, 0)
         self.form.setAlignment(Qt.AlignmentFlag.AlignTop)
