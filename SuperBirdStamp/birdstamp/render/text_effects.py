@@ -51,8 +51,8 @@ def effect_geometry(effects, scale):
     return stroke, dx, dy, blur, margins
 
 
-def styled_text_layer(text, box, *, font, color, style, effects, scale):
-    """返回局部透明图层及文字原点；只处理字形周围像素，不建立全画幅蒙版。"""
+def styled_text_layer(text, box, *, font, color, style, effects, scale, return_ink_bounds=False):
+    """返回局部图层及文字原点；排版可额外取合成阴影前的字形边界。"""
     left, top, right, bottom = box
     stroke, dx, dy, blur, margins = effect_geometry(effects, scale)
     ml, mt, mr, mb = margins
@@ -84,6 +84,7 @@ def styled_text_layer(text, box, *, font, color, style, effects, scale):
                                       resample=Image.Resampling.BICUBIC)
         layer.close()
         layer = transformed
+    ink_bounds = layer.getbbox() if return_ink_bounds else None
     if effects['shadow_enabled'] and effects['shadow_opacity'] > 0:
         alpha = layer.getchannel('A')
         if blur:
@@ -102,4 +103,7 @@ def styled_text_layer(text, box, *, font, color, style, effects, scale):
         shadow.close()
         layer.close()
         layer = combined
-    return layer, (5+ml, 5+mt)
+    origin = (5+ml, 5+mt)
+    if return_ink_bounds:
+        return layer, origin, ink_bounds
+    return layer, origin

@@ -16,13 +16,19 @@ class Layer:
     size: tuple[float, float]
     rotation: float = 0
     effective_scale: float = 1
+    content_box: tuple[int, int, int, int] | None = None  # 素材像素中的字形或可见图像边界
 
-    def corners(self):
+    def corners(self, *, content=False):
         c, s = math.cos(math.radians(self.rotation)), math.sin(math.radians(self.rotation))
         w, h = self.size
         x, y = self.center
+        left, top, right, bottom = -w/2, -h/2, w/2, h/2
+        if content and self.content_box is not None:
+            l, t, r, b = self.content_box
+            left, right = (l/self.pixels.width-.5)*w, (r/self.pixels.width-.5)*w
+            top, bottom = (t/self.pixels.height-.5)*h, (b/self.pixels.height-.5)*h
         return tuple((x+c*dx-s*dy, y+s*dx+c*dy) for dx, dy in
-                     ((-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)))
+                     ((left, top), (right, top), (right, bottom), (left, bottom)))
 
     def contains(self, point):
         a = math.radians(-self.rotation)
@@ -64,10 +70,10 @@ def _text_layer(t, field, size, photo_info, raw_metadata, text_scale):
     font = t.load_font(field.get('font_type'), max(1, round(field['font_size']*factor)))
     with Image.new('RGB', (1,1)) as probe:
         text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
-    pixels, _ = t.styled_text_layer(text, box, font=font, color=field['color'], style=field['style'],
-                                    effects=effects, scale=font.size/field['font_size'])
+    pixels, _, ink = t.styled_text_layer(text, box, font=font, color=field['color'], style=field['style'],
+                                         effects=effects, scale=font.size/field['font_size'], return_ink_bounds=True)
     return Layer(field, pixels, (field['x']*size[0], field['y']*size[1]), pixels.size,
-                 field['rotation'], field['scale'])
+                 field['rotation'], field['scale'], content_box=ink)
 
 
 def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, photo_info=None,
@@ -105,10 +111,11 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
             original = next(i for i in auto if i['id']==field['id'])
             with Image.new('RGB', (1,1)) as probe:
                 text, box = t._measure_text_with_fallback(ImageDraw.Draw(probe), text, font=font)
-            pixels, origin = t.styled_text_layer(text, box, font=font, color=color, style=style, effects=effects, scale=effect_scale)
+            pixels, origin, ink = t.styled_text_layer(text, box, font=font, color=color, style=style,
+                                                       effects=effects, scale=effect_scale, return_ink_bounds=True)
             base = original['font_size'] * t._template_font_scale_for_canvas(*size) * text_scale
             layers[field['id']] = Layer(original, pixels, (x-origin[0]+pixels.width/2, y-origin[1]+pixels.height/2),
-                                        pixels.size, original['rotation'], font.size/max(.001,base))
+                                        pixels.size, original['rotation'], font.size/max(.001,base), content_box=ink)
         for item in doc['overlays']:
             if not item['visible']:
                 continue
@@ -146,7 +153,7 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
                     center = (x+w/2,y+h/2)
                 else:
                     center = (item['x']*size[0],item['y']*size[1])
-                layers[item['id']] = Layer(item,pixels,center,(w,h),item['rotation'])
+                layers[item['id']] = Layer(item,pixels,center,(w,h),item['rotation'], content_box=pixels.getbbox())
         arrange(doc, layers, size, rect=area)
         if area:
             free = [layer for key, layer in layers.items() if key not in grouped]

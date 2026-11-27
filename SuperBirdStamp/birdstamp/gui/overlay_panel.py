@@ -297,7 +297,7 @@ class OverlayPanel(QWidget):
         for label, key in [('起始边', 'start'), ('居中', 'center'), ('末尾边', 'end')]:
             self.layout_align.addItem(label, key)
         self.layout_align.activated.connect(lambda _: self._edit_layout('align', self.layout_align.currentData()))
-        self.layout_align.setToolTip('行：顶部 / 居中 / 底部；列：左侧 / 居中 / 右侧')
+        self.layout_align.setToolTip('行可按顶部、可见图文的垂直中心或底部对齐。列可按左侧、中心或右侧对齐。')
         form.addRow('交叉方向对齐', self.layout_align)
         self.layout_anchor = QComboBox()
         for y, vertical in ((0, '上'), (.5, '中'), (1, '下')):
@@ -343,6 +343,8 @@ class OverlayPanel(QWidget):
         doc = deepcopy(self.doc)
         node = next((n for n in doc.get('overlay_layouts', []) if n['id'] == self.layout_group.currentData()), None)
         if node:
+            if key == 'direction' and value == 'row' and node['direction'] != 'row':
+                node['align'] = 'center'
             node[key] = value
             # 改生长方向时保留整组当前位置，以相应边为固定边。
             scene = getattr(self, 'layout_scene', lambda: None)()

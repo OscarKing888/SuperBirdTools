@@ -8,8 +8,9 @@ from PIL import Image, ImageChops, ImageStat
 from PyQt6.QtCore import Qt, QPointF, QEvent, QCoreApplication
 from test_template_text_scale import _APP
 from test_overlay_editor import mouse
+from birdstamp.overlays.assets import import_image
 from birdstamp.overlays.model import new_item, document, with_document
-from birdstamp.overlays.render import build_scene, Scene
+from birdstamp.overlays.render import build_scene, Layer, Scene
 from birdstamp.overlays.layout import bounds, ancestors, members, Snap, join, snap_candidate
 from birdstamp.gui.overlay_panel import OverlayPanel
 from birdstamp.gui.overlay_edit import OverlaySession
@@ -84,6 +85,41 @@ def test_rotated_effects_and_badge_use_full_extents():
         scene.close()
 
 
+@pytest.mark.parametrize('rotation', [0, 90])
+def test_row_centers_visible_logo_and_text_in_preview_and_instance_export(tmp_path, rotation):
+    path = tmp_path/'留白图标.png'
+    with Image.new('RGBA', (100, 80)) as image:
+        image.paste('red', (5, 6, 40, 25))
+        image.save(path)
+    key, asset = import_image(path)
+    logo = dict(new_item('image'), id='logo', asset_id=key, width=.14, rotation=rotation)
+    label = text('model', 'ILCE-1M2', color='#00FF00', style='bold', stroke_enabled=False,
+                 shadow_enabled=True, shadow_color='#0000FF', shadow_opacity=100,
+                 shadow_offset_x=0, shadow_offset_y=40, shadow_blur=0)
+    doc = dict(overlays=[logo, label], overlay_assets={key: asset}, overlay_layouts=[
+        group('nested', ['logo'], 'down'), dict(group('row', ['nested', 'model']), align='center')])
+    settings = dict(ratio='no_crop', template_payload={'fields': []}, overlay_override=doc)
+    with Image.new('RGB', (1200, 800)) as source, Image.new('RGB', (600, 400)) as small:
+        scene = build_scene(doc, source.size)
+        try:
+            assert bounds(scene.layers)[3] == pytest.approx(source.height*.9)
+        finally:
+            scene.close()
+        job = VideoFrameJob(tmp_path/'照片.png', settings, {}, {}, source_image=source)
+        with render_video_frame(job) as exported, template.render_template_overlay(
+                small, template_payload=doc, raw_metadata={}, metadata_context={}, layout_size=source.size) as preview:
+            for image in (exported, preview):
+                # 直接从成图分离红色图标、绿色正文字形和蓝色阴影，不用布局框验证自身。
+                boxes_by_color = []
+                for channel in 'RGB':
+                    with image.getchannel(channel) as band, band.point(lambda p: 255 if p >= 128 else 0) as mask:
+                        boxes_by_color.append(mask.getbbox())
+                logo_box, text_box, shadow_box = boxes_by_color
+                assert logo_box and text_box and shadow_box
+                assert abs((logo_box[1]+logo_box[3]-text_box[1]-text_box[3])/2) <= 1
+                assert shadow_box[3] > text_box[3]+5
+
+
 def test_model_rejects_cycles_duplicates_and_cleans_deletion():
     doc = payload()
     assert document(document(doc)) == document(doc)
@@ -144,6 +180,17 @@ def test_snap_joins_rows_into_column_and_rejects_remote_or_locked():
         scene.close()
 
 
+def test_snap_recognizes_visible_centers_across_transparent_padding():
+    icon = dict(new_item('image'), id='logo')
+    model = text('model', '相机型号')
+    doc = dict(overlays=[icon, model])
+    with Image.new('RGBA', (100, 100)) as pixels:
+        target = Layer(icon, pixels, (200, 200), (100, 100), content_box=(10, 5, 90, 25))
+        moving = Layer(model, pixels, (286, 165), (60, 40))
+        snap = snap_candidate(doc, [target, moving], moving, (3, 3), 6)
+        assert snap == Snap('logo', 'row', False, bounds([target]))
+
+
 @pytest.mark.parametrize('before', [True, False])
 def test_snap_extends_existing_row_in_column_and_respects_lock(before):
     doc = payload()
@@ -160,6 +207,7 @@ def test_snap_extends_existing_row_in_column_and_respects_lock(before):
         joined = document(join(doc, 'moving', snap, Scene(scene.size, layers)))
         row, column = ancestors(joined, 'moving')
         assert row['children'] == (['moving', 'bird', 'badge'] if before else ['bird', 'badge', 'moving'])
+        assert row['align'] == 'start'
         assert column['children'] == ['row', 'camera']
         # 锁定目标行中的成员后，不允许吸附导致它重新排版。
         doc['overlays'][0]['locked'] = True
@@ -221,6 +269,36 @@ def test_drag_preview_commit_undo_detach_and_group_controls(edit_session):
     panel._detach_layout()
     assert not ancestors(panel.doc, 'b')
     assert boxes(session.scene)['b'] == pytest.approx(b['b'])
+
+
+def test_new_row_at_top_edge_previews_and_saves_center_alignment(edit_session):
+    panel, session, _ = edit_session
+    doc = dict(overlays=[text('a', 'G', x=.2, y=.5), text('b', 'FE 300mm\nF2.8 GM', x=.7, y=.5)])
+    panel.commit(doc)
+    original = deepcopy(panel.doc)
+    panel.select('b')
+    logo, model = session.scene.layers
+    _, top, right, _ = bounds([logo])
+    gap = .006*min(session.scene.size)
+    start = session.to_widget(model.center)
+    end = session.to_widget((right+gap+model.size[0]/2, top+model.size[1]/2))
+    session.press(mouse(QEvent.Type.MouseButtonPress, start))
+    session.move(mouse(QEvent.Type.MouseMove, end))
+    assert session.drag['snap'].direction == 'row'
+    assert session.drag['document']['overlay_layouts'][0]['align'] == 'center'
+    assert panel.doc == original
+    preview_centers = [layer.center for layer in session.drag['layers']]
+    session.release(mouse(QEvent.Type.MouseButtonRelease, end))
+    assert panel.layout_align.currentData() == 'center'
+    assert [v.center for v in session.scene.layers] == preview_centers
+    panel.undo()
+    assert panel.doc == original
+    panel.redo()
+    panel._edit_layout('align', 'end')
+    assert boxes(session.scene)['a'][3] == pytest.approx(boxes(session.scene)['b'][3])
+    panel._edit_layout('direction', 'down')
+    panel._edit_layout('direction', 'row')
+    assert panel.layout_align.currentData() == 'center'
 
 
 @pytest.mark.parametrize('direction', ['down', 'up'])

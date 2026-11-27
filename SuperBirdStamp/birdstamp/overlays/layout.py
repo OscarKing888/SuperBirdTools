@@ -79,8 +79,8 @@ def members(doc, key):
     return [leaf for child in groups[key]['children'] for leaf in members(doc, child)]
 
 
-def bounds(layers):
-    points = [point for layer in layers for point in layer.corners()]
+def bounds(layers, *, content=False):
+    points = [point for layer in layers for point in layer.corners(content=content)]
     if not points:
         return (0., 0., 0., 0.)
     return (min(p[0] for p in points), min(p[1] for p in points),
@@ -88,10 +88,11 @@ def bounds(layers):
 
 
 def arrange(doc, layers, size, *, rect=None):
-    """以完整效果边界排版；安全区只收紧间距/换行/移位，不缩放内容。"""
+    """按完整边界预留空间，横行居中使用可见内容；安全区仅调整间距、换行和位置。"""
     from .safe_area import clamp_start
     groups, parents = indexes(doc)
     measured, positions = {}, {}
+    content_y = {}  # 相对各节点顶边的可见范围，嵌套组合也可作为一项居中。
     available = (rect[2]-rect[0], rect[3]-rect[1]) if rect else None
 
     def measure(key):
@@ -101,6 +102,8 @@ def arrange(doc, layers, size, *, rect=None):
                 return None
             l, t, r, b = bounds([layer])
             measured[key] = (r-l, b-t)
+            _, ink_top, _, ink_bottom = bounds([layer], content=True)
+            content_y[key] = (ink_top-t, ink_bottom-t)
             return measured[key]
         node = groups[key]
         children = [child for child in node['children'] if measure(child) is not None]
@@ -126,8 +129,18 @@ def arrange(doc, layers, size, *, rect=None):
                 used += (gap if line else 0.)+width
                 line.append(child)
             lines.append(line)
-        extents = [(sum(measured[c][axis] for c in line)+gap*(len(line)-1),
-                    max(measured[c][1-axis] for c in line)) for line in lines]
+        # 从各项顶边量到同一条对齐线，线上/线下分别取最大值，确保阴影和留白也放得下。
+        align = {'start': 0, 'center': .5, 'end': 1}[node['align']]
+        if axis == 0 and node['align'] == 'center':
+            anchors = {c: sum(content_y[c])/2 for c in children}
+        else:
+            anchors = {c: measured[c][1-axis]*align for c in children}
+        extents = []
+        for line in lines:
+            length = sum(measured[c][axis] for c in line)+gap*(len(line)-1)
+            leading = max(anchors[c] for c in line)
+            trailing = max(measured[c][1-axis]-anchors[c] for c in line)
+            extents.append((length, leading+trailing, leading))
         line_gap = node['gap']*min(size) if len(lines) > 1 else 0.
         if available and len(lines) > 1:
             line_gap = min(line_gap, max(0., (available[1]-sum(e[1] for e in extents))/(len(lines)-1)))
@@ -137,17 +150,18 @@ def arrange(doc, layers, size, *, rect=None):
         measured[key] = tuple(result)
         positions[key] = []
         cross_offset = 0.
-        align = {'start': 0, 'center': .5, 'end': 1}[node['align']]
-        for line, extent in zip(lines, extents):
+        for line, (length, thickness, leading) in zip(lines, extents):
             # 换行后的短行沿原固定边对齐。
-            offset = (result[axis]-extent[0])*node['anchor_x'] if len(lines) > 1 else 0.
+            offset = (result[axis]-length)*node['anchor_x'] if len(lines) > 1 else 0.
             for child in line:
                 pos = [0., 0.]
                 pos[axis] = offset
-                pos[1-axis] = cross_offset+(extent[1]-measured[child][1-axis])*align
+                pos[1-axis] = cross_offset+leading-anchors[child]
                 positions[key].append((child, pos))
                 offset += measured[child][axis]+gap
-            cross_offset += extent[1]+line_gap
+            cross_offset += thickness+line_gap
+        content_y[key] = (min(pos[1]+content_y[c][0] for c, pos in positions[key]),
+                          max(pos[1]+content_y[c][1] for c, pos in positions[key]))
         return measured[key]
 
     def place(key, left, top):
@@ -218,9 +232,12 @@ def snap_candidate(doc, layers, moving, threshold, gap):
         if subset and not any(v.item['locked'] for v in subset):
             candidates[key] = subset
     a = bounds([moving])
+    moving_layers = [v for v in layers if v.item['id'] in moving_ids] if moving.item['id'] in groups else [moving]
+    _, moving_top, _, moving_bottom = bounds(moving_layers, content=True)
     best = None
     for key, subset in candidates.items():
         b = bounds(subset)
+        _, target_top, _, target_bottom = bounds(subset, content=True)
         for axis, direction in ((0, 'row'), (1, 'down')):
             # 列中的单项允许左右组合成一行，join 会在原列位置嵌套新行。
             # 已有行的上下组合仍以整行为目标，避免拆散同一行。
@@ -231,6 +248,8 @@ def snap_candidate(doc, layers, moving, threshold, gap):
             cross = 1-axis
             cross_distance = min(abs(a[cross]-b[cross]), abs(a[cross+2]-b[cross+2]),
                                  abs((a[cross]+a[cross+2]-b[cross]-b[cross+2])/2))
+            if direction == 'row':
+                cross_distance = min(cross_distance, abs((moving_top+moving_bottom-target_top-target_bottom)/2))
             if cross_distance > threshold[cross]:
                 continue
             for before, distance in ((True, abs(a[axis+2]+gap-b[axis])),
@@ -273,12 +292,13 @@ def join(doc, moving_id, snap, scene, gap=.006):
         l, t, r, b = snap.rect
         ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
         ay = 0 if (t+b)/2 < scene.size[1]/3 else 1 if (t+b)/2 > scene.size[1]*2/3 else .5
-        moving_box = bounds([v for v in scene.layers if v.item['id'] in members(doc, moving_id)])
-        cross = 1 if snap.direction == 'row' else 0
-        target_box = snap.rect
-        alignment = min(('center', 'start', 'end'), key=lambda value: abs(
-            (moving_box[cross]+moving_box[cross+2]-target_box[cross]-target_box[cross+2])/2)
-            if value == 'center' else abs(moving_box[cross+(2 if value == 'end' else 0)]-target_box[cross+(2 if value == 'end' else 0)]))
+        alignment = 'center'
+        if snap.direction != 'row':
+            # 新列沿用拖动时最接近的左边、中线或右边。
+            ids = members(doc, moving_id)
+            left, _, right, _ = bounds([v for v in scene.layers if v.item['id'] in ids])
+            distances = {'center': abs((left+right-l-r)/2), 'start': abs(left-l), 'end': abs(right-r)}
+            alignment = min(distances, key=distances.get)
         node = dict(id='layout-'+uuid.uuid4().hex, direction=snap.direction,
                     children=[moving_id, target] if snap.before else [target, moving_id],
                     gap=gap, align=alignment, x=(l+(r-l)*ax)/scene.size[0],
