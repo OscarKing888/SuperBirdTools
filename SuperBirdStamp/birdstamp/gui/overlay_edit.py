@@ -172,9 +172,7 @@ class OverlaySession(QObject):
                 d['layers'] = self.scene.layers
                 return
             dx, dy = preview.center[0]-original.center[0], preview.center[1]-original.center[1]
-            result = deepcopy(doc)
-            node = next(n for n in result['overlay_layouts'] if n['id'] == root['id'])
-            node['x'] += dx/self.scene.size[0]; node['y'] += dy/self.scene.size[1]
+            result = flow.move_group(doc, root['id'], self.scene, dx, dy)
             layers = [replace(v, center=(v.center[0]+dx, v.center[1]+dy)) if v.item['id'] in ids else v for v in self.scene.layers]
             if not event.modifiers() & Qt.KeyboardModifier.AltModifier:
                 l, t, right, bottom = flow.bounds([v for v in layers if v.item['id'] in ids])
@@ -187,9 +185,6 @@ class OverlaySession(QObject):
                 snap = flow.snap_candidate(result, layers, group_layer, threshold, gap*min(self.scene.size))
                 if snap:
                     result = flow.join(result, root['id'], snap, Scene(self.scene.size, layers), gap)
-                    positioned = {v.item['id']: v for v in layers}
-                    flow.arrange(result, positioned, self.scene.size)
-                    layers = [positioned[v.item['id']] for v in layers]
                     d['snap'] = snap
                     self.guides = []
         else:
@@ -207,13 +202,11 @@ class OverlaySession(QObject):
                     result = flow.join(result, key, snap, Scene(self.scene.size, layers), gap)
                     d['snap'] = snap
                     self.guides = []
-            positioned = {v.item['id']: v for v in layers}
-            flow.arrange(result, positioned, self.scene.size)
-            layers = [positioned[v.item['id']] for v in layers]
+        positioned = {v.item['id']: v for v in layers}
+        flow.arrange(result, positioned, self.scene.size, rect=self.scene.layout_rect)
         if any(layer.pinyin_target for layer in layers):
-            positioned = {layer.item['id']: layer for layer in layers}
             position_pinyin_layers(positioned)
-            layers = list(positioned.values())
+        layers = list(positioned.values())
         d['document'], d['layers'] = result, layers
         d['preview'] = next(v for v in layers if v.item['id'] == key)
 
@@ -334,9 +327,7 @@ class OverlaySession(QObject):
             if chain:
                 ids=flow.members(self.panel.doc,chain[-1]['id'])
                 if any(i['locked'] for i in self.panel.doc['overlays'] if i['id'] in ids): return True
-                doc=deepcopy(self.panel.doc)
-                node=next(n for n in doc['overlay_layouts'] if n['id']==chain[-1]['id'])
-                node['x']+=dx*step/self.scene.size[0]; node['y']+=dy*step/self.scene.size[1]
+                doc = flow.move_group(self.panel.doc, chain[-1]['id'], self.scene, dx*step, dy*step)
                 self.panel.commit(doc)
             else:
                 self.panel.replace_item(item)

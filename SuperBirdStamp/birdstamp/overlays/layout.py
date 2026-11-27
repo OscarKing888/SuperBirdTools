@@ -87,6 +87,16 @@ def bounds(layers, *, content=False):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
+def _row_anchor_x(left, right, canvas_width):
+    """用整排在成片中的中心选固定边，换照片或文字变长时沿用已选的边。"""
+    center = (left + right) / 2
+    if center <= canvas_width * .30:
+        return 0.
+    if center >= canvas_width * .70:
+        return 1.
+    return .5
+
+
 def arrange(doc, layers, size, *, rect=None):
     """按完整边界预留空间，横行居中使用可见内容；安全区仅调整间距、换行和位置。"""
     from .safe_area import clamp_start
@@ -290,13 +300,21 @@ def join(doc, moving_id, snap, scene, gap=.006):
         owner['children'].insert(position+int(after), moving_id)
     else:
         l, t, r, b = snap.rect
-        ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
         ay = 0 if (t+b)/2 < scene.size[1]/3 else 1 if (t+b)/2 > scene.size[1]*2/3 else .5
-        alignment = 'center'
-        if snap.direction != 'row':
+        ids = set(members(doc, moving_id))
+        left, _, right, _ = bounds(v for v in scene.layers if v.item['id'] in ids)
+        if snap.direction == 'row':
+            # 以目标不动、相邻边吸附后的整排宽度选固定边，保留用户放置的位置。
+            extra = right - left + gap * min(scene.size)
+            if snap.before:
+                l -= extra
+            else:
+                r += extra
+            ax = _row_anchor_x(l, r, scene.size[0])
+            alignment = 'center'
+        else:
             # 新列沿用拖动时最接近的左边、中线或右边。
-            ids = members(doc, moving_id)
-            left, _, right, _ = bounds([v for v in scene.layers if v.item['id'] in ids])
+            ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
             distances = {'center': abs((left+right-l-r)/2), 'start': abs(left-l), 'end': abs(right-r)}
             alignment = min(distances, key=distances.get)
         node = dict(id='layout-'+uuid.uuid4().hex, direction=snap.direction,
@@ -310,8 +328,32 @@ def join(doc, moving_id, snap, scene, gap=.006):
     return result
 
 
+def move_group(doc, key, scene, dx, dy):
+    """整组平移。横向摆放一排时，改用落点所在区的固定边并换算同一可见位置。"""
+    result = deepcopy(doc)
+    groups, _ = indexes(result)
+    node = groups[key]
+    width, height = scene.size
+    node['x'] += dx / width
+    node['y'] += dy / height
+    if dx and node['direction'] == 'row':
+        ids = set(members(doc, key))
+        visible = [layer for layer in scene.layers if layer.item['id'] in ids]
+        if visible:
+            left, _, right, _ = bounds(visible)
+            row_width = right - left
+            left += dx
+            if scene.layout_rect:
+                from .safe_area import clamp_start
+                # 安全区会限制落点，按画面里实际能到达的位置判区。
+                left = clamp_start(left, row_width, scene.layout_rect[0], scene.layout_rect[2])
+            ax = _row_anchor_x(left, left + row_width, width)
+            node.update(anchor_x=ax, x=(left + row_width*ax) / width)
+    return result
+
+
 def anchor_group(doc, key, anchor, scene):
-    """更换固定边而不移动当前组合；嵌套组合坐标只在独立时使用。"""
+    """更换固定边而不移动当前组合；横向传入 None 时按可见位置选择。"""
     result = deepcopy(doc)
     groups, _ = indexes(result)
     node = groups[key]
@@ -321,6 +363,8 @@ def anchor_group(doc, key, anchor, scene):
         return result
     l, t, r, b = bounds(visible)
     ax, ay = anchor
+    if ax is None:
+        ax = _row_anchor_x(l, r, scene.size[0])
     node.update(anchor_x=ax, anchor_y=ay, x=(l+(r-l)*ax)/scene.size[0], y=(t+(b-t)*ay)/scene.size[1])
     return result
 

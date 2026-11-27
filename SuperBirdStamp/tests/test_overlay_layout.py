@@ -6,17 +6,19 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageStat
 from PyQt6.QtCore import Qt, QPointF, QEvent, QCoreApplication
+from PyQt6.QtTest import QTest
 from test_template_text_scale import _APP
 from test_overlay_editor import mouse
 from birdstamp.overlays.assets import import_image
 from birdstamp.overlays.model import new_item, document, with_document
 from birdstamp.overlays.render import build_scene, Layer, Scene
-from birdstamp.overlays.layout import bounds, ancestors, members, Snap, join, snap_candidate
+from birdstamp.overlays.layout import arrange, bounds, ancestors, members, move_group, Snap, join, snap_candidate
 from birdstamp.gui.overlay_panel import OverlayPanel
 from birdstamp.gui.overlay_edit import OverlaySession
 from birdstamp.gui.editor_preview_canvas import EditorPreviewCanvas
 from birdstamp.gui.editor_utils import pil_to_qpixmap
 from birdstamp.gui import editor_template as template
+from birdstamp.gui.template_context import PhotoInfo
 from birdstamp.export_stage import VideoFrameJob, render_video_frame, source_frame_signature_for_job
 from birdstamp.workspace import read_workspace_json, write_workspace_json
 
@@ -189,6 +191,79 @@ def test_snap_recognizes_visible_centers_across_transparent_padding():
         moving = Layer(model, pixels, (286, 165), (60, 40))
         snap = snap_candidate(doc, [target, moving], moving, (3, 3), 6)
         assert snap == Snap('logo', 'row', False, bounds([target]))
+
+
+@pytest.mark.parametrize('before', [False, True])
+@pytest.mark.parametrize('center, anchor', [(150, 0), (300, 0), (301, .5), (500, .5),
+                                             (699, .5), (700, 1), (850, 1)])
+def test_new_row_anchors_its_full_span_and_keeps_drop_position(before, center, anchor):
+    size = (1000, 600)
+    # 两项宽 80 和 34，吸附间距 6。分区以整排 120 像素的中心为准。
+    left = center - 60
+    items = [dict(id=key, type='text') for key in ('target', 'moving')]
+    with Image.new('RGBA', (1, 1), 'white') as pixels:
+        target = Layer(items[0], pixels, (left + (80 if before else 40), 250), (80, 30))
+        moving = Layer(items[1], pixels, (left + (17 if before else 103), 250), (34, 30))
+        scene = Scene(size, [target, moving])
+        snap = Snap('target', 'row', before, bounds([target]))
+        doc = join(dict(overlays=items), 'moving', snap, scene, gap=.01)
+        row, = doc['overlay_layouts']
+        fixed = left + 120 * anchor
+        assert row['anchor_x'] == anchor
+        assert row['x'] == pytest.approx(fixed / size[0])
+        order = ['moving', 'target'] if before else ['target', 'moving']
+        assert row['children'] == order
+        placed = dict(target=target, moving=moving)
+        arrange(doc, placed, size)
+        assert placed['target'].center == pytest.approx(target.center)
+        assert placed['moving'].center == pytest.approx(moving.center)
+        placed['moving'] = replace(moving, size=(134, 30))
+        arrange(doc, placed, size)
+        l, _, r, _ = bounds(placed.values())
+        assert l + (r-l)*anchor == pytest.approx(fixed)
+        assert placed[order[0]].center[0] < placed[order[1]].center[0]
+
+
+@pytest.mark.parametrize('center, anchor', [(.15, 0), (.5, .5), (.85, 1)])
+def test_saved_row_keeps_its_alignment_across_photos_in_preview_and_export(tmp_path, center, anchor):
+    path = tmp_path / '标记.png'
+    with Image.new('RGBA', (20, 20), 'red') as marker:
+        marker.save(path)
+    key, asset = import_image(path)
+    cap = dict(new_item('image'), asset_id=key, width=.02)
+    name = dict(new_item('text', metadata=True), id='name', font_size=52, color='#00FF00')
+    doc = document(dict(overlays=[dict(cap, id='left'), name, dict(cap, id='right')],
+                        overlay_assets={key: asset}, overlay_layouts=[group('row', ['left', 'name', 'right'])]))
+    photos = [PhotoInfo(tmp_path / f'{bird}.png', raw_metadata={'XMP-superpicky:bird_species_cn': bird},
+                        metadata_is_snapshot=True, report_row_is_snapshot=True) for bird in ('白鹭', '黑脸琵鹭')]
+    size = (1000, 600)
+    scene = build_scene(doc, size, photo_info=photos[0])
+    try:
+        l, _, r, _ = bounds(scene.layers)
+        dx = center*size[0] - (l+r)/2
+        moved = move_group(doc, 'row', scene, dx, 0)
+        fixed = l + dx + (r-l)*anchor
+    finally:
+        scene.close()
+    template_path = tmp_path / '横排.json'
+    template.save_template_payload(template_path, moved)
+    saved = template.load_template_payload(template_path)
+    widths = []
+    with Image.new('RGB', size) as source, Image.new('RGB', (500, 300)) as small:
+        for info in photos:
+            job = VideoFrameJob(info.path, dict(ratio='no_crop', overlay_override=saved),
+                                info.raw_metadata, {}, photo_info=info, source_image=source)
+            with render_video_frame(job) as exported, template.render_template_overlay(
+                    small, template_payload=saved, raw_metadata=info.raw_metadata, metadata_context={},
+                    photo_info=info, layout_size=size) as preview:
+                for image in (exported, preview):
+                    # 直接取成图两端实心红色标记的位置，与编辑时的固定点比较。
+                    with image.getchannel('R') as red, red.point(lambda p: 255 if p >= 128 else 0) as mask:
+                        l, _, r, _ = mask.getbbox()
+                    assert l + (r-l)*anchor == pytest.approx(fixed * image.width/size[0], abs=1)
+                    if image is exported:
+                        widths.append(r-l)
+    assert widths[1] > widths[0]
 
 
 @pytest.mark.parametrize('before', [True, False])
@@ -365,9 +440,98 @@ def test_drag_cancel_and_ctrl_group_move(edit_session):
     panel.undo(); assert panel.doc == initial
 
 
-def test_dissolve_outer_preserves_nested_row_positions(edit_session):
+def test_row_drag_and_keyboard_change_horizontal_anchor_without_jumping(edit_session):
+    panel, session, canvas = edit_session
+    panel.commit(dict(panel.doc, overlay_layouts=[group('row', ['a', 'b'])]))
+    panel.select('b')
+    original = deepcopy(panel.doc)
+    mods = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+    for center_x, anchor in [(850, 1), (695, .5)]:
+        before = deepcopy(panel.doc)
+        left, _, right, _ = bounds(session.scene.layers)
+        dx = center_x - (left + right)/2
+        layer = session.selected_layer()
+        start = session.to_widget(layer.center)
+        end = session.to_widget((layer.center[0] + dx, layer.center[1]))
+        session.press(mouse(QEvent.Type.MouseButtonPress, start))
+        session.move(mouse(QEvent.Type.MouseMove, end, modifiers=mods))
+        assert panel.doc == before
+        row, = session.drag['document']['overlay_layouts']
+        assert (row['anchor_x'], row['anchor_y'], row['align']) == (anchor, 1, 'start')
+        preview = [v.center for v in session.drag['layers']]
+        for pos, old in zip(preview, session.scene.layers):
+            assert pos == pytest.approx((old.center[0] + dx, old.center[1]))
+        session.release(mouse(QEvent.Type.MouseButtonRelease, end, modifiers=mods))
+        assert panel.layout_anchor.currentData() == (anchor, 1)
+        for v, pos in zip(session.scene.layers, preview):
+            assert v.center == pytest.approx(pos)
+
+    left, _, right, _ = bounds(session.scene.layers)
+    QTest.keyClick(canvas, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    l, _, r, _ = bounds(session.scene.layers)
+    assert (l, r) == pytest.approx((left+10, right+10))
+    assert panel.layout_anchor.currentData() == (1, 1)
+    panel.select('a')
+    panel.edit('text', '白鹭与黑脸琵鹭')
+    assert bounds(session.scene.layers)[2] == pytest.approx(r)
+    for _ in range(4):
+        panel.undo()
+    assert panel.doc == original
+    for _ in range(4):
+        panel.redo()
+    assert bounds(session.scene.layers)[2] == pytest.approx(r)
+
+
+def test_wrapped_row_uses_visible_safe_area_during_drag_and_after_release(edit_session, tmp_path):
+    panel, session, _ = edit_session
+    path = tmp_path / '长条.png'
+    with Image.new('RGB', (100, 10), 'orange') as strip:
+        strip.save(path)
+    asset, data = import_image(path)
+    items = [dict(new_item('image'), id=key, asset_id=asset, width=.3) for key in 'abc']
+    panel.commit(dict(overlays=items, overlay_assets={asset: data},
+                      overlay_layouts=[group('row', list('abc'))]))
+    with Image.new('RGB', (1000, 600)) as base:
+        def capture_safe():
+            session.capture(base, build_scene(panel.doc, base.size, platform_safe_area='douyin'))
+        capture_safe()
+        panel.select('b')
+        x, y = session.selected_layer().center
+        start, end = session.to_widget((x, y)), session.to_widget((x+500, y))
+        mods = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+        session.press(mouse(QEvent.Type.MouseButtonPress, start))
+        session.move(mouse(QEvent.Type.MouseMove, end, modifiers=mods))
+        assert session.drag['document']['overlay_layouts'][0]['anchor_x'] == .5
+        a, b, c = (bounds([layer]) for layer in session.drag['layers'])
+        assert c[1] > a[3]
+        assert c[0]+c[2] == pytest.approx(a[0]+b[2])
+        preview = [layer.center for layer in session.drag['layers']]
+        session.release(mouse(QEvent.Type.MouseButtonRelease, end, modifiers=mods))
+        capture_safe()
+        for layer, point in zip(session.scene.layers, preview):
+            assert layer.center == pytest.approx(point)
+
+
+def test_column_changed_to_row_anchors_at_visible_right_edge(edit_session):
+    panel, session, _ = edit_session
+    column = dict(group('stack', ['a', 'b'], 'down'), x=.83)
+    panel.commit(dict(panel.doc, overlay_layouts=[column]))
+    before = deepcopy(panel.doc)
+    panel.select('a')
+    right = bounds(session.scene.layers)[2]
+    panel._edit_layout('direction', 'row')
+    row, = panel.doc['overlay_layouts']
+    assert (row['align'], row['anchor_x'], row['anchor_y']) == ('center', 1, 1)
+    assert bounds(session.scene.layers)[2] == pytest.approx(right)
+    panel.undo()
+    assert panel.doc == before
+
+
+@pytest.mark.parametrize('x, anchor', [(.1, 0), (.5, .5), (.9, 1)])
+def test_dissolve_outer_preserves_nested_row_positions(edit_session, x, anchor):
     panel, session, canvas = edit_session
     doc = payload()
+    doc['overlay_layouts'][1].update(x=x, anchor_x=anchor)
     panel.commit(doc); panel.select('bird')
     before = boxes(session.scene)
     panel.layout_group.setCurrentIndex(1)
@@ -375,7 +539,8 @@ def test_dissolve_outer_preserves_nested_row_positions(edit_session):
     after = boxes(session.scene)
     for key in before:
         assert after[key] == pytest.approx(before[key])
-    assert len(ancestors(panel.doc, 'bird')) == 1
+    row, = ancestors(panel.doc, 'bird')
+    assert row['anchor_x'] == doc['overlay_layouts'][0]['anchor_x']
     panel.undo()
     assert len(ancestors(panel.doc, 'bird')) == 2
 

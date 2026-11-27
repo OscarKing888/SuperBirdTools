@@ -52,6 +52,7 @@ class Layer:
 class Scene:
     size: tuple[int, int]
     layers: list[Layer]
+    layout_rect: tuple[float, float, float, float] | None = None  # 拖动时沿用成片的安全区与换行宽度。
 
     def close(self):
         for layer in self.layers:
@@ -229,7 +230,7 @@ def build_scene(payload, size, *, raw_metadata=None, metadata_context=None, phot
                 result.append(layer)
             else:
                 layer.pixels.close()
-        return Scene(size, result)
+        return Scene(size, result, area)
     except Exception:
         for layer in layers.values():
             layer.pixels.close()

@@ -305,6 +305,7 @@ class OverlayPanel(QWidget):
         self.layout_align.setToolTip('行可按顶部、可见图文的垂直中心或底部对齐。列可按左侧、中心或右侧对齐。')
         form.addRow('交叉方向对齐', self.layout_align)
         self.layout_anchor = QComboBox()
+        self.layout_anchor.setToolTip('横向移动整排时，按整排中心选择水平固定点。左右各 30% 固定对应边，其余固定中心。')
         for y, vertical in ((0, '上'), (.5, '中'), (1, '下')):
             for x, horizontal in ((0, '左'), (.5, '中'), (1, '右')):
                 self.layout_anchor.addItem(vertical+horizontal, (x, y))
@@ -348,7 +349,8 @@ class OverlayPanel(QWidget):
         doc = deepcopy(self.doc)
         node = next((n for n in doc.get('overlay_layouts', []) if n['id'] == self.layout_group.currentData()), None)
         if node:
-            if key == 'direction' and value == 'row' and node['direction'] != 'row':
+            to_row = key == 'direction' and value == 'row' and node['direction'] != 'row'
+            if to_row:
                 node['align'] = 'center'
             node[key] = value
             # 改生长方向时保留整组当前位置，以相应边为固定边。
@@ -356,7 +358,7 @@ class OverlayPanel(QWidget):
             if key == 'direction' and scene is not None:
                 from birdstamp.overlays.layout import anchor_group
                 ay = 1 if value == 'up' else 0 if value == 'down' else node['anchor_y']
-                doc = anchor_group(doc, node['id'], (node['anchor_x'], ay), scene)
+                doc = anchor_group(doc, node['id'], (None if to_row else node['anchor_x'], ay), scene)
             self.commit(doc)
 
     def _anchor_layout(self, index):
