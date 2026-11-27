@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futures
+from concurrent.futures import CancelledError, FIRST_COMPLETED, ThreadPoolExecutor, wait as _wait_futures
 import logging
 import queue
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ import unicodedata
 from typing import Any, Callable
 
 from PIL import Image
-from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtCore import QEventLoop
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from app_common.file_browser._work_action import WorkerAction
 from app_common.file_browser._work_pool import BrowserWorkPool
@@ -156,12 +156,19 @@ class _BirdStampExporterMixin:
         if app is None:
             return
         try:
-            app.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            flags = (QEventLoop.ProcessEventsFlag.AllEvents if getattr(self, '_image_cancel_event', None) is not None
+                     else QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            app.processEvents(flags)
         except Exception:
             app.processEvents()
 
     def _set_image_export_busy(self, busy: bool) -> None:
         self._image_export_is_busy = bool(busy)
+        cancel = getattr(self, 'image_cancel_btn', None)
+        event = getattr(self, '_image_cancel_event', None)
+        if cancel is not None:
+            cancel.setVisible(busy and event is not None)
+            cancel.setEnabled(event is not None and not event.is_set())
         for attr_name in ("pipeline_stage_list", "gif_export_panel"):
             widget = getattr(self, attr_name, None)
             if widget is None:
@@ -202,27 +209,6 @@ class _BirdStampExporterMixin:
             try:
                 export_batch_btn.setEnabled((not busy) and (not is_video))
                 export_batch_btn.setText("导出 GIF" if is_gif else "批量导出")
-            except Exception:
-                pass
-
-        image_export_group = getattr(self, "image_export_group", None)
-        if image_export_group is not None:
-            try:
-                image_export_group.setVisible(not is_video)
-            except Exception:
-                pass
-
-        gif_export_panel = getattr(self, "gif_export_panel", None)
-        if gif_export_panel is not None:
-            try:
-                gif_export_panel.setVisible(is_gif)
-            except Exception:
-                pass
-
-        video_export_panel = getattr(self, "video_export_panel", None)
-        if video_export_panel is not None:
-            try:
-                video_export_panel.setVisible(is_video)
             except Exception:
                 pass
 
@@ -295,6 +281,7 @@ class _BirdStampExporterMixin:
     ) -> int:
         token = int(getattr(self, "_image_export_progress_token", 0) or 0) + 1
         self._image_export_progress_token = token
+        self._image_export_hide_timer.stop()
         self._set_image_export_progress(0, total, label=label, phase_text=phase_text, worker_count=worker_count)
         return token
 
@@ -308,13 +295,52 @@ class _BirdStampExporterMixin:
     ) -> None:
         self._set_image_export_progress(current, total, label=label)
         self._set_image_export_busy(False)
-        QTimer.singleShot(
-            _IMAGE_EXPORT_PROGRESS_HIDE_DELAY_MS,
-            lambda expected_token=token: self._reset_image_export_progress(expected_token=expected_token),
-        )
+        if token == self._image_export_progress_token:
+            self._image_export_hide_timer.start(_IMAGE_EXPORT_PROGRESS_HIDE_DELAY_MS)
         self._process_image_export_ui_events()
 
+    def _check_image_export_cancelled(self):
+        event = getattr(self, '_image_cancel_event', None)
+        if event is not None and event.is_set():
+            raise CancelledError()
+
+    def _run_cancellable_export(self, operation):
+        if getattr(self, '_image_cancel_event', None) is not None:
+            return
+        self._image_cancel_event = threading.Event()
+        # Processing Qt input keeps the footer cancel button live. Lock editing and shortcuts
+        # for the duration of this synchronous command, including the transitions between phases.
+        controls = []
+        if hasattr(self, 'workspace_splitter'):
+            self.export_action_bar.settings_button.setChecked(False)
+            controls = [self.workspace_splitter, self.mode_bar, self.menuBar(), self.export_action_bar.options,
+                        *self.actions()]
+        enabled = [control for control in controls if control.isEnabled()]
+        for control in enabled:
+            control.setEnabled(False)
+        try:
+            operation()
+        except CancelledError:
+            self._set_status("已取消导出，已经写出的完整文件已保留。")
+        finally:
+            self._image_cancel_event = None
+            for control in enabled:
+                control.setEnabled(True)
+            if hasattr(self, 'image_cancel_btn'):
+                self.image_cancel_btn.hide()
+                self.export_action_bar.sync_shortcuts()
+
+    def _cancel_image_export(self):
+        event = getattr(self, '_image_cancel_event', None)
+        if event is not None:
+            event.set()
+            self.image_cancel_btn.setEnabled(False)
+            self._set_status("正在取消导出…")
+
     def export_current(self) -> None:
+        self._run_cancellable_export(self._export_current_image)
+
+    def _export_current_image(self) -> None:
         if not self.current_path or self._is_placeholder_active():
             self._set_status("没有可导出的照片。")
             return
@@ -344,6 +370,8 @@ class _BirdStampExporterMixin:
         jobs = self._build_export_render_jobs([self.current_path], prefer_current_ui_for_current_path=True)
         try:
             ok_paths, _failed = self._export_render_jobs_to_images(jobs, [target], label="导出当前")
+        except CancelledError:
+            raise
         except Exception as exc:
             self._show_error("导出失败", str(exc))
             return
@@ -358,6 +386,12 @@ class _BirdStampExporterMixin:
         self._set_status(f"导出完成: {target} | {timing_text}")
 
     def export_all(self) -> None:
+        if self._is_video_output_selected():
+            self._export_photo_list()
+        else:
+            self._run_cancellable_export(self._export_photo_list)
+
+    def _export_photo_list(self) -> None:
         paths = self._list_photo_paths()
         if not paths:
             self._set_status("照片列表为空。")
@@ -374,6 +408,8 @@ class _BirdStampExporterMixin:
         if self._is_gif_output_selected():
             try:
                 self._export_all_as_gif(paths)
+            except CancelledError:
+                raise
             except Exception as exc:
                 self._show_error("GIF 导出失败", str(exc))
             return
@@ -406,6 +442,7 @@ class _BirdStampExporterMixin:
         def _on_prepare_progress(current: int, total: int) -> None:
             self._set_image_export_progress(current, total, label="批量导出", phase_text="准备中", worker_count=0)
             self._set_status(f"批量导出准备中: {current}/{total}")
+            self._check_image_export_cancelled()
 
         try:
             jobs = self._build_export_render_jobs(
@@ -620,6 +657,7 @@ class _BirdStampExporterMixin:
         def _on_prepare_progress(current: int, total: int) -> None:
             self._set_image_export_progress(current, total, label="GIF 导出", phase_text="准备中", worker_count=0)
             self._set_status(f"GIF 导出准备中: {current}/{total}")
+            self._check_image_export_cancelled()
 
         frame_paths: list[Path] = []
         frame_output_dir: Path | None = None
@@ -732,7 +770,7 @@ class _BirdStampExporterMixin:
 
         ``func`` 通过关键字参数 ``progress_callback`` 上报进度（任意位置参数），回调只入队；
         所有 Qt 控件更新都在 GUI 线程由 ``progress_handler`` 执行。与图片批量导出一致，
-        等待期间仍排除用户输入，但窗口不会因任务而停止重绘。异常原样抛给调用方。
+        等待期间仍处理重绘和正在导出时的取消操作。异常原样抛给调用方。
         """
         progress_queue: "queue.SimpleQueue[tuple[Any, ...]]" = queue.SimpleQueue()
 
@@ -766,6 +804,7 @@ class _BirdStampExporterMixin:
             frame_paths,
             options,
             progress_handler=lambda progress: self._on_gif_export_progress(progress, total_outputs),
+            **({'cancelled': self._image_cancel_event.is_set} if getattr(self, '_image_cancel_event', None) else {}),
         )
 
     def _normalized_image_export_target(self, target: Path, *, default_suffix: str) -> Path:
@@ -828,7 +867,9 @@ class _BirdStampExporterMixin:
         bird_box_lock: threading.Lock,
     ) -> Path:
         from birdstamp.export_snapshot import prepare_export_job
+        self._check_image_export_cancelled()
         prepare_export_job(task.job)
+        self._check_image_export_cancelled()
         if task.fast_png and task.reuse_source is not None:
             if materialize_exported_image(
                 task.reuse_source, task.target_path, original=task.job.path,
@@ -843,6 +884,7 @@ class _BirdStampExporterMixin:
             bird_box_lock=bird_box_lock,
         )
         try:
+            self._check_image_export_cancelled()
             self._save_image(rendered, task.target_path, fast_png=task.fast_png, source_path=task.job.path,
                              xmp_snapshot=task.job.export_metadata.xmp)
         finally:
@@ -912,6 +954,9 @@ class _BirdStampExporterMixin:
                 def _submit_tasks() -> None:
                     max_in_flight = max(1, worker_count)
                     while len(futures) < max_in_flight:
+                        cancel = getattr(self, '_image_cancel_event', None)
+                        if cancel is not None and cancel.is_set():
+                            return
                         try:
                             task = next(task_iterator)
                         except StopIteration:
@@ -938,6 +983,8 @@ class _BirdStampExporterMixin:
                             ok_paths.append(output)
                             if used_sources is not None and task.reuse_source is not None:
                                 used_sources[output] = task.reuse_source
+                        except CancelledError:
+                            continue
                         except Exception as exc:
                             failed.append(f"{task.job.path.name}: {exc}")
                         completed += 1
@@ -955,6 +1002,7 @@ class _BirdStampExporterMixin:
                 token=progress_token,
             )
 
+        self._check_image_export_cancelled()
         if total == 1 and failed:
             raise RuntimeError(failed[0])
         return (ok_paths, failed)

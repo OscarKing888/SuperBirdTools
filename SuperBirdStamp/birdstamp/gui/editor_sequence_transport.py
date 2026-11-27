@@ -5,7 +5,7 @@ from pathlib import Path
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPalette, QPixmap
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QCheckBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -41,6 +41,7 @@ class SequenceTransport(QObject):
         self._source_shutdown = False
         self._source_entries = ()
         self._source_signatures = set()
+        editor.photo_list.visibleThumbnailsRequested.connect(self._request_photo_rows)
         self._source_ready = set()
         self._source_failed = {}
         self._photo_paths = None
@@ -53,11 +54,18 @@ class SequenceTransport(QObject):
         self.panel = QWidget()
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
+        self._controls = QGridLayout()
+        self._controls.setContentsMargins(0, 0, 0, 0)
+        self._controls.setSpacing(3)
+        self._controls.setColumnStretch(0, 1)
+        self._navigation_controls = QWidget()
+        row = QHBoxLayout(self._navigation_controls)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(3)
         self.play = QToolButton()
         self.play.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.play.setIconSize(QSize(20, 20))
-        self.play.setMinimumSize(36, 32)
+        self.play.setMinimumSize(28, 28)
         self._update_play_button()
         self.play.clicked.connect(self.toggle)
         self.first = QToolButton()
@@ -68,8 +76,8 @@ class SequenceTransport(QObject):
         self.next.clicked.connect(lambda: self.step(1))
         self.last = QToolButton()
         self.last.clicked.connect(lambda: self.jump(-1))
-        for button, label in ((self.first, '第一帧'), (self.previous, '上一张'),
-                              (self.next, '下一张'), (self.last, '最后一帧')):
+        for button, label in ((self.first, '第一张照片'), (self.previous, '上一张照片'),
+                              (self.next, '下一张照片'), (self.last, '最后一张照片')):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setIconSize(self.play.iconSize())
             button.setMinimumSize(self.play.minimumSize())
@@ -92,11 +100,16 @@ class SequenceTransport(QObject):
                        self.position, self.preparation):
             row.addWidget(widget)
         row.addStretch(1)
-        row.addWidget(self.fps)
-        row.addWidget(self.fps_unit)
-        row.addWidget(self.auto_fps_button)
-        row.addWidget(self.loop)
-        layout.addLayout(row)
+        self._speed_controls = QWidget()
+        speed = QHBoxLayout(self._speed_controls)
+        speed.setContentsMargins(0, 0, 0, 0)
+        speed.setSpacing(3)
+        for widget in (self.fps, self.fps_unit, self.auto_fps_button, self.loop):
+            speed.addWidget(widget)
+        self._controls.addWidget(self._navigation_controls, 0, 0)
+        self._controls.addWidget(self._speed_controls, 0, 1)
+        self._playback_wrapped = False
+        layout.addLayout(self._controls)
         self.strip = QListWidget()
         self.strip.setFlow(QListWidget.Flow.LeftToRight)
         self.strip.setWrapping(False)
@@ -224,6 +237,8 @@ class SequenceTransport(QObject):
         if self.mode in ('source_play', 'source_keys'):
             self.stop(commit=False)
         self._source_entries = entries
+        if self.editor.photo_list.row_thumbnails:
+            self.editor.photo_list.set_row_thumbnails(True)
         self._source_signatures = {signature for signature, _ in entries}
         self._source_ready.clear()
         self._source_failed.clear()
@@ -280,6 +295,21 @@ class SequenceTransport(QObject):
         if self._source_loader is not None:
             self._source_loader.enqueue(entries)
 
+    def _request_photo_rows(self, paths):
+        if self._source_shutdown:
+            return
+        missing = []
+        for raw in paths:
+            path = Path(raw)
+            signature = self.editor._source_signature(path)
+            entry = self._source_cache.get(signature)
+            if entry:
+                self.editor.photo_list.accept_row_thumbnail(raw, self._source_icon(entry[0]))
+            elif signature in self._source_signatures and signature not in self._source_failed:
+                missing.append((signature, path))
+        if missing and self._source_loader is not None:
+            self._source_loader.enqueue(missing)
+
     def _source_icon(self, image):
         pixmap = QPixmap.fromImage(pil_qimage(image))
         return QIcon(pixmap.scaled(self.strip.iconSize(), Qt.AspectRatioMode.KeepAspectRatio,
@@ -299,6 +329,9 @@ class SequenceTransport(QObject):
         if old is not None:
             old[0].close()
         self._source_cache[signature] = (image, tuple(full_size))
+        photos = self.editor.photo_list
+        if photos.wants_row_thumbnail(path_text):
+            photos.accept_row_thumbnail(path_text, self._source_icon(image))
         total = sum(frame.width * frame.height * 4 for frame, _ in self._source_cache.values())
         while len(self._source_cache) > 1 and total > _SOURCE_QUICK_CACHE_BYTES:
             old_signature, (evicted, _) = self._source_cache.popitem(last=False)
@@ -392,7 +425,7 @@ class SequenceTransport(QObject):
         if index >= 0:
             self.strip.scrollToItem(self.strip.item(index))
         self.strip.blockSignals(False)
-        self.position.setText(f'{index + 1} / {len(paths)}')
+        self.position.setText(f'照片 {index + 1} / {len(paths)}')
         sequence = self.editor._sequence_preview
         if not source_mode and sequence is not None and 0 <= index < len(paths):
             result = sequence.tracking.get(path_key(paths[index]))
@@ -636,6 +669,13 @@ class SequenceTransport(QObject):
             self._request_source_frames()
 
     def eventFilter(self, watched, event):
+        if watched is self.panel and event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            needed = self._navigation_controls.sizeHint().width() + self._speed_controls.sizeHint().width() + self._controls.spacing()
+            wrap = self.panel.width() < needed
+            if wrap != self._playback_wrapped:
+                self._playback_wrapped = wrap
+                self._controls.removeWidget(self._speed_controls)
+                self._controls.addWidget(self._speed_controls, int(wrap), int(not wrap), Qt.AlignmentFlag.AlignRight)
         if self._source_shutdown:
             return False
         split = getattr(self.editor, 'seamless_split', None)

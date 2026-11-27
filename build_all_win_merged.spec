@@ -1,14 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Windows merged build: use PyInstaller MERGE so SuperViewer and SuperBirdStamp
-# can share common runtime files in a single dist root.
+# Windows onedir suite: both bootloaders use the same physical _internal.
 
 from __future__ import annotations
 
+import filecmp
 import sys
 import subprocess
 from pathlib import Path
 
-from PyInstaller.building.api import MERGE
 from PyInstaller.config import CONF
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
@@ -45,6 +44,7 @@ edit_datas, edit_binaries, edit_imports = collect_photo_edit(REPO_ROOT)
 
 BUILD_METADATA = prepare_build_metadata(REPO_ROOT)
 
+from SuperBirdUpdater.common import WINDOWS_APP_DIR
 from SuperBirdUpdater.manifest import excluded_path
 
 
@@ -72,26 +72,6 @@ def use_app_workpath(app_name: str) -> None:
     app_workpath = MERGED_WORKPATH / app_name
     app_workpath.mkdir(parents=True, exist_ok=True)
     CONF["workpath"] = str(app_workpath)
-
-
-def share_base_library(primary_analysis, dependent_analysis) -> None:
-    """Point MERGE at one base library while retaining isolated cache files."""
-    primary_entries = [
-        entry for entry in primary_analysis.datas if entry[0] == "base_library.zip"
-    ]
-    dependent_entries = [
-        entry for entry in dependent_analysis.datas if entry[0] == "base_library.zip"
-    ]
-    if len(primary_entries) != 1 or len(dependent_entries) != 1:
-        raise RuntimeError("Expected exactly one base_library.zip per Analysis")
-
-    primary_source = primary_entries[0][1]
-    dependent_analysis.datas = [
-        (dest_name, primary_source, typecode)
-        if dest_name == "base_library.zip"
-        else (dest_name, source_name, typecode)
-        for dest_name, source_name, typecode in dependent_analysis.datas
-    ]
 
 
 # Collect Torch/Ultralytics before Qt analysis as a defense-in-depth ordering.
@@ -153,19 +133,34 @@ superviewer_pyz = PYZ(superviewer_a.pure)
 # SuperBirdStamp
 # --------------------------------------------------------------------------- #
 use_app_workpath("superbirdstamp")
+# Keep BirdStamp's branding, templates and any custom tools or weights private.
+# Stock weights and the FFmpeg installed by init_dev already ship with Viewer.
+shared_files = {
+    Path("models") / Path(src).name: [src] for src, dest in bird_datas if dest == "models"
+}
+shared_files[Path("tools/ffmpeg/windows/ffmpeg.exe")] = [src for src, _ in video_datas]
+
+
+def stamp_assets(relative_path: str) -> list[tuple[str, str]]:
+    """Store each BirdStamp asset privately unless the shared copy matches byte for byte."""
+    source = SUPERBIRDSTAMP_ROOT / relative_path
+    dest = Path("SuperBirdStamp") / relative_path
+    entries = collect_tree(source, (dest.parent if source.is_file() else dest).as_posix())
+    return [
+        (src, folder) for src, folder in entries
+        if not any(filecmp.cmp(src, other, shallow=False)
+                   for other in shared_files.get(Path(src).relative_to(SUPERBIRDSTAMP_ROOT), ()))
+    ]
+
+
 superbirdstamp_datas = [
-    *edit_datas,
-    *collect_tree(BUILD_METADATA, "."),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "about.cfg", "."),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "models", "models"),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "icons", "icons"),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "images", "images"),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "config", "config"),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "tools" / "ffmpeg", "tools/ffmpeg"),
-    *collect_tree(SUPERBIRDSTAMP_ROOT / "scripts_dev" / "install_ffmpeg_tool.py", "scripts_dev"),
-    *collect_tree(APP_COMMON_ROOT / "about_dialog" / "about.cfg", "app_common/about_dialog"),
-    *collect_tree(APP_COMMON_ROOT / "about_dialog" / "images", "app_common/about_dialog/images"),
-    *collect_tree(APP_COMMON_ROOT / "exif_io" / "exiftools_win", "app_common/exif_io/exiftools_win"),
+    *stamp_assets("about.cfg"),
+    *stamp_assets("models"),
+    *stamp_assets("icons"),
+    *stamp_assets("images"),
+    *stamp_assets("config"),
+    *stamp_assets("tools/ffmpeg"),
+    *stamp_assets("scripts_dev/install_ffmpeg_tool.py"),
 ]
 
 superbirdstamp_a = Analysis(
@@ -225,23 +220,9 @@ superbirdstamp_pyz = PYZ(superbirdstamp_a.pure, superbirdstamp_a.zipped_data)
 # separate base_library.zip and localpycs paths.
 CONF["workpath"] = str(MERGED_WORKPATH)
 
-# MERGE-processed onedir executables resolve shared dependencies through the
-# primary executable at runtime. Keep BirdStamp's base library in that shared
-# dependency set, while its own untouched copy remains available for Analysis
-# cache validation in the app-specific workpath.
-share_base_library(superviewer_a, superbirdstamp_a)
-
-# Let SuperBirdStamp reference common files from SuperViewer so that both
-# directories can live side-by-side under dist/ with fewer duplicated runtime files.
-MERGE(
-    (superviewer_a, "superviewer", "SuperViewer/SuperViewer"),
-    (superbirdstamp_a, "superbirdstamp", "SuperBirdStamp/SuperBirdStamp"),
-)
-
 superviewer_exe = EXE(
     superviewer_pyz,
     superviewer_a.scripts,
-    superviewer_a.dependencies,
     [],
     exclude_binaries=True,
     name="SuperViewer",
@@ -259,21 +240,9 @@ superviewer_exe = EXE(
     icon=str(SUPERVIEWER_ROOT / "icons" / "app_icon.ico"),
 )
 
-superviewer_coll = COLLECT(
-    superviewer_exe,
-    superviewer_a.binaries,
-    superviewer_a.zipfiles,
-    superviewer_a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="SuperViewer",
-)
-
 superbirdstamp_exe = EXE(
     superbirdstamp_pyz,
     superbirdstamp_a.scripts,
-    superbirdstamp_a.dependencies,
     [],
     exclude_binaries=True,
     name="SuperBirdStamp",
@@ -291,13 +260,17 @@ superbirdstamp_exe = EXE(
     icon=str(SUPERBIRDSTAMP_ROOT / "icons" / "app_icon.ico"),
 )
 
-superbirdstamp_coll = COLLECT(
+suite = COLLECT(
+    superviewer_exe,
     superbirdstamp_exe,
+    superviewer_a.binaries,
+    superviewer_a.zipfiles,
+    superviewer_a.datas,
     superbirdstamp_a.binaries,
     superbirdstamp_a.zipfiles,
     superbirdstamp_a.datas,
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="SuperBirdStamp",
+    name=WINDOWS_APP_DIR,
 )

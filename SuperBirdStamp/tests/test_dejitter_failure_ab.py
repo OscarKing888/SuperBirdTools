@@ -18,7 +18,7 @@ from birdstamp.gui.editor_sequence_preview_worker import EditorSequencePreviewWo
 
 
 @pytest.mark.parametrize('already_open', [False, True])
-def test_failed_analysis_compares_first_and_selects_exact_failed_original(window, monkeypatch, already_open):
+def test_failed_analysis_compares_actual_reference_and_exact_failed_original(window, monkeypatch, already_open):
     paths, target, seeds = setup_tab(window, monkeypatch)
     failed = paths[0].parent / '子目录' / paths[1].name
     failed.parent.mkdir()
@@ -42,9 +42,10 @@ def test_failed_analysis_compares_first_and_selects_exact_failed_original(window
     assert sequence.partial and tuple(sequence.jobs) == tuple(path_key(p) for p in paths[:2])
     assert len(window._sequence_quick_frames) == 2
     assert ab.enabled.isChecked() and ab.active_side == 'b'
-    assert ab.path == paths[0] and ab.mode.currentIndex() == 0
+    assert ab.path == paths[1] and ab.mode.currentIndex() == 0
     assert ab.image is not None and ab.frame is None
-    assert ab.image.pixelColor(0, 0).getRgb()[:3] == target.getpixel((0, 0))
+    with Image.open(paths[1]) as reference:
+        assert ab.image.pixelColor(0, 0).getRgb()[:3] == reference.getpixel((0, 0))
     assert window.current_path == failed
     assert window.photo_list.currentItem() is window._find_photo_item_by_path(failed)
     assert ab.b_panel.filename.toolTip() == str(failed)
@@ -118,11 +119,14 @@ def test_initial_sharp_preview_failure_switches_after_quick_frames_arrive(window
     assert '分析失败' in window.dejitter_analysis_progress.format()
 
 
-@pytest.mark.parametrize('broken_index', [0, 1])
-def test_broken_photo_failure_selects_it_without_showing_previous_pixels(window, monkeypatch, broken_index):
+@pytest.mark.parametrize('broken_index,missing', [(0, False), (1, False), (1, True)])
+def test_broken_photo_failure_selects_it_without_showing_previous_pixels(window, monkeypatch, broken_index, missing):
     paths, _, _ = setup_tab(window, monkeypatch)
     populate(window, paths)
-    paths[broken_index].write_bytes(b'broken image')
+    if missing:
+        paths[broken_index].unlink()
+    else:
+        paths[broken_index].write_bytes(b'broken image')
     errors = []
     monkeypatch.setattr(window, '_show_error', lambda *args: errors.append(args))
     window.ab_preview.enabled.setChecked(False)
@@ -133,7 +137,9 @@ def test_broken_photo_failure_selects_it_without_showing_previous_pixels(window,
     assert window.ab_preview.enabled.isChecked() and window.ab_preview.path == paths[0]
     assert window.current_path == paths[broken_index] and window.current_source_image is None
     assert window.preview_label.canvas._source_pixmap is None
-    assert errors and errors[0][0] == '读取失败'
+    assert errors and errors[0][0] == ('文件不存在' if missing else '读取失败')
+    window._refresh_preview_label(preserve_view=True)
+    assert window.preview_label._source_mode == f'读取失败 · {paths[broken_index].name}'
     assert (window._sequence_preview is None) == (broken_index == 0)
 
 

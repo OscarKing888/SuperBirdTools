@@ -146,7 +146,7 @@ def analyze_sequence_frames(jobs, tracker, reference, *, cancel_event, preview_s
                 action = pending.pop(future)
                 path = action.path
                 try:
-                    with sequence_photo_errors(path):
+                    with sequence_photo_errors(path, reference_path=definition(path_key(path))[1], stage=stage):
                         key, result, size = future.result()
                 except SequencePhotoError as exc:
                     check()

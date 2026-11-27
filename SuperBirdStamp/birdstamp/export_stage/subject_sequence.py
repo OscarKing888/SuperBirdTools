@@ -5,7 +5,7 @@ import numpy as np
 
 from birdstamp.image_dejitter.recognition import SubjectSettings
 from birdstamp.image_dejitter.region_consensus import region_offsets
-from .sequence_photo_error import SequencePhotoError
+from .sequence_photo_error import SequencePhotoError, sequence_photo_errors
 from .video_export_cancelled_error import VideoExportCancelledError
 
 
@@ -136,6 +136,7 @@ def analyze_subject_sequence(jobs, tracker, reference, *, cancel_event, **kwargs
                 cancelled=cancel_event.is_set,progress=kwargs.get('progress',lambda text:None))
         except InterruptedError as exc:
             raise VideoExportCancelledError('已取消分段关键帧核验') from exc
+    reference_by_frame = kwargs.pop('reference_by_frame', None)
     boundaries = []
     for index,job in enumerate(jobs):
         boxes = valid_manual_boxes(job.settings.get(MANUAL_MATCHES_KEY),job.path,reference,regions)
@@ -161,7 +162,7 @@ def analyze_subject_sequence(jobs, tracker, reference, *, cancel_event, **kwargs
         offset = np.zeros(2)
         if boxes:
             local_reference = jobs[start].path
-            with decode_image(local_reference,decoder='auto') as image:
+            with sequence_photo_errors(local_reference, reference_path=local_reference, stage='读取关键帧'), decode_image(local_reference,decoder='auto') as image:
                 if image.size != reference_size:
                     raise SequencePhotoError(local_reference,'关键帧尺寸/方向不同，请单独分析此段')
                 checked = tracker.resolve_manual(RegionTrackingResult((None,)*len(regions)),boxes,image.size)
@@ -172,6 +173,8 @@ def analyze_subject_sequence(jobs, tracker, reference, *, cancel_event, **kwargs
                                  else SubjectLocalTracker(image,boxes,options=tracker.options))
             # 人工坐标属于全局参考；当前段的参考位置已由关键帧定义。
             local_jobs = [replace(job,settings={k:v for k,v in job.settings.items() if k != MANUAL_MATCHES_KEY}) for job in local_jobs]
+        if reference_by_frame is not None:
+            reference_by_frame.update((path_key(job.path), local_reference) for job in local_jobs)
         local_tracker.cache_reference = image_file_signature(Path(local_reference))
         prepare_targets(local_tracker,local_reference,local_jobs)
         current,current_sizes = analyze_sequence_frames(

@@ -4,7 +4,7 @@ from pathlib import Path
 import threading
 import time
 
-from .common import INSTALLED_MANIFEST, Cancelled, UpdateError, executable
+from .common import INSTALLED_MANIFEST, Cancelled, UpdateError, installed_executable
 from .install import install, journal_path, preflight, recover, state_dir
 from .locking import FileLock
 from .manifest import load, newer
@@ -67,4 +67,4 @@ def apply_update(root: Path, candidate: dict, cache: Path, *, request, cancel=No
             for app in sorted({i["app"] for i in prepared}):
                 running = [i for i in instances if i["app"] == app and process_alive(i["pid"])]
                 if not running:
-                    launch_process([str(executable(root, app))], cwd=root)
+                    launch_process([str(installed_executable(root, app))], cwd=root)

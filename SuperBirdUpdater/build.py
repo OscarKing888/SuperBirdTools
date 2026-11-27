@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from .common import (APPS, BLOCK_SIZE, CONFIG_NAME, INSTALLED_MANIFEST, UpdateError,
+from .common import (APPS, BLOCK_SIZE, CONFIG_NAME, INSTALLED_MANIFEST, WINDOWS_APP_DIR, UpdateError,
                      atomic_json, component_names, hash_file)
 from .manifest import MAX_ASSET_SIZE, excluded_path, validate
 
@@ -134,7 +134,7 @@ def package_name(root: Path, version: str, target: str, arch: str) -> str:
     """Name Windows packages from the emitted Torch DLLs, never the host GPU."""
     name = f"SuperBirdTools-{version}-{target}-{arch}"
     if target == "windows":
-        libraries = root / "SuperViewer" / "_internal" / "torch" / "lib"
+        libraries = root / WINDOWS_APP_DIR / "_internal" / "torch" / "lib"
         if not (libraries / "torch_cpu.dll").is_file():
             raise UpdateError(f"Cannot identify packaged Torch runtime: {libraries}")
         variant = "cuda" if (libraries / "torch_cuda.dll").is_file() else "cpu"

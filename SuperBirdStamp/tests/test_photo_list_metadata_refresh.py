@@ -10,7 +10,7 @@ import time
 import pytest
 from PIL import Image
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QApplication
 
 from app_common.exif_io.photo_meta import PhotoMetaDataXMP
 from birdstamp import config
@@ -72,9 +72,10 @@ def test_refresh_button_and_action_are_exposed(window):
     assert action.shortcut().toString() == "F5"
     assert action.shortcutContext() == Qt.ShortcutContext.WidgetShortcut
     assert action in window.photo_list._tree_widget.actions()
-    buttons = [btn for btn in window.findChildren(QPushButton) if btn.text() == "刷新信息"]
-    assert len(buttons) == 1
-    assert buttons[0].toolTip() == action.toolTip()
+    button = window.photo_toolbar.edit_tools.widgetForAction(action)
+    assert button.defaultAction() is action and not button.icon().isNull()
+    assert button.accessibleName() == action.text()
+    assert action.text() in button.toolTip() and "F5" in button.toolTip()
 
 
 def test_refresh_rereads_changed_xmp_without_touching_files(window, tmp_path):

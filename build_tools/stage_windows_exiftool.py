@@ -1,14 +1,16 @@
-"""Keep a complete, directly executable ExifTool beside each Windows app."""
+"""Stage and run the Windows suite's shared external ExifTool."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from SuperBirdUpdater.common import APPS, WINDOWS_APP_DIR, executable
 
 RELATIVE_TOOL = Path("app_common/exif_io/exiftools_win")
-APPS = ("SuperViewer", "SuperBirdStamp")
 
 
 def check_exiftool(directory: Path) -> str:
@@ -29,17 +31,15 @@ def check_exiftool(directory: Path) -> str:
 def stage_exiftool(source: Path, dist: Path) -> None:
     source, dist = source.resolve(), dist.resolve()
     version = check_exiftool(source)
-    # Validate the entire output layout before copying anything. MERGE still
-    # shares Python/Qt/Torch; only this external executable gets a private tree.
-    for app in APPS:
-        if not (dist / app / f"{app}.exe").is_file():
-            raise FileNotFoundError(f"Missing built application: {dist / app}")
-    for app in APPS:
-        target = dist / app / "_internal" / RELATIVE_TOOL
-        shutil.copytree(source, target, dirs_exist_ok=True)
-        if check_exiftool(target) != version:
-            raise RuntimeError(f"ExifTool version mismatch: {target}")
-        print(f"[OK] {app}: ExifTool {version}: {target}")
+    for app in APPS[:2]:
+        program = executable(dist, app, "windows")
+        if not program.is_file():
+            raise FileNotFoundError(f"Missing built application: {program}")
+    target = dist / WINDOWS_APP_DIR / "_internal" / RELATIVE_TOOL
+    shutil.copytree(source, target, dirs_exist_ok=True)
+    if check_exiftool(target) != version:
+        raise RuntimeError(f"ExifTool version mismatch: {target}")
+    print(f"[OK] ExifTool {version}: {target}")
 
 
 def main() -> None:

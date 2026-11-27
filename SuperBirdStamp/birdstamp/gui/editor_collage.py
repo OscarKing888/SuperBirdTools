@@ -146,7 +146,7 @@ class CollageEditor(QObject):
         self.background = ColorEditor('#FFFFFF')
         form.addRow('背景', self.background)
         root.addWidget(self.layout_group)
-        self.sources_group = CollapsibleSection('拼图照片')
+        self.sources_group = CollapsibleSection('拼图素材')
         body = QVBoxLayout(self.sources_group.body)
         body.setContentsMargins(0, 0, 0, 0)
         row = QGridLayout()
@@ -255,7 +255,7 @@ class CollageEditor(QObject):
         self.summary.setWordWrap(True)
         root.addWidget(self.summary)
         row = QHBoxLayout()
-        self.add_overlay_button = self._button('添加图像 overlay…', self.add_image_overlay, row)
+        self.add_overlay_button = self._button('添加图像图层…', self.add_image_overlay, row)
         self.edit_overlay_button = self._button('编辑叠加层…', self.activate_overlay, row)
         self._button('适应窗口', lambda: self.preview.canvas.fit_to_window(), row)
         row.addStretch(1)
@@ -270,15 +270,16 @@ class CollageEditor(QObject):
         self.dock = OverlayEditorDock(self.editor, self.panel, QHBoxLayout())
         self.dock.setObjectName('BirdStampCollageOverlayDock')
         self.dock.context_label.setText('拼图叠加层 · 拖动移动，角手柄缩放，顶部手柄旋转')
-        self.preview_host = self.dock.create_host(preview)
+        self.preview_host = preview
         self.preview_host.setObjectName('BirdStampCollagePreviewHost')
 
     def _build_actions(self):
         self.actions = QWidget()
-        layout = QVBoxLayout(self.actions)
+        layout = QHBoxLayout(self.actions)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.status = QLabel('请选择照片并加入拼图。')
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        layout.addWidget(self.status, 1)
         self.progress = QProgressBar()
         self.progress.hide()
         layout.addWidget(self.progress)
@@ -300,7 +301,10 @@ class CollageEditor(QObject):
             item.setToolTip(str(path))
             self.files.addItem(item)
             item.setSelected(index in selected)
-        self.sources_group.setTitle(f'拼图照片 · {len(self.paths)} 张')
+        bar = getattr(self.editor, 'export_action_bar', None)
+        if bar is not None and self.editor.export_tabs.currentWidget() is self.page:
+            bar.sync_scope(self.editor.photo_list.topLevelItemCount())
+        self.sources_group.setTitle(f'拼图素材 · {len(self.paths)} 份')
 
     def add_paths(self, paths):
         # 允许同一照片多次加入，作为独立格子；一次加入有明确总量边界。
@@ -491,13 +495,18 @@ class CollageEditor(QObject):
         self.edit_overlay_button.setEnabled(ready and not exporting)
         self.panel.setEnabled(ready and not exporting)
         self.preview.canvas.setEnabled(not exporting and not self.closed)
+        if hasattr(self.editor, 'export_action_bar'):
+            self.editor.export_action_bar.sync_running_tasks()
 
     def pick_export(self):
         if self.worker is not None or self.pending or self.base is None or self.closed:
             return
         self.panel.flush_text()
-        path, selected_filter = QFileDialog.getSaveFileName(self.page, '导出拼图', str(self.last_output or Path('拼图.png')),
-                                                          'PNG (*.png);;JPEG (*.jpg *.jpeg)')
+        suffix = self.editor.export_action_bar.collage_format.currentData()
+        directory = self.editor._collage_export_last_output_dir or (self.last_output.parent if self.last_output else Path.cwd())
+        name = (self.last_output or Path('拼图')).with_suffix(suffix).name
+        filters = 'PNG (*.png);;JPEG (*.jpg *.jpeg)' if suffix == '.png' else 'JPEG (*.jpg *.jpeg);;PNG (*.png)'
+        path, selected_filter = QFileDialog.getSaveFileName(self.page, '导出拼图', str(directory / name), filters)
         if not path:
             return
         target = Path(path)
@@ -505,6 +514,8 @@ class CollageEditor(QObject):
             target = target.with_suffix('.jpg' if selected_filter.startswith('JPEG') else '.png')
             if target.exists() and QMessageBox.question(self.page, '覆盖文件', f'{target.name} 已存在，是否覆盖？') != QMessageBox.StandardButton.Yes:
                 return
+        self.editor._collage_export_last_output_dir = target.parent
+        self.editor._save_remembered_output_dir('last_collage_output_dir', target.parent, workspace_setting=False)
         self.start_export(target)
 
     def start_export(self, target):

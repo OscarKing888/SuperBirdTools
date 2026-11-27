@@ -226,7 +226,7 @@ class _BirdStampDejitterMixin:
         self.dejitter_auto_region_count.setKeyboardTracking(False)
         self.dejitter_auto_region_count.setAccessibleName('自动选区目标总数')
         self.dejitter_auto_region_count.setToolTip('一键推荐的目标总数（含已有选区）；默认 9 按 3×3 分格。\n只改变数量不会修改当前选区；点击按钮后补足，已达到目标时不新增。')
-        buttons.addWidget(self.dejitter_edit_reference_btn, 1)
+        form.addWidget(self.dejitter_edit_reference_btn)
         buttons.addWidget(self.dejitter_auto_regions_btn, 1)
         buttons.addWidget(self.dejitter_auto_region_count)
         form.addLayout(buttons)
@@ -424,7 +424,7 @@ class _BirdStampDejitterMixin:
 
     def _dejitter_partial_step(self, sequence):
         """分析在某张失败时的下一步：少量偏移手动修正，原选区出画/被遮挡则接力。"""
-        failed = sequence.failure.source_path if sequence.failure is not None else None
+        failed = sequence.failure.failed_path if sequence.failure is not None else None
         label = _sequence_failure_photo_label(failed, self._list_photo_paths()) if failed else ''
         where = label.replace('图像', '') if label else '部分照片'
         if failed is None or self._relay_add_block_reason(Path(failed), ignore_worker=True):
@@ -625,7 +625,8 @@ class _BirdStampDejitterMixin:
             self.current_source_image = None
             self.current_source_full_size = None
             self.current_raw_metadata = self._metadata_snapshot_for_selection(path)
-            self.current_file_label.setText(f'当前照片: {path}')
+            self.current_file_label.setText(f'当前照片 · {path.name}')
+            self.current_file_label.setToolTip(str(path))
         transport.sync()
         self._refresh_preview_label(preserve_view=True)
         return True
@@ -855,8 +856,6 @@ class _BirdStampDejitterMixin:
             self.dejitter_reference_clear_btn.setToolTip(
                 f'只清除第 {owner.index + 1} 张接力参考图的选区；原参考区和其它接力保留。' if owner is not None else
                 '清除原参考区；同时清除全部接力和手动修正。')
-        if not self._dejitter_tab_active():
-            return
         worker = self._sequence_worker
         stopping = worker is not None and worker.isInterruptionRequested()
         upgrading = worker is not None and self._sequence_preview is not None and not self._sequence_exporting
@@ -866,6 +865,10 @@ class _BirdStampDejitterMixin:
         self.dejitter_preprocess_btn.setToolTip('' if worker else self._analysis_resume_detail())
         self.dejitter_preprocess_btn.setEnabled(not stopping and not upgrading and not self._sequence_shutdown
                                                and (worker is not None or (self.current_path is not None and bool(regions))))
+        if hasattr(self, 'export_action_bar'):
+            self.export_action_bar.sync_running_tasks()
+        if not self._dejitter_tab_active():
+            return
         sequence = self._sequence_preview
         partial = sequence is not None and sequence.partial
         box = sequence.intersection_box if sequence is not None else None
@@ -1058,7 +1061,11 @@ class _BirdStampDejitterMixin:
                 self._sequence_message += ('\n若此后画面已变化（原选区出画、被遮挡），可在失败照片点击“从当前照片接力追踪”，'
                                            '框选新的稳定纹理后重新分析。')
             if analysis_failed:
-                self.ab_preview.compare_analysis_failure(failure_path)
+                reference = getattr(worker, 'failure_reference', None)
+                if reference:
+                    stage = getattr(worker, 'failure_stage', '') or '分析'
+                    self._sequence_message += f'\n{stage} · 参考图 {Path(reference).name}'
+                self.ab_preview.compare_analysis_failure(failure_path, reference)
             self.dejitter_debug_check.setChecked(True)
             self._update_dejitter_controls()
             self._set_status(self._sequence_message)
@@ -1114,7 +1121,7 @@ class _BirdStampDejitterMixin:
         self._sequence_message = f'整组 {len(sequence.jobs)} 张已分析；{kind} {sequence.output_size[0]} × {sequence.output_size[1]}；{failed} 张存在部分选区失配。'
         if sequence.partial:
             photo_label = _sequence_failure_photo_label(
-                sequence.failure.source_path, (job.path for job in sequence.all_jobs.values()))
+                sequence.failure.failed_path, (job.path for job in sequence.all_jobs.values()))
             location = f'（{photo_label}）' if photo_label else ''
             self._sequence_message = (f'已生成前 {len(sequence.jobs)}/{len(sequence.all_jobs)} 张成片预览；'
                                       f'{kind} {sequence.output_size[0]} × {sequence.output_size[1]}。\n'
@@ -1299,9 +1306,12 @@ class _BirdStampDejitterMixin:
             return
         self.sequence_transport.stop(commit=False)
         self._sequence_upgrade_timer.stop()
-        destination = QFileDialog.getExistingDirectory(self, '去抖动导出全部：选择保存目录')
+        destination = QFileDialog.getExistingDirectory(self, '去抖动导出全部：选择保存目录',
+                                                        str(self._dejitter_export_last_output_dir or ''))
         if not destination:
             return
+        self._dejitter_export_last_output_dir = Path(destination)
+        self._save_remembered_output_dir('last_dejitter_output_dir', Path(destination), workspace_setting=False)
         worker = EditorSequenceExportWorker(token=self._sequence_epoch, sequence=sequence,
                                             destination=destination,
                                             intersection_only=self.dejitter_export_intersection_check.isChecked(),
@@ -1337,10 +1347,13 @@ class _BirdStampDejitterMixin:
         if self._sequence_preview is not None and (not self._sequence_fast_preview_active()
                 or monotonic() - self._sequence_validated_at > 1):
             self._validate_sequence_preview()
-        source = self.current_source_image
-        quick = self._sequence_quick_frames.get(path_key(self.current_path)) if self.current_path and (source is None or self._sequence_fast_preview_active()) else None
+        read_failed = self.current_path is not None and self._preview_decode_error == self.current_path
+        source = None if read_failed else self.current_source_image
+        quick = None
+        if self.current_path and not read_failed and (source is None or self._sequence_fast_preview_active()):
+            quick = self._sequence_quick_frames.get(path_key(self.current_path))
         source_entry = (self.sequence_transport.source_preview(self.current_path)
-                        if self.current_path and source is None and quick is None
+                        if self.current_path and not read_failed and source is None and quick is None
                         and hasattr(self, 'sequence_transport') else None)
         camera_crop = (source.info.get(RAW_FOCUS_CROP_KEY)
                        if source is not None and quick is None and source_entry is None else None)
@@ -1407,9 +1420,13 @@ class _BirdStampDejitterMixin:
         from .preview_source_geometry import transform_source_overlays
         transform_source_overlays(state, camera_crop)
         self.preview_label.apply_overlay_state(state)
-        self.preview_label.set_source_mode(
-            self._preview_source_label('去抖动原图')
-            if source is not None and quick is None and source_entry is None else '去抖动原图 · 缓存预览')
+        if read_failed:
+            self.preview_label.set_original_size(None, None)
+            self.preview_label.set_source_mode(f'读取失败 · {self.current_path.name}')
+        elif quick is not None or source_entry is not None:
+            self.preview_label.set_source_mode('去抖动原图 · 缓存预览')
+        else:
+            self.preview_label.set_source_mode(self._preview_source_label('去抖动原图') if source else '正在读取原图…')
         if source is not self._dejitter_edit_source:
             self._dejitter_edit_source = source
             self._dejitter_edit_pixmap = pil_to_qpixmap(source) if source is not None else None

@@ -1,148 +1,241 @@
-"""编辑器的固定导出区，只负责控件布局，不持有渲染设置。"""
-from PyQt6.QtCore import QEvent, QSize, Qt
+"""三栏工作区的导出设置与常驻操作。"""
+from pathlib import Path
+
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QScrollArea,
-    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QWidget,
 )
 
-from .editor_collapsible import CollapsibleSection, refresh_layout_chain
+from app_common.toggle_button import ToggleToolButton
+from .editor_export_settings_popup import ExportSettingsPopup
+from .editor_utils import configure_form_layout
 
 
-class _ExportSettingsScrollArea(QScrollArea):
-    """视频按完整表单高度展开，其余导出参数保持紧凑高度。"""
+class _CurrentExportActions(QWidget):
+    """当前模式和仍在后台运行的任务使用各自原有的进度与取消控件。"""
 
-    def __init__(self, content):
+    def __init__(self, options):
         super().__init__()
-        self._show_full_content = False
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setMaximumHeight(240)
-        self.setWidget(content)
-        content.setAutoFillBackground(False)
-        self.viewport().setAutoFillBackground(False)
-        content.installEventFilter(self)
-        policy = self.sizePolicy()
-        policy.setHeightForWidth(True)
-        self.setSizePolicy(policy)
+        self.rows = QGridLayout(self)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setColumnStretch(0, 1)
+        self.options = options
+        self.pages = []
+        self.index = -1
 
-    def set_show_full_content(self, enabled):
-        self._show_full_content = bool(enabled)
-        self.setMaximumHeight(16777215 if enabled else 240)
-        self.updateGeometry()
+    def add_task(self, actions, *status_widgets):
+        index = len(self.pages)
+        status = QWidget()
+        status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row = QHBoxLayout(status)
+        row.setContentsMargins(0, 0, 0, 0)
+        for widget in status_widgets:
+            row.addWidget(widget)
+        self.rows.addWidget(status, index, 0)
+        self.rows.addWidget(actions, index, 2, Qt.AlignmentFlag.AlignRight)
+        self.pages.append((status, actions))
 
-    def heightForWidth(self, width):
-        layout = self.widget().layout()
-        height = (layout.totalHeightForWidth(width) if layout.hasHeightForWidth()
-                  else layout.totalSizeHint().height())
-        height = max(36, height)
-        return height if self._show_full_content else min(240, height)
+    def currentWidget(self):
+        return self.pages[self.index][1]
 
-    def sizeHint(self):
-        content = self.widget()
-        return QSize(content.sizeHint().width(), self.heightForWidth(self.viewport().width()))
-
-    def minimumSizeHint(self):
-        return QSize(0, 36)
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.LayoutRequest:
-            self.updateGeometry()
-        return super().eventFilter(watched, event)
-
-
-class _CurrentExportActions(QStackedWidget):
-    """仅当前操作页参与高度计算，隐藏的拼图状态/进度不挤占视频参数空间。"""
-
-    def sizeHint(self):
-        page = self.currentWidget()
-        return page.sizeHint() if page is not None else super().sizeHint()
-
-    def minimumSizeHint(self):
-        page = self.currentWidget()
-        return page.minimumSizeHint() if page is not None else super().minimumSizeHint()
-
-    def heightForWidth(self, width):
-        page = self.currentWidget()
-        if page is None:
-            return super().heightForWidth(width)
-        height = page.heightForWidth(width) if page.hasHeightForWidth() else page.sizeHint().height()
-        return max(page.minimumSizeHint().height(), height)
+    def show_tasks(self, current, running):
+        if self.index != current:
+            self.rows.addWidget(self.options, current, 1, Qt.AlignmentFlag.AlignRight)
+            self.index = current
+        for index, (status, actions) in enumerate(self.pages):
+            visible = index == current or index in running
+            status.setVisible(visible)
+            actions.setVisible(visible)
 
 
 class ExportActionBar(QFrame):
-    """当前导出类型的参数就地折叠，原按钮和进度始终留在主滚动区外。"""
-
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
         self.setObjectName('BirdStampExportActionBar')
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(6)
-        header = QHBoxLayout()
-        self.mode_label = QLabel('导出')
-        header.addWidget(self.mode_label)
-        header.addWidget(editor.export_stage_widget, 1)
-        layout.addLayout(header)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 4)
+        self.mode_label = QLabel()
+        self.scope = QLabel()
+        self.scope.setWordWrap(True)
+        layout.addWidget(self.mode_label)
+        layout.addWidget(self.scope)
 
-        self.settings_section = CollapsibleSection('导出设置')
-        content = QWidget()
-        settings_layout = QVBoxLayout(content)
-        settings_layout.setContentsMargins(0, 0, 0, 0)
-        settings_layout.setSpacing(6)
-        # 移动现有实例，保留参数、信号连接、工作区恢复和忙碌状态。
-        settings_layout.addWidget(editor.image_export_group)
-        settings_layout.addWidget(editor.video_export_panel)
-        settings_layout.addWidget(editor.dejitter_export_group)
-        self.settings_scroll = _ExportSettingsScrollArea(content)
-        self.settings_section.set_content_widget(self.settings_scroll)
-        layout.addWidget(self.settings_section)
+        self.options = QWidget()
+        options = QHBoxLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.addWidget(editor.export_stage_widget)
+        self.settings_button = ToggleToolButton('导出设置')
+        self.settings_button.setAccessibleName('导出设置')
+        self.settings_button.setArrowType(Qt.ArrowType.UpArrow)
+        self.settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.settings_button.setToolTip('展开当前输出类型的格式与目录设置')
+        options.addWidget(self.settings_button)
+        self.settings_popup = ExportSettingsPopup(editor, self, self.options, self.settings_button)
+        settings = self.settings_popup.form
 
-        self.actions = _CurrentExportActions()
-        layout.addWidget(self.actions)
-        image_page = QWidget()
-        image_layout = QVBoxLayout(image_page)
-        image_layout.setContentsMargins(0, 0, 0, 0)
-        self.format_label = QLabel()
-        editor.image_export_actions.layout().insertWidget(0, self.format_label)
-        image_layout.addWidget(editor.image_export_actions)
-        image_layout.addWidget(editor.image_export_progress)
-        self.actions.addWidget(image_page)
-        # 整体移动按钮容器，保留视频生成/取消按钮各自的显隐和信号绑定。
-        self.actions.addWidget(editor.video_export_panel.export_actions)
+        self.output_form = QFormLayout()
+        configure_form_layout(self.output_form)
+        self.output_form.addRow('输出格式', editor.image_export_group)
+        self.collage_format = QComboBox()
+        self.collage_format.addItem('PNG', '.png')
+        self.collage_format.addItem('JPEG', '.jpg')
+        self.output_form.addRow('拼图格式', self.collage_format)
+        directory = QHBoxLayout()
+        self.directory = QLineEdit()
+        self.directory.setReadOnly(True)
+        self.directory.setPlaceholderText('导出时选择')
+        self.directory.setAccessibleName('默认导出目录')
+        self.directory_button = QPushButton('选择…')
+        self.directory_button.setAccessibleName('选择默认导出目录')
+        self.directory_button.clicked.connect(self._choose_directory)
+        directory.addWidget(self.directory, 1)
+        directory.addWidget(self.directory_button)
+        self.output_form.addRow('默认目录', directory)
+        self.directory_row = directory
+        settings.addLayout(self.output_form)
 
-        dejitter_page = QWidget()
-        dejitter_layout = QVBoxLayout(dejitter_page)
-        dejitter_layout.setContentsMargins(0, 0, 0, 0)
-        dejitter_layout.addWidget(editor.dejitter_export_btn)
-        dejitter_layout.addWidget(editor.dejitter_export_progress)
-        dejitter_layout.addWidget(editor.dejitter_export_complete)
-        self.actions.addWidget(dejitter_page)
-        self.actions.addWidget(editor.collage.actions)
-        self.actions.addWidget(editor.seamless_split.actions)
+        editor.gif_export_panel.setTitle('播放与尺寸')
+        editor.video_export_panel.setTitle('画面与编码')
+        for group in (editor.gif_export_panel, editor.video_export_panel, editor.dejitter_export_group,
+                      editor.seamless_split.output_group):
+            settings.addWidget(group)
+        self.actions = _CurrentExportActions(self.options)
+        layout.addWidget(self.actions, 1)
+        self.actions.add_task(editor.image_export_actions, editor.image_export_progress)
+        self.actions.add_task(editor.video_export_panel.export_actions, editor.video_export_panel.status_label)
+        dejitter = QWidget()
+        row = QHBoxLayout(dejitter)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(editor.dejitter_preprocess_btn)
+        row.addWidget(editor.dejitter_export_btn)
+        self.actions.add_task(dejitter, editor.dejitter_analysis_progress, editor.dejitter_analysis_complete,
+                             editor.dejitter_export_progress, editor.dejitter_export_complete)
+        for task in (editor.collage, editor.seamless_split):
+            self.actions.add_task(task.actions, task.status, task.progress)
+        self._current_button = self._batch_button = None
+        for button in (editor.export_current_btn, editor.export_batch_btn, editor.video_export_panel.export_button,
+                       editor.dejitter_export_btn, editor.collage.export_button,
+                       editor.seamless_split.export_current_button, editor.seamless_split.export_button):
+            button.installEventFilter(self)
+        editor.video_export_panel.busyChanged.connect(self.sync_running_tasks)
         editor.export_tabs.currentChanged.connect(self.sync)
         self.sync()
 
     def sync(self, *_args):
-        editor = self.editor
-        dejitter = editor._dejitter_tab_active()
-        collage = editor.export_tabs.currentWidget() is editor.collage.page
-        split = editor.seamless_split.active()
-        video = editor._is_video_output_selected()
-        gif = editor._is_gif_output_selected()
-        self.mode_label.setText('连屏切图导出' if split else '拼图导出' if collage else '去抖动导出' if dejitter else '导出')
-        editor.export_stage_widget.setVisible(not dejitter and not collage and not split)
-        self.settings_section.setVisible(not collage and not split)
-        editor.image_export_group.setVisible(not dejitter and not video)
-        editor.video_export_panel.setVisible(not dejitter and video)
-        editor.dejitter_export_group.setVisible(dejitter)
-        # 视频优先展示完整参数；只有超出窗口的极长重复播放列表才需要滚动。
-        self.settings_scroll.set_show_full_content(not dejitter and not collage and video)
-        self.actions.setCurrentIndex(4 if split else 3 if collage else 2 if dejitter else 1 if video else 0)
-        self.actions.updateGeometry()
-        self.format_label.setText('GIF' if gif else editor._selected_output_suffix().upper())
-        editor.export_current_btn.setVisible(not gif)
-        refresh_layout_chain(self.settings_scroll.widget())
-        self.settings_scroll.updateGeometry()
+        e = self.editor
+        index = e.export_tabs.currentIndex()
+        video = index == 0 and e._is_video_output_selected()
+        gif = index == 0 and e._is_gif_output_selected()
+        self.mode_label.setText(('导出', '去抖动导出', '拼图导出', '连屏切图导出')[index])
+        e.export_stage_widget.setVisible(index == 0)
+        target = ('视频' if video else 'GIF' if gif else '图片', '去抖动', '拼图', '连屏切图')[index]
+        title = f'{target}导出设置'
+        if self.settings_popup.title.text() != title:
+            self.settings_popup.title.setText(title)
+            self.settings_popup.scroll.verticalScrollBar().setValue(0)
+        self.output_form.setRowVisible(e.image_export_group, index == 0 and not video and not gif)
+        self.output_form.setRowVisible(self.collage_format, index == 2)
+        self.output_form.setRowVisible(self.directory_row, index != 3)
+        self.sync_directory()
+        e.gif_export_panel.setVisible(gif)
+        e.video_export_panel.setVisible(video)
+        e.dejitter_export_group.setVisible(index == 1)
+        e.seamless_split.output_group.setVisible(index == 3)
+        e.export_current_btn.setVisible(not gif)
+        if index == 3:
+            current, batch, page = e.seamless_split.export_current_button, e.seamless_split.export_button, 4
+        elif index == 2:
+            current = batch = e.collage.export_button
+            page = 3
+        elif index == 1:
+            current, batch, page = None, e.dejitter_export_btn, 2
+        elif video:
+            current, batch, page = None, e.video_export_panel.export_button, 1
+        else:
+            current, batch, page = None if gif else e.export_current_btn, e.export_batch_btn, 0
+        self._current_button, self._batch_button = current, batch
+        self._active_page = page
+        self.sync_running_tasks()
+        self.sync_scope(e.photo_list.topLevelItemCount())
+        self.sync_shortcuts()
+
+    def sync_running_tasks(self):
+        e = self.editor
+        running = set()
+        if e.video_export_panel._busy:
+            running.add(1)
+        if e._sequence_progress_kind is not None and e._sequence_worker is not None:
+            running.add(2)
+        if e.collage.worker is not None and e.collage.worker.output is not None:
+            running.add(3)
+        if e.seamless_split.exporting():
+            running.add(4)
+        self.actions.show_tasks(self._active_page, running)
+
+    def _directory_keys(self):
+        index = self.editor.export_tabs.currentIndex()
+        if index == 1:
+            return ('dejitter',)
+        if index == 2:
+            return ('collage',)
+        if self.editor._is_video_output_selected():
+            return ('video',)
+        if self.editor._is_gif_output_selected():
+            return ('batch',)
+        return ('image', 'batch')
+
+    def sync_directory(self):
+        keys = self._directory_keys()
+        directory = next((p for key in keys if (p := getattr(self.editor, f'_{key}_export_last_output_dir', None))), None)
+        self.directory.setText(str(directory or ''))
+        self.directory.setToolTip(self.directory.text())
+        self.directory.setCursorPosition(len(self.directory.text()))
+
+    def _choose_directory(self):
+        e = self.editor
+        initial = self.directory.text() or (str(e.current_path.parent) if e.current_path else '')
+        keys = self._directory_keys()
+        picked = QFileDialog.getExistingDirectory(self.settings_popup, '选择默认导出目录', initial)
+        if picked:
+            for key in keys:
+                setattr(e, f'_{key}_export_last_output_dir', Path(picked))
+                e._save_remembered_output_dir(f'last_{key}_output_dir', Path(picked),
+                                             workspace_setting=key in ('image', 'batch', 'video'))
+            self.sync_directory()
+
+    def sync_scope(self, count):
+        e = self.editor
+        index = e.export_tabs.currentIndex()
+        if index == 3:
+            parts = e.seamless_split.count.value()
+            label = f'{count} 张照片 × {parts} 片，共 {count * parts} 片'
+        elif index == 2:
+            label = f'{len(e.collage.paths)} 份素材 · 1 张拼图'
+        elif index == 1 or e._is_video_output_selected() or e._is_gif_output_selected():
+            label = f'整组 {count} 张照片'
+        else:
+            label = f'{e._selected_output_suffix().upper()} · 列表共 {count} 张'
+        self.scope.setText(label)
+
+    def sync_shortcuts(self):
+        e = self.editor
+        if not hasattr(e, 'action_export_all'):
+            return
+        for action, button, fallback in ((e.action_export_current, self._current_button, '导出当前'),
+                                         (e.action_export_all, self._batch_button, '导出全部')):
+            action.setEnabled(button is not None and button.isEnabled())
+            action.setText(button.text() if button is not None else fallback)
+
+    def trigger(self, *, current):
+        button = self._current_button if current else self._batch_button
+        if button is not None:
+            button.click()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.EnabledChange:
+            self.sync_shortcuts()
+        return super().eventFilter(watched, event)

@@ -57,7 +57,18 @@ class PreviewViewportPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        self.toolbar, tools = self._row()
+        self.toolbar = QWidget()
+        self.toolbar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        toolbar_layout = QVBoxLayout(self.toolbar)
+        toolbar_layout.setContentsMargins(0, 0, 0, 0)
+        toolbar_layout.setSpacing(2)
+        tools = QHBoxLayout()
+        tools.setSpacing(4)
+        self._tools = tools
+        self._display_tools = QHBoxLayout()
+        self._display_tools.setSpacing(4)
+        toolbar_layout.addLayout(tools)
+        toolbar_layout.addLayout(self._display_tools)
         self.name_label = QLabel(name)
         tools.addWidget(self.name_label)
         self.filename = QLabel('未选择')
@@ -125,6 +136,7 @@ class PreviewViewportPanel(QWidget):
             self._sync_scale(preview.current_display_scale_percent())
         self.zoom_button = zoom_menu(self.scale)
         tools.addWidget(self.zoom_button)
+        self._wrapped = False
         self._apply_compact_toolbar_style()
         layout.addWidget(self.toolbar)
         self.viewport_frame = QFrame()
@@ -216,22 +228,29 @@ class PreviewViewportPanel(QWidget):
         self.name_label.setStyleSheet('color: #2196f3; font-weight: 600;' if highlighted else '')
         color = '#2196f3' if highlighted else 'transparent'
         self.viewport_frame.setStyleSheet(f'QFrame#ABViewportFrame {{ border: 2px solid {color}; }}')
+        self._wrap_tools(compare_mode)
         self.toolbar.setToolTip('当前视图响应照片列表选择' if highlighted else '点击激活此视图，再从照片列表选图')
         self.metrics_changed.emit()
 
     def _elide_filename(self):
         width = self.filename.contentsRect().width()
         self.filename.setText(self.filename.fontMetrics().elidedText(
-            self._filename, Qt.TextElideMode.ElideMiddle, max(0, width)))
+            self._filename, Qt.TextElideMode.ElideLeft, max(0, width)))
 
-    @staticmethod
-    def _row():
-        widget = QWidget()
-        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        row = QHBoxLayout(widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        return widget, row
+    def _wrap_tools(self, compare_mode):
+        if self._wrapped == compare_mode:
+            return
+        self._wrapped = compare_mode
+        widgets = (self.overlays, self.center, self.fit, self.zoom_button)
+        if compare_mode:
+            self._display_tools.addStretch()
+        for widget in widgets:
+            source, dest = (self._tools, self._display_tools) if compare_mode else (self._display_tools, self._tools)
+            source.removeWidget(widget)
+            dest.addWidget(widget)
+        if not compare_mode:
+            self._display_tools.takeAt(0)
+        self.metrics_changed.emit()
 
     def _zoom(self, index):
         value = self.scale.itemData(index)

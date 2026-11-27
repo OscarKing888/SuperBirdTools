@@ -27,15 +27,14 @@ class OverlayEditorDock(QDockWidget):
     def __init__(self, editor, panel, actions):
         super().__init__('编辑叠加层', editor)
         self.setObjectName('BirdStampOverlayEditorDock')
-        self.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.editor = editor
+        self.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
         self.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable
                          | QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
         self.panel = panel
         self.host = None
-        self._opened = False
         self._floated = False
-        self._docked_width = 360
         body = QWidget()
         root = QVBoxLayout(body)
         root.setContentsMargins(6, 6, 6, 6)
@@ -59,7 +58,7 @@ class OverlayEditorDock(QDockWidget):
         buttons.rejected.connect(self.close)
         self.float_button = buttons.addButton('浮动', QDialogButtonBox.ButtonRole.ActionRole)
         self.float_button.clicked.connect(lambda: self.setFloating(not self.isFloating()))
-        self.float_button.setToolTip('也可以拖动或双击标题栏，在浮动与中间停靠之间切换。')
+        self.float_button.setToolTip('也可以拖动或双击标题栏，在浮动与右栏停靠之间切换。')
         root.addWidget(buttons)
         self.setWidget(body)
         # 只在编辑面板及其子控件内响应 Esc，保留预览画布自己的退出编辑行为。
@@ -71,23 +70,19 @@ class OverlayEditorDock(QDockWidget):
         self.topLevelChanged.connect(self._floating_changed)
         self.hide()
 
-    def create_host(self, preview):
-        # 嵌入式 QMainWindow 只管理预览旁的停靠区；左侧设置仍在外层 splitter 中。
-        # 不能挂到主窗口的 LeftDockWidgetArea，否则会排到整个设置区的左边。
+    def create_host(self):
+        """独占参数栏的一页；浮起或关闭时返回模式参数。"""
         self.host = QMainWindow(flags=Qt.WindowType.Widget)
-        self.host.setObjectName('BirdStampPreviewDockHost')
-        self.host.setCentralWidget(preview)
-        self.host.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self)
+        self.host.setObjectName('BirdStampInspectorDockHost')
+        self.host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self)
         self.hide()
         return self.host
 
     def reveal(self):
+        if not self.isFloating():
+            self.editor.workspace_splitter.set_panel_visible(2, True)
+            self.editor.inspector_pages.setCurrentWidget(self.host)
         self.show()
-        if not self._opened:
-            # 首次分配约 45% 给编辑器，其余留给预览；Qt 尊重预览的最小尺寸。
-            self._docked_width = max(240, min(880, int(self.host.width() * .45)))
-            self.host.resizeDocks([self], [self._docked_width], Qt.Orientation.Horizontal)
-            self._opened = True
         if self.isFloating():
             self._fit_floating_to_screen()
         self.raise_()
@@ -102,6 +97,7 @@ class OverlayEditorDock(QDockWidget):
     def _floating_changed(self, floating):
         self.float_button.setText('停靠' if floating else '浮动')
         if floating:
+            self._return_to_parameters()
             # 原生拖动进行中不改变几何，避免鼠标锚点跳动；按钮浮动时展开编辑空间。
             if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
                 return
@@ -109,15 +105,17 @@ class OverlayEditorDock(QDockWidget):
                 self.resize(960, 840)
                 self._floated = True
             self._fit_floating_to_screen()
-        elif self.host is not None:
-            self.host.resizeDocks([self], [self._docked_width], Qt.Orientation.Horizontal)
+        elif self.host is not None and not self.isHidden():
+            self.editor.workspace_splitter.set_panel_visible(2, True)
+            self.editor.inspector_pages.setCurrentWidget(self.host)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.isVisible() and not self.isFloating():
-            self._docked_width = self.width()
+    def _return_to_parameters(self):
+        pages = self.editor.inspector_pages
+        if pages.currentWidget() is self.host:
+            pages.setCurrentWidget(self.editor.inspector_scroll)
 
     def closeEvent(self, event):
         # 只收起，提交防抖中的文字并保留当前照片的模型、选中层和撤销历史。
         self.panel.flush_text()
         super().closeEvent(event)
+        self._return_to_parameters()

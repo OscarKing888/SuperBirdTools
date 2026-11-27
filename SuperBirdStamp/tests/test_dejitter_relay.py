@@ -111,7 +111,30 @@ def test_relay_regions_missing_in_bridge_fail_at_anchor_and_keep_prefix(tmp_path
     result = prepare(seeds_for(paths, paths[0], relays=[(paths[3], (BASE,))]), allow_partial=True)
     assert result.partial and path_key(result.failure.source_path) == path_key(paths[3])
     assert '衔接照片' in result.failure.message and paths[2].name in result.failure.message
+    assert result.failure.reference_path == paths[3]
+    assert result.failure.failed_path == paths[2]
+    assert result.failure.stage == '衔接接力选区'
     assert tuple(result.jobs) == tuple(path_key(p) for p in paths[:3])
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_failed_seventh_photo_records_fifth_relay_reference(tmp_path, partial):
+    paths = write_frames(tmp_path / '接力', count=7, occluded=lambda i: i >= 4)
+    # 第二次接力的衔接照片仍然可匹配，最后一张则没有稳定纹理。
+    with Image.new('RGB', SIZE, 'white') as blank:
+        blank.save(paths[6])
+    seeds = seeds_for(paths, paths[0], relays=[(paths[2], (RELAY,)), (paths[4], (RELAY,))])
+    if partial:
+        result = prepare(seeds, allow_partial=True)
+        assert len(result.jobs) == 6
+        failure = result.failure
+    else:
+        with pytest.raises(SequencePhotoError) as error:
+            prepare(seeds)
+        failure = error.value
+    assert failure.reference_path == paths[4]
+    assert failure.failed_path == paths[6]
+    assert failure.stage == '匹配参考区'
 
 
 def test_relay_input_key_and_resolution_rules(tmp_path):

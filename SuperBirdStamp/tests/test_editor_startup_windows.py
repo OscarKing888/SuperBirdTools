@@ -1,6 +1,11 @@
 """Record Show events: a transient top-level is gone by the next event-loop tick."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+import subprocess
+import sys
+
 import pytest
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtTest import QTest
@@ -11,6 +16,40 @@ from birdstamp.gui.editor import BirdStampEditorWindow
 
 
 _APP = QApplication.instance() or QApplication([])
+
+
+def test_launch_releases_editor_before_application_teardown(tmp_path):
+    # Use a fresh Qt event loop so quitting it cannot affect other GUI tests.
+    root = Path(__file__).resolve().parents[2]
+    script = """
+from pathlib import Path
+import sys
+from PyQt6 import sip
+from PyQt6.QtCore import QTimer
+from birdstamp import config
+config.get_user_data_dir = lambda: Path(sys.argv[1]) / "user"
+from birdstamp.gui import editor
+
+windows = []
+class ClosingEditor(editor.BirdStampEditorWindow):
+    def _start_bird_detector_preload(self):
+        pass
+
+    def _run_deferred_startup_tasks(self):
+        windows.append(self)
+        QTimer.singleShot(0, self.close)
+
+editor.BirdStampEditorWindow = ClosingEditor
+editor.SingleInstanceReceiver.start = lambda self: False
+editor.launch_gui()
+assert len(windows) == 1 and sip.isdeleted(windows[0])
+"""
+    env = {**os.environ, "PYTHONPATH": str(root / "SuperBirdStamp"), "QT_QPA_PLATFORM": "offscreen",
+           "APPDATA": str(tmp_path), "LOCALAPPDATA": str(tmp_path), "HOME": str(tmp_path),
+           "XDG_CONFIG_HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)], cwd=root, env=env,
+                            capture_output=True, timeout=45)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
 
 
 class _TopLevelShows(QObject):

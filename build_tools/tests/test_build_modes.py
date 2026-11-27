@@ -35,7 +35,8 @@ apps = ("SuperViewer", "SuperBirdStamp") if stage == "merged" else (stage,)
 for app in apps:
     if not app.startswith("Super"):
         continue
-    executable = (dist / app / (app + ".exe") if os.name == "nt" else
+    directory = "SuperBirdTools" if stage == "merged" else app
+    executable = (dist / directory / (app + ".exe") if os.name == "nt" else
                   dist / (app + ".app") / "Contents" / "MacOS" / app)
     executable.parent.mkdir(parents=True, exist_ok=True)
     executable.write_text("built", encoding="utf-8")
@@ -107,7 +108,8 @@ def test_build_modes_keep_apps_and_control_release_artifacts(build_entry, apps_o
     result, calls = run(*args)
     assert result.returncode == 0, result.stdout + result.stderr
     for app in ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater"):
-        executable = (dist / app / f"{app}.exe" if os.name == "nt" else
+        directory = app if app == "SuperBirdUpdater" else "SuperBirdTools"
+        executable = (dist / directory / f"{app}.exe" if os.name == "nt" else
                       dist / f"{app}.app" / "Contents" / "MacOS" / app)
         assert executable.read_text(encoding="utf-8") == "built"
     stages = [call["stage"] for call in calls]
@@ -273,7 +275,7 @@ def test_cuda_entry_checks_before_clean_and_propagates_failures(build_entry, mod
         assert not sentinel.exists(), "CUDA builds must clean the old cache/output"
         assert next(c for c in calls if c["stage"] == "merged")["bundle"] == "yolo11l-seg.pt,sam2.1_b.pt"
         if mode == "build":
-            assert (repo / "dist/SuperViewer/SuperViewer.exe").is_file()
+            assert (repo / "dist/SuperBirdTools/SuperViewer.exe").is_file()
             assert "generate_update_manifest" not in [c["stage"] for c in calls]
     assert (result.returncode == 0) == (mode in ("build", "check")), result.stdout + result.stderr
 
@@ -294,4 +296,5 @@ def test_cuda_entry_has_separate_default_outputs(build_entry):
     assert result.returncode == 0, result.stdout + result.stderr
     assert sentinel.read_text() == "CPU package"
     for app in ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater"):
-        assert (repo / "dist/cuda" / app / f"{app}.exe").is_file()
+        directory = app if app == "SuperBirdUpdater" else "SuperBirdTools"
+        assert (repo / "dist/cuda" / directory / f"{app}.exe").is_file()

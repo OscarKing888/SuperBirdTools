@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, QSignalBlocker, QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -15,6 +15,8 @@ from PyQt6.QtWidgets import (
     QMenu,
     QProgressBar,
     QSlider,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -122,6 +124,27 @@ class PhotoListItem(QTreeWidgetItem):
             return None
 
 
+class _PhotoNameDelegate(QStyledItemDelegate):
+    def __init__(self, photos):
+        super().__init__(photos)
+        self.photos = photos
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.textElideMode = Qt.TextElideMode.ElideLeft
+        if self.photos.row_thumbnails:
+            path = index.siblingAtColumn(PHOTO_COL_ROW).data(PHOTO_LIST_PATH_ROLE)
+            option.icon = self.photos.row_icons.get(path, QIcon())
+            option.features |= QStyleOptionViewItem.ViewItemFeature.HasDecoration
+            option.decorationSize = QSize(40, 32)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        if self.photos.row_thumbnails:
+            size.setHeight(max(36, size.height()))
+        return size
+
+
 class PhotoListWidget(FileListPanel):
     """
     兼容旧版 `QTreeWidget` 调用方式的适配层。
@@ -139,14 +162,28 @@ class PhotoListWidget(FileListPanel):
     itemSelectionChanged = pyqtSignal()
     rowNumbersChanged = pyqtSignal()
     manualOrderChanged = pyqtSignal()
+    visibleThumbnailsRequested = pyqtSignal(list)
     removeSelectedRequested = pyqtSignal()
     refreshMetadataRequested = pyqtSignal()
 
     def __init__(self) -> None:
         self._start_number = 1
+        self.row_thumbnails = False
+        self.row_icons = {}
+        self._visible_paths = set()
+        self._details = False
         super().__init__()
         self._configure_editor_compat_view()
         self._install_drop_event_filters()
+        tree = self._tree_widget
+        tree.setTextElideMode(Qt.TextElideMode.ElideLeft)
+        tree.setItemDelegateForColumn(PHOTO_COL_NAME, _PhotoNameDelegate(self))
+        self._rows_timer = QTimer(self)
+        self._rows_timer.setSingleShot(True)
+        self._rows_timer.setInterval(25)
+        self._rows_timer.timeout.connect(self._request_visible_thumbnails)
+        tree.verticalScrollBar().valueChanged.connect(self._queue_visible_thumbnails)
+        self.set_detail_columns(False)
         self._tree_widget.currentItemChanged.connect(self._emit_current_item_changed)
         self._tree_widget.itemSelectionChanged.connect(self.itemSelectionChanged.emit)
 
@@ -155,10 +192,65 @@ class PhotoListWidget(FileListPanel):
         model = self._tree_widget.model()
         for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
             signal.connect(self._update_selection_status)
+            signal.connect(self._queue_visible_thumbnails)
         selection = self._tree_widget.selectionModel()
         selection.currentChanged.connect(self._update_selection_status)
         selection.selectionChanged.connect(self._update_selection_status)
         self._update_selection_status()
+
+    def set_detail_columns(self, enabled):
+        self._details = enabled
+        tree = self._tree_widget
+        for col in range(PHOTO_COL_CAPTURE_TIME, PHOTO_COL_ROW):
+            tree.setColumnHidden(col, not enabled and col != PHOTO_COL_TITLE)
+        tree.setColumnHidden(PHOTO_COL_ROW, True)
+        if enabled:
+            tree.setColumnWidth(PHOTO_COL_NAME, 220)
+            tree.setColumnWidth(PHOTO_COL_TITLE, 130)
+        else:
+            self._fit_compact_columns()
+
+    def _fit_compact_columns(self):
+        tree = self._tree_widget
+        width = tree.viewport().width()
+        bird = max(42, min(85, width // 4))
+        tree.setColumnWidth(PHOTO_COL_TITLE, bird)
+        tree.setColumnWidth(PHOTO_COL_NAME, max(50, width - tree.columnWidth(PHOTO_COL_SEQ) - bird))
+
+    def set_row_thumbnails(self, enabled):
+        self.row_thumbnails = enabled
+        self.row_icons.clear()
+        self._visible_paths.clear()
+        self._tree_widget.doItemsLayout()
+        self._tree_widget.viewport().update()
+        self._queue_visible_thumbnails()
+
+    def _queue_visible_thumbnails(self, *_args):
+        if self.row_thumbnails:
+            self._rows_timer.start()
+
+    def _request_visible_thumbnails(self):
+        tree = self._tree_widget
+        if not self.row_thumbnails or not tree.isVisible():
+            return
+        item = tree.itemAt(QPoint(2, 0))
+        visible = []
+        while item is not None and tree.visualItemRect(item).top() < tree.viewport().height():
+            path = item.data(PHOTO_COL_ROW, PHOTO_LIST_PATH_ROLE)
+            if path:
+                visible.append(path)
+            item = tree.itemBelow(item)
+        self._visible_paths = set(visible)
+        self.row_icons = {key: icon for key, icon in self.row_icons.items() if key in self._visible_paths}
+        self.visibleThumbnailsRequested.emit([path for path in visible if path not in self.row_icons])
+
+    def wants_row_thumbnail(self, path):
+        return self.row_thumbnails and path in self._visible_paths
+
+    def accept_row_thumbnail(self, path, icon):
+        if self.wants_row_thumbnail(path):
+            self.row_icons[path] = icon
+            self._tree_widget.viewport().update()
 
     def _update_selection_status(self, *_args) -> None:
         label = getattr(self, "_selection_status_label", None)
@@ -342,6 +434,11 @@ class PhotoListWidget(FileListPanel):
     # ------------------------------------------------------------------
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # type: ignore[override]
+        if (hasattr(self, '_rows_timer') and watched is self._tree_widget.viewport()
+                and event.type() in (QEvent.Type.Resize, QEvent.Type.Show)):
+            if not self._details:
+                self._fit_compact_columns()
+            self._queue_visible_thumbnails()
         event_type = event.type()
         viewport = getattr(self._tree_widget, "viewport", lambda: None)()
         is_drop_target = watched in {self, self._tree_widget} or watched is viewport

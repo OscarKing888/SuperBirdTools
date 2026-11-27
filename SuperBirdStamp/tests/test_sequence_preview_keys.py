@@ -146,7 +146,7 @@ def test_video_export_long_list_returns_to_first_and_can_advance(window, monkeyp
     QTest.keyClick(target, Qt.Key.Key_Left)
     QTest.keyClick(target, Qt.Key.Key_Right)
     assert window.current_path == paths[1]
-    assert transport.position.text() == '2 / 121'
+    assert transport.position.text() == '照片 2 / 121'
     assert transport.strip.currentRow() == 1
     assert window.photo_list.currentItem() is window._find_photo_item_by_path(paths[1])
     wait_until(lambda: window._preview_decode_worker is None)

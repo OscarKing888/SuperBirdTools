@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PIL import Image
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QGroupBox, QStyle, QStyleFactory, QStyleOptionGroupBox, QWidget,
@@ -17,6 +17,7 @@ from birdstamp import config
 from birdstamp.gui.editor import BirdStampEditorWindow
 from birdstamp.gui.editor_collapsible import CollapsibleSection
 from birdstamp.gui.editor_template_dialog import TemplateManagerDialog
+from test_workspace_restore_autosave import _finish_close
 
 
 _APP = QApplication.instance() or QApplication([])
@@ -95,7 +96,10 @@ def test_all_editor_group_titles_clear_content(tmp_path, monkeypatch, style_name
             window._apply_system_adaptive_style()
             window.setStyleSheet(window.styleSheet() + f"\nQWidget {{ font-size: {font_px}px; }}")
             window._reveal_overlay_panel()
-            titles = set()
+            _APP.processEvents()
+            titles = _assert_titles_clear(window, font_px)
+            window.overlay_dock.close()
+            window.export_action_bar.settings_button.setChecked(True)
             window.export_tabs.setCurrentIndex(0)
             for stage_id in window.export_stage_buttons:
                 window._set_selected_export_stage_id(stage_id, save=False)
@@ -105,7 +109,8 @@ def test_all_editor_group_titles_clear_content(tmp_path, monkeypatch, style_name
             window.export_tabs.setCurrentIndex(1)
             _APP.processEvents()
             titles.update(_assert_titles_clear(window, font_px))
-            assert {"处理管线", "导出设置", "GIF 选项", "视频导出", "1. 方式", "叠加层属性"} <= titles
+            assert window.export_action_bar.settings_button.text() == '导出设置'
+            assert {"处理顺序", "播放与尺寸", "画面与编码", "1. 方式", "叠加层属性"} <= titles
             assert window.export_action_bar.isVisible()
 
             # 模板管理器继承同一套样式；不允许只修主窗口里已知的两个分组。
@@ -118,8 +123,10 @@ def test_all_editor_group_titles_clear_content(tmp_path, monkeypatch, style_name
             dialog.close()
             dialog.deleteLater()
         if window is not None:
-            window.close()
+            _finish_close(window)
             window.deleteLater()
+        # Release this pair before restyling the application for the next platform style.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         _APP.processEvents()
         _APP.setStyle(original_style)
         _APP.setPalette(original_palette)

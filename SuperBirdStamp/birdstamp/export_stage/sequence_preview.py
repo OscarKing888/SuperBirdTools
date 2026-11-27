@@ -249,7 +249,7 @@ def prepare_sequence_preview(seeds, template_paths=None, *, cancel_event, progre
     reference = Path(reference)
     progress_counts(0, 0, '准备参考图')
     progress('正在准备参考图…')
-    with sequence_photo_errors(reference), decode_image(reference, decoder='auto') as image:
+    with sequence_photo_errors(reference, reference_path=reference, stage='读取参考图'), decode_image(reference, decoder='auto') as image:
         if cancel_event.is_set():
             raise VideoExportCancelledError('已取消去抖动分析。')
         tracker = (recognition_strategy(settings).create_tracker(image, regions, options=MatchingOptions.from_settings(settings), settings=settings)
@@ -270,6 +270,7 @@ def prepare_sequence_preview(seeds, template_paths=None, *, cancel_event, progre
         progress('正在准备接力参考图…')
         relay.prepare_trackers(tracker.options, cancel_event=cancel_event, preview_source=preview_source,
                                photo_errors=photo_errors if allow_partial else None)
+    reference_by_frame = {}
     analyzer = analyze_subject_sequence if subject_local else analyze_sequence_frames
     tracking, sizes = analyzer(
         [job for job in jobs if relay is None or path_key(job.path) not in relay.errors],
@@ -277,6 +278,7 @@ def prepare_sequence_preview(seeds, template_paths=None, *, cancel_event, progre
         progress=progress, progress_counts=progress_counts, analysis_workers=analysis_workers,
         photo_errors=photo_errors if allow_partial else None,
         **({'segment_trackers': relay.segment_trackers()} if relay is not None else {}),
+        **({'reference_by_frame': reference_by_frame} if subject_local else {}),
         **({'tracking_cache': tracking_cache} if tracking_cache is not None and not subject_local else {}))
     if cancel_event.is_set():
         raise VideoExportCancelledError('已取消去抖动分析。')
@@ -366,6 +368,11 @@ def prepare_sequence_preview(seeds, template_paths=None, *, cancel_event, progre
     try:
         boxes, output_size = crop(accepted)
     except SequencePhotoError as exc:
+        if exc.reference_path is None:
+            key_failed = path_key(exc.failed_path)
+            owner = relay.owners.get(key_failed) if relay is not None else None
+            exc.reference_path = Path(owner.path if owner else reference_by_frame.get(key_failed, reference))
+            exc.stage = exc.stage or '计算对齐画幅'
         if not allow_partial:
             raise
         failure = exc
@@ -381,7 +388,8 @@ def prepare_sequence_preview(seeds, template_paths=None, *, cancel_event, progre
         boxes, output_size = crop(accepted)
     if failure is not None:
         # 预览持有错误说明即可；异常栈可能引用 action、线程池及大幅图像临时数组。
-        failure = SequencePhotoError(failure.source_path, failure.message)
+        failure = SequencePhotoError(failure.source_path, failure.message, failed_path=failure.failed_path,
+                                     reference_path=failure.reference_path, stage=failure.stage)
     result = SequencePreview(key, accepted, signatures,
                              tracking=tracking, bird_boxes=dict(bird_boxes or {}),
                              pixel_boxes=boxes, source_sizes={k: sizes[k] for k in accepted},

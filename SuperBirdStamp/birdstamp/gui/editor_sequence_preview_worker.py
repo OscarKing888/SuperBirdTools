@@ -37,6 +37,8 @@ class EditorSequencePreviewWorker(QThread):
         self.restore_only = restore_only
         self.cache = cache
         self.failure_path = None
+        self.failure_reference = None
+        self.failure_stage = ''
 
     def cancel(self):
         self.cancel_event.set()
@@ -113,11 +115,8 @@ class EditorSequencePreviewWorker(QThread):
                         self.cache.save(sequence, frames, cancelled=self.cancel_event.is_set)
                     if not self.cancel_event.is_set():
                         self.quick_ready.emit(self.token, sequence, frames)
-                if sequence.partial:
-                    if not self.cancel_event.is_set():
-                        self.failure_path = sequence.failure.source_path
-                        self.failed.emit(self.token, str(sequence.failure))
-                    return
+            if sequence.partial and self.sequence is None:
+                raise sequence.failure
             if self.cancel_event.is_set():
                 return
             cached_frame = self.cache.load_sharp(sequence, self.path) if self.cache else None
@@ -146,7 +145,15 @@ class EditorSequencePreviewWorker(QThread):
                     self.ready.emit(self.token, sequence, frame)
         except Exception as exc:
             if not self.cancel_event.is_set():
-                self.failure_path = exc.source_path if isinstance(exc, SequencePhotoError) else None
+                if isinstance(exc, SequencePhotoError):
+                    self.failure_path = exc.failed_path
+                    self.failure_reference = exc.reference_path
+                    self.failure_stage = exc.stage or '生成成片预览'
+                    if self.failure_reference is None and sequence is not None:
+                        segment = sequence.relay_segments.get(path_key(exc.failed_path))
+                        self.failure_reference = segment[0] if segment else None
+                    if self.failure_reference is None and self.seeds:
+                        self.failure_reference = self.seeds[0].settings.get('dejitter_reference_source')
                 self.failed.emit(self.token, str(exc))
         finally:
             for image in sources.values():

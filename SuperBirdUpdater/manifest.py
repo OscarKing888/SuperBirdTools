@@ -6,7 +6,7 @@ import posixpath
 import re
 import unicodedata
 
-from .common import APPS, UpdateError, component_names, executable, hash_file, read_json
+from .common import APPS, WINDOWS_APP_DIR, UpdateError, component_names, executable, hash_file, read_json
 
 MAX_ASSET_SIZE = 2 * 1024**3 - 1
 MAX_MANIFEST_BYTES = 32 * 1024**2
@@ -95,7 +95,10 @@ def validate(data: dict) -> dict:
         if not isinstance(entries, list) or len(entries) > 100000:
             raise UpdateError("文件列表无效")
         seen, kinds = set(), {}
-        roots = component_names(data["platform"])
+        platform = data["platform"]
+        # Existing installations can still have a schema-1 manifest with separate app directories.
+        legacy_windows = platform == "windows" and not any(e["path"] == WINDOWS_APP_DIR for e in entries)
+        roots = APPS if legacy_windows else component_names(platform)
         for entry in entries:
             name = relative_path(entry["path"])
             if name.split("/")[0] not in roots or excluded_path(name):
@@ -132,7 +135,7 @@ def validate(data: dict) -> dict:
         if not all(kinds.get(root) == "directory" for root in roots):
             raise UpdateError("清单缺少套件组件")
         for app in APPS:
-            name = executable(Path("."), app, data["platform"]).as_posix()
+            name = f"{app}/{app}.exe" if legacy_windows else executable(Path("."), app, platform).as_posix()
             if kinds.get(name) != "file":
                 raise UpdateError(f"清单缺少应用入口: {name}")
         # 拒绝链接环以及通过另一条链接间接逃逸。

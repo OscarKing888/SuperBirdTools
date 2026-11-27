@@ -720,6 +720,7 @@ class _BirdStampWorkspaceMixin:
                 "collage": self.collage.state(workspace_path),
                 "seamless_split": self.seamless_split.state(workspace_path),
                 "seamless_split_active": self.seamless_split.active(),
+                "work_mode": ("template", "dejitter", "collage", "split")[self.export_tabs.currentIndex()],
                 "dejitter_manual_matches": list(self._dejitter_manual_matches.values()),
                 "dejitter_relay_anchors": self._relay_settings_value(),
             },
@@ -974,8 +975,18 @@ class _BirdStampWorkspaceMixin:
                 QMessageBox.warning(self, "工作区加载完成", "\n\n".join(warning_lines))
 
             self._restore_sequence_workspace_state(context.get("sequence_preview_state"))
-            if context.get('seamless_split_active'):
-                self.export_tabs.setCurrentWidget(self.seamless_split.page)
+            mode = context.get('work_mode')
+            modes = ('template', 'dejitter', 'collage', 'split')
+            if mode not in modes:
+                sequence_state = context.get('sequence_preview_state')
+                if context.get('seamless_split_active'):
+                    mode = 'split'
+                elif isinstance(sequence_state, dict) and sequence_state.get('active'):
+                    mode = 'dejitter'
+                else:
+                    mode = 'template'
+            self.export_tabs.setCurrentIndex(modes.index(mode))
+            self.export_action_bar.sync_directory()
         if bool(context.get("autosave_after_restore", True)):
             self._schedule_session_autosave()
 
@@ -1138,6 +1149,7 @@ class _BirdStampWorkspaceMixin:
                 "preview_scale_percent": preview_scale_percent,
                 "sequence_preview_state": editor_state.get("sequence_preview"),
                 "seamless_split_active": bool(editor_state.get('seamless_split_active', False)),
+                "work_mode": editor_state.get('work_mode'),
                 "selected_photos": selected_photos,
                 "total_photo_entries": len(pending_photo_entries),
             }

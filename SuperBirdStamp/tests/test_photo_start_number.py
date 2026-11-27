@@ -26,7 +26,7 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "user")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     for name in (
-        "_start_bird_detector_preload", "_run_deferred_startup_tasks",
+        "_start_bird_detector_preload", "_schedule_async_bird_detect", "_run_deferred_startup_tasks",
         "_restart_photo_list_metadata_loader", "_schedule_workspace_photo_selection", "_on_photo_selected",
     ):
         monkeypatch.setattr(editor.BirdStampEditorWindow, name, lambda *args, **kwargs: None)

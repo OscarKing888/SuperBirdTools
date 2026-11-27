@@ -137,8 +137,7 @@ set "BUILD_EXIT_CODE=%ERRORLEVEL%"
 
 :after_build
 if not "%BUILD_EXIT_CODE%"=="0" exit /b %BUILD_EXIT_CODE%
-rem External ExifTool needs its complete private tree, even after MERGE deduplication.
-rem Validate the installed copies before manifests/ZIPs can publish this build.
+rem Stage the external ExifTool tree once and check it before packaging.
 if defined PYTHON_EXE (
   "%PYTHON_EXE%" "%ROOT_DIR%build_tools\stage_windows_exiftool.py" --dist "%DIST_ROOT%"
 ) else (
@@ -164,8 +163,8 @@ if errorlevel 1 exit /b 1
 
 :outputs
 echo [OK] outputs:
-echo   %DIST_ROOT%\SuperViewer\SuperViewer.exe
-echo   %DIST_ROOT%\SuperBirdStamp\SuperBirdStamp.exe
+echo   %DIST_ROOT%\SuperBirdTools\SuperViewer.exe
+echo   %DIST_ROOT%\SuperBirdTools\SuperBirdStamp.exe
 echo   %DIST_ROOT%\SuperBirdUpdater\SuperBirdUpdater.exe
 if "%APPS_ONLY%"=="0" echo   %DIST_ROOT%\updates
 

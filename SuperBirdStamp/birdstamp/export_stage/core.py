@@ -181,6 +181,11 @@ def _iter_ffmpeg_candidates() -> list[Path]:
             seen.add(key)
             candidates.append(resolved)
 
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # The Windows suite ships the imageio-ffmpeg wheel's executable once.
+        bundled = resolve_bundled_path("imageio_ffmpeg", "binaries")
+        candidates.extend(sorted(bundled.glob("ffmpeg-*.exe")))
+
     which_path = shutil.which("ffmpeg")
     if which_path:
         candidate = Path(which_path)

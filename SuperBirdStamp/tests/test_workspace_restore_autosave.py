@@ -38,6 +38,8 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "user")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-cache"))
     monkeypatch.setattr(editor.BirdStampEditorWindow, "_start_bird_detector_preload", lambda self: None)
+    # Empty workspaces show the example photo. Keep its model inference out of persistence tests.
+    monkeypatch.setattr(editor.BirdStampEditorWindow, "_schedule_async_bird_detect", lambda *_args: None)
     monkeypatch.setattr(editor.BirdStampEditorWindow, "_run_deferred_startup_tasks", lambda self: None)
     monkeypatch.setattr(editor.BirdStampEditorWindow, "_restart_photo_list_metadata_loader", lambda self: None)
     monkeypatch.setattr(editor.BirdStampEditorWindow, "_schedule_workspace_photo_selection", lambda *args, **kwargs: None)

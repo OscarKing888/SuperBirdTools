@@ -17,7 +17,7 @@
 
 ## 2. 层级与组件选型
 
-BirdStamp 连屏切图：`SeamlessSplitEditor` 使用 `CurrentPageTabWidget`、`CollapsibleSection`、`ImageOutputOptionsForm`、`ColorEditor` 和固定 `ExportActionBar`；`SplitPreviewCanvas` 派生现有 `EditorPreviewCanvas`，在视口绘制等距分割线/编号，复用比例裁剪。工具栏用 `ToggleToolButton`，参数由主滚动区容纳，切页保留逐图构图和工作区参数。固定操作区使用原生 QPushButton：满行「导出当前张（编号/总数）」位于「导出整组 / 取消」上方，整体视图中单张动作禁用；「导出整组」处理照片列表全部照片，统一切分参数并保留逐图构图，每张切片同时生成同名 XMP；单张动作仅输出当前照片的当前切片。进度、取消和完成数量沿用固定区。默认输出为每次选择目录和 PNG。比例下拉提供“小红书全屏（校准）”，选中时显示原生 QLineEdit 显示区宽高表单及可换行的计算尺寸/校准参考说明；不完整或非法输入保留但禁用导出，切换比例/折叠保留输入。每张分辨率下拉增加手机短边像素预设，保留图片比例，紧随可换行说明同时列屏幕尺寸与实际导出尺寸；仅机型选择显示说明，选择随工作区保存，手改尺寸退出不匹配预设。下拉按内容计算宽度，表单允许换行，固定导出区不移动。普通 3:5 不再标为专用比例。沿用主滚动区，长下拉名称在大字体时允许整行换行。见[设计与覆盖](ui-design/birdstamp-seamless-split.md)。
+BirdStamp 连屏切图：`SeamlessSplitEditor` 使用 `CurrentPageTabWidget`、`CollapsibleSection`、`ImageOutputOptionsForm`、`ColorEditor` 和固定 `ExportActionBar`；`SplitPreviewCanvas` 派生现有 `EditorPreviewCanvas`，在视口绘制等距分割线/编号，复用比例裁剪。工具栏用 `ToggleToolButton`，参数由主滚动区容纳，切页保留逐图构图和工作区参数。固定操作区使用原生 QPushButton：「导出当前切片（编号/总数）」「导出整组」与「取消」位于整窗底栏，整体视图中单张动作禁用；「导出整组」处理照片列表全部照片，统一切分参数并保留逐图构图，每张切片同时生成同名 XMP；单张动作仅输出当前照片的当前切片。进度、取消和完成数量沿用固定区。默认输出为每次选择目录和 PNG。比例下拉提供“小红书全屏（校准）”，选中时显示原生 QLineEdit 显示区宽高表单及可换行的计算尺寸/校准参考说明；不完整或非法输入保留但禁用导出，切换比例/折叠保留输入。每张分辨率下拉增加手机短边像素预设，保留图片比例，紧随可换行说明同时列屏幕尺寸与实际导出尺寸；仅机型选择显示说明，选择随工作区保存，手改尺寸退出不匹配预设。下拉按内容计算宽度，表单允许换行，固定导出区不移动。普通 3:5 不再标为专用比例。沿用主滚动区，长下拉名称在大字体时允许整行换行。见[设计与覆盖](ui-design/birdstamp-seamless-split.md)。
 
 ```text
 L0 应用外壳：主窗口、菜单、状态栏
@@ -36,13 +36,13 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L1 用户选项 | [`SettingsDialog / SettingsPage`](../app_common/settings_dialog.py) | 用 `add_page` 注册页面；确认/取消固定在滚动区外 |
 | L2 左侧页面导航 | [`SidebarTabWidget`](../app_common/sidebar_tabs.py) | 复用统一的左侧图标/文字页签 |
 | L2 可调分栏 | `QSplitter`；需折叠整块侧栏时用 [`TriangleToggleSplitter`](../app_common/triangle_toggle_splitter.py) | 分栏折叠与表单分组折叠是不同职责；不以分组替代整幅画布/目录树 |
-| L2 滚动与操作区 | `QScrollArea` / `SettingsPage`；BirdStamp [`ExportActionBar`](../SuperBirdStamp/birdstamp/gui/editor_compact_panels.py) | 单一主滚动归属；BirdStamp 视频参数按当前宽度所需高度完整展开，上方主滚动区让出空间；内部 `_CurrentExportActions` 只取当前按钮页高度，隐藏页不占空间；图片/GIF/去抖动参数保持紧凑高度，超出窗口的极长重复播放列表保留滚动兜底，动作、取消与进度始终可达 |
+| L2 滚动与操作区 | BirdStamp [EditorWorkspaceSplitter](../SuperBirdStamp/birdstamp/gui/editor_workspace_layout.py)、原生模式栏、[ExportActionBar](../SuperBirdStamp/birdstamp/gui/editor_compact_panels.py) | 左侧照片树，中央预览，右侧参数或图层。右栏滚动显示任务参数。底栏右端聚合输出类型、设置与执行；原生 QFrame 浮层承载当前模式的输出表单，共用 QScrollArea。范围、进度和取消常驻。照片列表使用可换行的原生图标工具栏，复用 QAction 与快捷键。本机记住手动栏宽及显隐。小窗口进入 A/B 时临时收起照片栏，展开参数栏。见[布局与交互](ui-design/birdstamp-workspace.md) |
 | L3 有标题分组 | [`CollapsibleSection`](../app_common/collapsible_section.py) | 替代应用自建 `QGroupBox`；内容放 `body` 或 `set_content_widget`；默认展开 |
 | L3 无标题布局容器 | `QWidget` + 布局 | 不为了边框再套一层折叠组，不给每个字段单独建组 |
 | L3 浮窗 | `QDialog`；已有模板/叠加窗口 | 模态与非模态按用户任务决定，复用已有保存/关闭流程 |
 | L4 表单 | `QFormLayout` / `QGridLayout` | 同级字段共享标签/控件列；窄宽度换行或滚动，不裁掉编辑控件 |
 | L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox` | 文字和徽章的“内容 → 字体”直接展开搜索。后台准备字体目录，弹窗内滚动，保留已输入的搜索词。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
-| L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证；由宿主加入 `CollapsibleSection`，切换模式保留输入 |
+| L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证，切换模式保留输入。BirdStamp 连屏切图从底栏浮层打开此表单 |
 | L5 照片编辑参数 | [`ScalarEditor / CurveEditor / ColorWheel / HistogramView`](../app_common/photo_edit/qt_controls.py) | 滑块与数字双向同步；曲线与色轮支持鼠标和键盘；一次拖动一条撤销；界面色来自 palette，曲线/直方图色表示图像通道 |
 | L5 Viewer 自动调节 | [`ImageInfoTabPanel_ColorAdjust`](../SuperViewer/superviewer/image_info_tab_color_adjust.py) + 原生 `QPushButton` | 分组上方单个满行“一键自动调节”，沿用统一滚动与 palette；后台综合重算首个亮度／对比度、色阶、曲线、曝光、自然饱和度、色彩平衡组，原位更新控件并展开。色阶／曲线显示 RGB、色彩平衡显示中间调；无照片、任务中或槽位不足禁用。单次撤销、既有 XMP 保存，重复计算不叠加步骤 |
 | L5/L1 Viewer 调色全部应用 | `ImageInfoTabPanel_ColorAdjust` + 原生 `QPushButton`、既有 `BirdIDProgressDialog`；`PhotoEditBatch` 调度 | 调色页底部固定满行“应用到全部图片”，作用于点击时筛选后的完整图片列表，保留每张照片的 Camera RAW 与底图。任务中入口改为查看进度；进度窗统一滚动结果并固定停止/关闭，失败逐张显示。涉及照片暂禁参数编辑，浏览、分组折叠与滚动状态保留；无新增样式或持久化选项 |

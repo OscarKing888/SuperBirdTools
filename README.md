@@ -163,7 +163,7 @@ build_all_cuda.bat --check-only
 运行库，但会明确提示未验证 GPU 推理；有 GPU 时同时验证 CUDA 算子，失败则停止。
 运行 CUDA 加速仍需接收方具备兼容的 NVIDIA GPU 和驱动。
 
-CUDA 入口默认输出 `dist/cuda/SuperViewer`、`dist/cuda/SuperBirdStamp`、
+CUDA 入口默认输出 `dist/cuda/SuperBirdTools`、
 `dist/cuda/SuperBirdUpdater` 和 `dist/cuda/updates`，缓存为 `build/cuda`；
 可用 `SUPERBIRDTOOLS_DIST_ROOT` / `SUPERBIRDTOOLS_BUILD_ROOT` 覆盖。
 普通 `build_all.bat` 继续输出根目录 `dist/`，其 `--clean` 会清空整个 `dist/`，包括其中的 CUDA 产物。
@@ -283,7 +283,7 @@ SuperBirdStamp\\build_win.bat
   - `SuperBirdUpdater.app`
 - 默认全量 build 另生成 `dist/updates/` 发布制品及安装清单；`--apps-only` 跳过此步骤
 - Windows 单独 build 仍输出 `dist/SuperViewer/`、`dist/SuperBirdStamp/`
-- Windows `build_all.bat` 默认走根级 merged spec，目标是让两个 app 在同一个 `dist/` 下共享尽可能多的运行库
+- Windows 全量构建把 `SuperViewer.exe` 和 `SuperBirdStamp.exe` 放在 `dist/SuperBirdTools/`，两个 EXE 直接加载同级的 `_internal/`。独立更新器位于 `dist/SuperBirdUpdater/`。
 
 ## 应用名称、版本与 About 配置
 
@@ -353,15 +353,14 @@ Tag 必须是 `v主版本.次版本.8位小写hash`，hash 必须等于 Tag 所�
 
 构建时只更新 `app_metadata.json`，SuperViewer、SuperBirdStamp、两者的 macOS bundle 和 Windows EXE 版本资源均读取该配置；改动只发生在 runner 的临时 checkout 中。CI 还会在打包前移除 BirdStamp 的 autosave/export-state 运行态文件，避免把本机照片路径放入发布包。
 
-Windows merged 包中的 `SuperViewer/` 与 `SuperBirdStamp/` 相互引用，必须保持在同一个 zip 中分发。macOS 产物当前是原生 arm64。自动构建产物均未做 Windows 代码签名或 macOS Developer ID 签名/公证，首次运行时可能出现系统安全提示。
+Windows 从旧双目录版首次升级时，将完整 ZIP 解压到新目录，从 `SuperBirdTools/` 启动任一主程序。旧版快捷方式须指向新的 EXE 位置。macOS 产物当前是原生 arm64。自动构建产物均未做 Windows 代码签名或 macOS Developer ID 签名/公证，首次运行时可能出现系统安全提示。
 
 Release 已存在且本工作流的资产齐全时，会保留旧资产而不覆盖；若只存在部分资产，工作流会停止，避免新 checksum 与旧包混用。修复上传失败的草稿时，请先人工删除该草稿中本工作流生成的完整 ZIP 和 `SHA256SUMS.txt`，再重新运行；已公开版本的内容更新请使用新 Tag。当前依赖和外部模型/ffmpeg 资源尚未锁定到完整哈希，因此历史 tag 的重新构建不保证逐字节一致。
 
 ## 平台差异
 
 - macOS：`.app` bundle 天然更偏向自包含，`build_all.sh` 采用“统一 `dist` + 构建后 hardlink 去重”的方式，减少两个 `.app` 在同一磁盘上的总占用，但不改变 bundle 自身结构
-- Windows：`build_all.bat` 使用 PyInstaller `MERGE` 多程序构建，让后一个 app 尽量引用前一个 app 已收集的公共运行库，避免简单串行 build 带来的重复 `_internal`
-- Windows merged 输出要求两个 app 目录一起分发，不能单独拿走其中一个目录
+- Windows 的两个主程序使用独立的入口和同一个 PyInstaller `COLLECT`。Python、Qt、Torch、ExifTool、默认 FFmpeg 和相同的模型权重各收集一份。BirdStamp 的图标、关于页、模板和自定义资源位于 `_internal/SuperBirdStamp/`。
 
 ## 这次重组的关键点
 

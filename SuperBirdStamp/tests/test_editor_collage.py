@@ -33,12 +33,14 @@ def ready(collage):
 
 def test_tab_order_preview_export_overlay_and_workspace(window, tmp_path):
     collage = window.collage
-    assert [window.export_tabs.tabText(i) for i in range(3)] == ['图片处理', '去抖动', '拼图']
+    assert [window.export_tabs.tabText(i) for i in range(3)] == ['模板出图', '去抖动', '拼图']
     window.show()
     window.export_tabs.setCurrentWidget(collage.page)
     assert window.preview_pages.currentWidget() is collage.preview_host
     assert window.export_action_bar.actions.currentWidget() is collage.actions
-    assert not window.export_action_bar.settings_section.isVisible()
+    assert window.export_action_bar.settings_button.isVisible()
+    window.export_action_bar.settings_button.click()
+    assert window.export_action_bar.collage_format.isVisible()
     collage.add_paths([source(tmp_path)])
     ready(collage)
     assert collage.plan.size == (1080, 1440)
@@ -112,15 +114,15 @@ def test_order_small_window_and_collapsing_preserve_state(window, tmp_path):
     assert window.rect().contains(collage.export_button.mapTo(window, collage.export_button.rect().bottomRight()))
     window.setStyleSheet(window.styleSheet() + '\nQWidget { font-size: 24px; }')
     _APP.processEvents()
-    assert window.left_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-    bar = window.left_scroll.horizontalScrollBar()
+    assert window.inspector_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    bar = window.inspector_scroll.horizontalScrollBar()
     bar.setValue(bar.maximum())
     _APP.processEvents()
-    point = collage.background.mapTo(window.left_scroll.viewport(), collage.background.rect().topRight())
-    assert point.x() < window.left_scroll.viewport().width()
+    point = collage.background.mapTo(window.inspector_scroll.viewport(), collage.background.rect().topRight())
+    assert point.x() < window.inspector_scroll.viewport().width()
     assert collage.state(tmp_path / 'workspace.json') == before
     window.export_tabs.setCurrentIndex(0)
-    assert window.left_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert window.mode_bar.isVisible() and window.preview_pages.currentIndex() == 0
 
 
 def test_late_preview_and_shutdown_are_owned(window, tmp_path, monkeypatch):
