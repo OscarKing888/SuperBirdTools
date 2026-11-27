@@ -2,15 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PyQt6.QtCore import QRect, QSize, pyqtSignal
-from PyQt6.QtGui import QResizeEvent
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLayout,
-    QLayoutItem,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -19,6 +16,7 @@ from PyQt6.QtWidgets import (
 
 from birdstamp.gui import editor_options
 from birdstamp.gui.editor_collapsible import CollapsibleSection
+from birdstamp.gui.editor_export_choices import ExportChoiceRow
 from birdstamp.gui.editor_fps_combo import FpsComboBox
 from birdstamp.gui.editor_repeat_fps import REPEAT_FPS_MAX, REPEAT_FPS_MIN, REPEAT_PASS_LIMIT, RepeatFpsEditor
 
@@ -28,82 +26,6 @@ DEFAULT_GIF_LOOP = editor_options.DEFAULT_GIF_LOOP
 GIF_FPS_MIN = REPEAT_FPS_MIN
 GIF_FPS_MAX = REPEAT_FPS_MAX
 GIF_REPEAT_PASS_LIMIT = REPEAT_PASS_LIMIT
-
-
-class _ScaleOptionsLayout(QLayout):
-    """Keep all configured scale choices visible as the export sidebar narrows."""
-
-    _TEXT_CLEARANCE = 16
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self._items: list[QLayoutItem] = []
-        self.setContentsMargins(0, 0, 0, 0)
-        self.setSpacing(10)
-
-    def addItem(self, item: QLayoutItem) -> None:
-        self._items.append(item)
-
-    def count(self) -> int:
-        return len(self._items)
-
-    def itemAt(self, index: int) -> QLayoutItem | None:
-        return self._items[index] if 0 <= index < len(self._items) else None
-
-    def takeAt(self, index: int) -> QLayoutItem | None:
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self._layout_items(QRect(0, 0, width, 0), apply=False)
-
-    def setGeometry(self, rect: QRect) -> None:
-        super().setGeometry(rect)
-        self._layout_items(rect, apply=True)
-
-    def sizeHint(self) -> QSize:
-        width = sum(self._item_size(item).width() for item in self._items)
-        width += max(0, len(self._items) - 1) * self.spacing()
-        return QSize(width, self.heightForWidth(width))
-
-    def minimumSize(self) -> QSize:
-        width = max((self._item_size(item).width() for item in self._items), default=0)
-        return QSize(width, self.heightForWidth(width))
-
-    def _item_size(self, item: QLayoutItem) -> QSize:
-        size = item.sizeHint()
-        # Native checkbox styles can paint the final glyph beyond Qt's size hint.
-        return QSize(size.width() + self._TEXT_CLEARANCE, size.height())
-
-    def _layout_items(self, rect: QRect, *, apply: bool) -> int:
-        x = rect.x()
-        y = rect.y()
-        row_height = 0
-        for item in self._items:
-            size = self._item_size(item)
-            if x > rect.x() and x + size.width() > rect.right() + 1:
-                x = rect.x()
-                y += row_height + self.spacing()
-                row_height = 0
-            if apply:
-                item.setGeometry(QRect(x, y, size.width(), size.height()))
-            x += size.width() + self.spacing()
-            row_height = max(row_height, size.height())
-        return y - rect.y() + row_height
-
-
-class _ScaleOptionsWidget(QWidget):
-    """Tell QFormLayout when wrapping needs a taller field row."""
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        layout = self.layout()
-        if layout is not None:
-            height = layout.heightForWidth(event.size().width())
-            if self.minimumHeight() != height:
-                self.setMinimumHeight(height)
 
 
 @dataclass(slots=True)
@@ -164,17 +86,16 @@ class GifExportPanel(CollapsibleSection):
         self.loop_spin.valueChanged.connect(self.optionsChanged.emit)
         form.addRow("循环次数", self.loop_spin)
 
-        scale_widget = _ScaleOptionsWidget()
-        scale_layout = _ScaleOptionsLayout(scale_widget)
+        scale_widget = ExportChoiceRow()
         self.wechat_sticker_check = QCheckBox("微信表情")
         self.wechat_sticker_check.setChecked(editor_options.DEFAULT_GIF_WECHAT_STICKER)
         self.wechat_sticker_check.setToolTip("额外生成微信表情 GIF：长边不超过 480 像素，自动缩小至不超过 5 MB，保持播放时长。")
         self.wechat_sticker_check.toggled.connect(self.optionsChanged.emit)
-        scale_layout.addWidget(self.wechat_sticker_check)
+        scale_widget.add_option(self.wechat_sticker_check)
         for label, scale in GIF_SCALE_OPTIONS:
             check = QCheckBox(label)
             check.toggled.connect(self.optionsChanged.emit)
-            scale_layout.addWidget(check)
+            scale_widget.add_option(check)
             self._scale_checks.append((float(scale), check))
         form.addRow("缩小版本", scale_widget)
 

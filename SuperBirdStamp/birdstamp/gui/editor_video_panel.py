@@ -11,7 +11,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -25,6 +24,7 @@ from PyQt6.QtWidgets import (
 from birdstamp.gui import editor_options
 from birdstamp.gui.editor_collapsible import CollapsibleSection
 from birdstamp.gui import editor_utils
+from birdstamp.gui.editor_export_choices import ExportChoiceRow
 from birdstamp.gui.editor_repeat_fps import RepeatFpsEditor
 from app_common.exif_io import extract_many_with_xmp_priority
 from birdstamp.export_stage import VideoExportCancelledError, VideoExportOptions, VideoFrameJob, export_video
@@ -84,9 +84,8 @@ class VideoExportPanel(CollapsibleSection):
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.setHorizontalSpacing(8)
-        form.setVerticalSpacing(4)
+        editor_utils.configure_form_layout(form)
+        form.setVerticalSpacing(6)
 
         (
             self.video_format_widget,
@@ -152,17 +151,14 @@ class VideoExportPanel(CollapsibleSection):
                 break
         self.frame_size_combo.setCurrentIndex(frame_size_index)
         self.frame_size_combo.currentIndexChanged.connect(self._sync_frame_size_state)
-        frame_size_widget = QWidget()
-        frame_size_layout = QHBoxLayout(frame_size_widget)
-        frame_size_layout.setContentsMargins(0, 0, 0, 0)
-        frame_size_layout.setSpacing(8)
-        frame_size_layout.addWidget(self.frame_size_combo, stretch=1)
+        frame_size_widget = ExportChoiceRow()
+        frame_size_widget.add_option(self.frame_size_combo)
         self.show_safe_frame_check = QCheckBox("显示安全框")
         self.show_safe_frame_check.setChecked(True)
         self.show_safe_frame_check.setToolTip("仅在选择视频导出时，在预览中显示目标尺寸的构图安全框。")
         self.show_safe_frame_check.toggled.connect(self._emit_frame_size_changed)
+        frame_size_widget.add_option(self.show_safe_frame_check)
         form.addRow("尺寸", frame_size_widget)
-        form.addRow(self.show_safe_frame_check)
 
         (
             self.orientation_widget,
@@ -211,6 +207,7 @@ class VideoExportPanel(CollapsibleSection):
         form.addRow("编码预设", self.preset_widget)
 
         self.crf_spin = QSpinBox()
+        self.crf_spin.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.crf_spin.setRange(0, 51)
         self.crf_spin.setValue(DEFAULT_VIDEO_CRF)
         self.crf_spin.setToolTip("CRF 越小画质越高，体积通常也越大。")
@@ -287,11 +284,7 @@ class VideoExportPanel(CollapsibleSection):
         property_name: str,
         on_changed: Callable[[], None] | None = None,
     ) -> tuple[QWidget, QButtonGroup, dict[str, QRadioButton]]:
-        widget = QWidget()
-        layout = QGridLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setHorizontalSpacing(8)
-        layout.setVerticalSpacing(2)
+        widget = ExportChoiceRow()
 
         group = QButtonGroup(self)
         group.setExclusive(True)
@@ -304,9 +297,7 @@ class VideoExportPanel(CollapsibleSection):
             radio.setProperty(property_name, normalized)
             group.addButton(radio)
             buttons[normalized] = radio
-            index = len(buttons) - 1
-            layout.addWidget(radio, index // 2, index % 2)
-        layout.setColumnStretch(2, 1)
+            widget.add_option(radio)
         self._set_radio_group_value(buttons, default_value)
         if callable(on_changed):
             for radio in buttons.values():

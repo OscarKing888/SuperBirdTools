@@ -511,6 +511,73 @@ def test_footer_popup_preserves_values_canvas_and_footer_bounds(window, stage):
     assert bar.isAncestorOf(window.dejitter_preprocess_btn)
 
 
+def test_video_popup_sizes_to_current_options_and_font(window):
+    window.resize(1120, 720)
+    window.show()
+    bar = window.export_action_bar
+    popup = bar.settings_popup
+    bar.settings_button.click()
+    settle()
+    image_width = popup.width()
+    window.export_stage_buttons['export_video'].click()
+    wait_until(lambda: popup.width() > image_width)
+    video_width = popup.width()
+    panel = window.video_export_panel
+    panel.preset_buttons['medium'].click()
+    state = panel.current_state()
+    form = panel.body.layout().itemAt(0).layout()
+
+    for large_font in (False, True):
+        if large_font:
+            window.setStyleSheet(window.styleSheet() + '\nQWidget { font-size: 21px; }')
+            wait_until(lambda: popup.width() > video_width)
+        for controls in (panel.container_buttons.values(), panel.codec_buttons.values(),
+                         panel.orientation_buttons.values(), panel.preset_buttons.values(),
+                         (panel.frame_size_combo, panel.show_safe_frame_check),
+                         (panel.frame_width_spin, panel.frame_height_spin)):
+            field = next(iter(controls)).parentWidget()
+            label = form.labelForField(field)
+            center = label.mapTo(panel.body, label.rect().center()).y()
+            for control in controls:
+                top = control.mapTo(panel.body, QPoint()).y()
+                assert top <= center < top + control.height()
+                assert field.rect().contains(control.geometry())
+        assert popup.scroll.horizontalScrollBar().maximum() == 0
+        assert panel.current_state() == state
+
+    wide = popup.width()
+    window.export_stage_buttons['export_png'].click()
+    wait_until(lambda: popup.width() < wide)
+    window.export_stage_buttons['export_video'].click()
+    assert panel.current_state() == state
+
+
+def test_long_video_options_wrap_inside_window_and_rejoin(window):
+    window.resize(1120, 720)
+    window.show()
+    window.export_stage_buttons['export_video'].click()
+    window.export_action_bar.settings_button.click()
+    popup = window.export_action_bar.settings_popup
+    panel = window.video_export_panel
+    buttons = list(panel.container_buttons.values())
+    buttons[1].click()
+    state = panel.current_state()
+    titles = [button.text() for button in buttons]
+    for button in buttons:
+        button.setText((button.text() + ' / ') * 12)
+    wait_until(lambda: buttons[-1].y() > buttons[0].y())
+    assert window.centralWidget().rect().contains(popup.geometry())
+    assert popup.scroll.horizontalScrollBar().maximum() == 0
+    for button in buttons:
+        assert button.width() >= button.sizeHint().width()
+        assert panel.video_format_widget.rect().contains(button.geometry())
+    wrapped_width = popup.width()
+    for button, title in zip(buttons, titles):
+        button.setText(title)
+    wait_until(lambda: buttons[-1].y() == buttons[0].y() and popup.width() < wrapped_width)
+    assert panel.current_state() == state
+
+
 @pytest.mark.parametrize('font_px', [13, 17])
 def test_video_settings_scroll_and_cancel_stays_reachable(window, font_px):
     window.resize(1120, 720)

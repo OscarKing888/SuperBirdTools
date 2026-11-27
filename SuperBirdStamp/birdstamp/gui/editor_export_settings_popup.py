@@ -74,17 +74,22 @@ class ExportSettingsPopup(QFrame):
         bounds = host.rect().adjusted(8, 6, -8, -6)
         bottom = self.bar.mapTo(host, QPoint()).y() - 6
         margins = self.layout().contentsMargins()
-        scroll_bar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
         frame = self.frameWidth() * 2
         sides = margins.left() + margins.right() + frame
-        width = min(bounds.width(), max(self.fontMetrics().horizontalAdvance('宽') * 26,
-                                        self.form.minimumSize().width() + sides + scroll_bar, 368))
-        body_width = max(1, width - sides - scroll_bar)
-        content_height = self.form.totalHeightForWidth(body_width)
+        preferred = self.form.sizeHint()
+        # Use the visible form's unwrapped width before asking it to fit the window.
+        width = min(bounds.width(), max(368, self.fontMetrics().horizontalAdvance('宽') * 26,
+                                        preferred.width() + sides))
+        content_height = self.form.totalHeightForWidth(max(1, width - sides))
         if content_height < 0:
-            content_height = self.form.sizeHint().height()
-        height = min(max(1, bottom - bounds.top()), content_height + margins.top() + margins.bottom()
-                     + self.layout().itemAt(0).sizeHint().height() + self.layout().spacing() + frame)
+            content_height = preferred.height()
+        height = (content_height + margins.top() + margins.bottom() + frame
+                  + self.layout().itemAt(0).sizeHint().height() + self.layout().spacing())
+        available_height = max(1, bottom - bounds.top())
+        if height > available_height:
+            height = available_height
+            scroll_bar = self.scroll.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+            width = min(bounds.width(), width + scroll_bar)
         anchor = self.button.mapTo(host, self.button.rect().center()).x()
         left = max(bounds.left(), min(anchor - width // 2, bounds.right() + 1 - width))
         self.setGeometry(left, bottom - height, width, height)
