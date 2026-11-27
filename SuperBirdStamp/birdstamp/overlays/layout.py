@@ -87,7 +87,7 @@ def bounds(layers, *, content=False):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
-def _row_anchor_x(left, right, canvas_width):
+def row_anchor_x(left, right, canvas_width):
     """用整排在成片中的中心选固定边，换照片或文字变长时沿用已选的边。"""
     center = (left + right) / 2
     if center <= canvas_width * .30:
@@ -218,48 +218,88 @@ class Snap:
     direction: str
     before: bool
     rect: tuple[float, float, float, float]
+    from_handle: bool = False
+
+    @property
+    def side(self):
+        if self.direction == 'row':
+            return 'left' if self.before else 'right'
+        return 'top' if self.before else 'bottom'
 
 
-def snap_candidate(doc, layers, moving, threshold, gap):
-    """仅邻边和横向对齐都接近才组合，距离采用视口对应的逻辑像素。"""
+@dataclass(frozen=True)
+class LayoutTarget:
+    key: str
+    rect: tuple[float, float, float, float]
+    ink_center_y: float
+    direction: str | None
+    parent: str | None
+    locked: bool
+
+    def snap_at(self, side, targets):
+        """左右可插入行内指定成员，上下停靠到其所在的整行。"""
+        row = side in ('left', 'right')
+        target = self
+        while not row and target.parent in targets and targets[target.parent].direction == 'row':
+            target = targets[target.parent]
+        return Snap(target.key, 'row' if row else 'down', side in ('left', 'top'), target.rect, from_handle=True)
+
+
+def layout_targets(doc, layers, moving_id):
+    """从手势开始时的场景收集稳定参照。锁定组合只可参照对齐。"""
     groups, parents = indexes(doc)
-    candidates = {}
-    moving_ids = set(members(doc, moving.item['id']))
+    moving_ids = set(members(doc, moving_id))
+    def root(key):
+        while key in parents:
+            key = parents[key]
+        return key
+    locked_roots = {root(item['id']) for item in doc['overlays'] if item.get('locked')}
+    subsets = {}
+    excluded = {node['id'] for node in ancestors(doc, moving_id)}
     for layer in layers:
         key = layer.item['id']
-        if key in moving_ids or layer.item['type'] == 'background' or layer.item['locked']:
+        if key in moving_ids or layer.item['type'] == 'background' or layer.item.get('opacity', 100) <= 0:
             continue
-        chain = ancestors(doc, key)
-        root_ids = members(doc, chain[-1]['id']) if chain else [key]
-        if any(i['locked'] for i in doc['overlays'] if i['id'] in root_ids):
-            continue
-        candidates[key] = [layer]
-    for key in groups:
-        ids = members(doc, key)
-        if moving_ids.intersection(ids):
-            continue
-        subset = [v for v in layers if v.item['id'] in ids]
-        if subset and not any(v.item['locked'] for v in subset):
-            candidates[key] = subset
+        subsets[key] = [layer]
+        while key in parents:
+            key = parents[key]
+            if key not in excluded:
+                subsets.setdefault(key, []).append(layer)
+    targets = {}
+    for key, subset in subsets.items():
+        _, ink_top, _, ink_bottom = bounds(subset, content=True)
+        targets[key] = LayoutTarget(key, bounds(subset), (ink_top+ink_bottom)/2,
+                                    groups.get(key, {}).get('direction'), parents.get(key), root(key) in locked_roots)
+    return targets
+
+
+def snap_candidate(doc, layers, moving, threshold, gap, *, targets=None):
+    """邻边吸附保留原手势，显式方向手柄共用同一套目标和组合规则。"""
+    moving_id = moving.item['id']
+    if targets is None:
+        targets = layout_targets(doc, layers, moving_id)
+    groups, _ = indexes(doc)
     a = bounds([moving])
-    moving_layers = [v for v in layers if v.item['id'] in moving_ids] if moving.item['id'] in groups else [moving]
+    moving_layers = [moving]
+    if moving_id in groups:
+        moving_ids = set(members(doc, moving_id))
+        moving_layers = [v for v in layers if v.item['id'] in moving_ids]
     _, moving_top, _, moving_bottom = bounds(moving_layers, content=True)
     best = None
-    for key, subset in candidates.items():
-        b = bounds(subset)
-        _, target_top, _, target_bottom = bounds(subset, content=True)
+    for key, target in targets.items():
+        if target.locked:
+            continue
+        b = target.rect
         for axis, direction in ((0, 'row'), (1, 'down')):
             # 列中的单项允许左右组合成一行，join 会在原列位置嵌套新行。
             # 已有行的上下组合仍以整行为目标，避免拆散同一行。
-            if key in parents:
-                parent = groups[parents[key]]
-                if parent['direction'] == 'row' and axis == 1:
-                    continue
+            if axis == 1 and target.parent in groups and groups[target.parent]['direction'] == 'row':
+                continue
             cross = 1-axis
             cross_distance = min(abs(a[cross]-b[cross]), abs(a[cross+2]-b[cross+2]),
                                  abs((a[cross]+a[cross+2]-b[cross]-b[cross+2])/2))
             if direction == 'row':
-                cross_distance = min(cross_distance, abs((moving_top+moving_bottom-target_top-target_bottom)/2))
+                cross_distance = min(cross_distance, abs((moving_top+moving_bottom)/2 - target.ink_center_y))
             if cross_distance > threshold[cross]:
                 continue
             for before, distance in ((True, abs(a[axis+2]+gap-b[axis])),
@@ -302,21 +342,43 @@ def join(doc, moving_id, snap, scene, gap=.006):
         l, t, r, b = snap.rect
         ay = 0 if (t+b)/2 < scene.size[1]/3 else 1 if (t+b)/2 > scene.size[1]*2/3 else .5
         ids = set(members(doc, moving_id))
-        left, _, right, _ = bounds(v for v in scene.layers if v.item['id'] in ids)
+        moving_layers = [v for v in scene.layers if v.item['id'] in ids]
+        left, top, right, bottom = bounds(moving_layers)
+        gap_px = gap * min(scene.size)
         if snap.direction == 'row':
             # 以目标不动、相邻边吸附后的整排宽度选固定边，保留用户放置的位置。
-            extra = right - left + gap * min(scene.size)
+            extra = right - left + gap_px
             if snap.before:
                 l -= extra
             else:
                 r += extra
-            ax = _row_anchor_x(l, r, scene.size[0])
+            ax = row_anchor_x(l, r, scene.size[0])
             alignment = 'center'
+            target_ids = set(members(doc, target))
+            _, target_top, _, target_bottom = bounds((v for v in scene.layers if v.item['id'] in target_ids), content=True)
+            _, ink_top, _, ink_bottom = bounds(moving_layers, content=True)
+            shift = (target_top+target_bottom-ink_top-ink_bottom)/2
+            t, b = min(t, top+shift), max(b, bottom+shift)
         else:
-            # 新列沿用拖动时最接近的左边、中线或右边。
-            ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
-            distances = {'center': abs((left+right-l-r)/2), 'start': abs(left-l), 'end': abs(right-r)}
-            alignment = min(distances, key=distances.get)
+            alignments = {'center': .5, 'start': 0., 'end': 1.}
+            target_row = groups.get(target, {}).get('direction') == 'row'
+            moving_row = groups.get(moving_id, {}).get('direction') == 'row'
+            if snap.from_handle or (target_row and moving_row):
+                # 明确指向上下箭头时，以目标的固定边对齐，与从哪里抓起元素无关。
+                ax = groups[target]['anchor_x'] if target_row else row_anchor_x(l, r, scene.size[0])
+                alignment = min(alignments, key=lambda name: abs(alignments[name]-ax))
+            else:
+                ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
+                distances = {'center': abs((left+right-l-r)/2), 'start': abs(left-l), 'end': abs(right-r)}
+                alignment = min(distances, key=distances.get)
+            # 新列以目标原位扩展，松手前后的目标边与手柄一致。
+            extra_width = max(0., (right-left)-(r-l))
+            l -= extra_width * alignments[alignment]
+            r += extra_width * (1-alignments[alignment])
+            if snap.before:
+                t -= bottom-top+gap_px
+            else:
+                b += bottom-top+gap_px
         node = dict(id='layout-'+uuid.uuid4().hex, direction=snap.direction,
                     children=[moving_id, target] if snap.before else [target, moving_id],
                     gap=gap, align=alignment, x=(l+(r-l)*ax)/scene.size[0],
@@ -328,15 +390,15 @@ def join(doc, moving_id, snap, scene, gap=.006):
     return result
 
 
-def move_group(doc, key, scene, dx, dy):
-    """整组平移。横向摆放一排时，改用落点所在区的固定边并换算同一可见位置。"""
+def move_group(doc, key, scene, dx, dy, *, row_anchor=None):
+    """整排吸附到另一行时可指定共同固定边，自由横移时按落点区域选择。"""
     result = deepcopy(doc)
     groups, _ = indexes(result)
     node = groups[key]
     width, height = scene.size
     node['x'] += dx / width
     node['y'] += dy / height
-    if dx and node['direction'] == 'row':
+    if (dx or row_anchor is not None) and node['direction'] == 'row':
         ids = set(members(doc, key))
         visible = [layer for layer in scene.layers if layer.item['id'] in ids]
         if visible:
@@ -346,8 +408,11 @@ def move_group(doc, key, scene, dx, dy):
             if scene.layout_rect:
                 from .safe_area import clamp_start
                 # 安全区会限制落点，按画面里实际能到达的位置判区。
-                left = clamp_start(left, row_width, scene.layout_rect[0], scene.layout_rect[2])
-            ax = _row_anchor_x(left, left + row_width, width)
+                clamped = clamp_start(left, row_width, scene.layout_rect[0], scene.layout_rect[2])
+                if abs(clamped-left) > 1e-6:
+                    row_anchor = None
+                left = clamped
+            ax = row_anchor if row_anchor is not None else row_anchor_x(left, left + row_width, width)
             node.update(anchor_x=ax, x=(left + row_width*ax) / width)
     return result
 
@@ -364,7 +429,7 @@ def anchor_group(doc, key, anchor, scene):
     l, t, r, b = bounds(visible)
     ax, ay = anchor
     if ax is None:
-        ax = _row_anchor_x(l, r, scene.size[0])
+        ax = row_anchor_x(l, r, scene.size[0])
     node.update(anchor_x=ax, anchor_y=ay, x=(l+(r-l)*ax)/scene.size[0], y=(t+(b-t)*ay)/scene.size[1])
     return result
 

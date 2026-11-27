@@ -21,7 +21,7 @@
   "overlay_new_text_size": 48,
   "overlay_align_pinyin_to_name": true,
   "overlay_image_width_pct": 30,
-  "overlay_snap_distance": 6,
+  "overlay_snap_distance": 8,
   "overlay_layout_gap_pct": 0.6,
   "overlay_layout_snap_distance": 12,
   "overlay_rotation_step": 15,

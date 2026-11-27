@@ -127,6 +127,8 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 [overlay_panel.py](../birdstamp/gui/overlay_panel.py) 的共用列表、内容/位置/效果属性页及有界撤销历史同时用于模板管理和主窗口；[overlay_edit.py](../birdstamp/gui/overlay_edit.py) 通过既有 `EditModeController` 注册 `overlay` 模式，处理旋转几何命中、吸附和一次性手势提交。拖动使用缓存底图和局部图层，不读取元数据、解码源照片或写配置；切图清理场景，关闭/失焦取消未提交手势。A/B 编辑目标为 B，独立去抖动结果保持原行为。预览按叠加阶段逻辑成片尺寸映射，手柄仅为 UI；导出和 CLI 使用同一合成函数。`draw_images` 与已有 `draw_text` / `draw_banner` 分别控制输出类别，参与工作区和源帧缓存签名。回归见 [test_overlay_layers.py](../tests/test_overlay_layers.py) 与 [test_overlay_editor.py](../tests/test_overlay_editor.py)。
 
+画布用拖动开始时的目标几何定位四边停靠手柄，并用整排外框对齐不同宽度的横排。视口中的手柄、对齐线及命中检测集中在 [overlay_drag_guides.py](../birdstamp/gui/overlay_drag_guides.py)，嵌套组合与停靠后的排版由 [layout.py](../birdstamp/overlays/layout.py) 处理。照片、模板和拼图共用该手势。四个方向、边角命中与右对齐回归见 [test_overlay_dock_guides.py](../tests/test_overlay_dock_guides.py)。
+
 模板管理器修改叠加层参数时立即保存，预览通过 `_schedule_preview_refresh` 的 120 ms 单次定时器合并连续输入；等待期间清除旧命中场景，切换模板立即绘制最新模板，关闭及 Esc/确认退出提交待输入文字并取消定时器。[template_context.template_render_context](../birdstamp/gui/template_context.py) 在每次 `_refresh_preview` 内复用 provider 上下文（最多 16 项）和元数据查找表（最多 8 项），退出即清空。完整元数据与仅侧车元数据、同名字段的命名空间插入顺序保持独立，下一帧沿用完整读取与 XMP 优先级规则；不跨帧缓存照片数据。此改动属于 GUI 调度，不增加 CLI 参数。回归见 [test_template_preview_performance.py](../tests/test_template_preview_performance.py)。
 
 主窗口的 [EditorWorkspaceSplitter](../birdstamp/gui/editor_workspace_layout.py) 承载照片树、可伸缩预览和右侧参数栏。模板照片与拼图各自的 [OverlayEditorDock](../birdstamp/gui/overlay_editor_dock.py) 在右栏替换参数页，可浮动、重新停靠、Esc 关闭。关闭和切换模式先提交待输入文字，保留所选层及撤销历史。照片列表的 [PhotoListToolBar](../birdstamp/gui/editor_photo_toolbar.py) 将导入、列表、显示和数据库操作显示为带提示的图标，随栏宽换行。照片工作区与本机栏宽分别保存。参见[工作区设计](../../docs/ui-design/birdstamp-workspace.md)。

@@ -238,7 +238,8 @@ class OverlayPanel(QWidget):
         for key,label in [('banner_gradient_top_opacity_pct','顶部不透明度 %'),
                           ('banner_gradient_bottom_opacity_pct','底部不透明度 %'),('banner_gradient_height_pct','自动背景高度 %')]:
             self._percent(key,label,10 if key=='banner_gradient_height_pct' else 0,100,kinds=('background',))
-        hint=QLabel('拖到相邻边缘自动组成行 / 列；文字变化时自动排开。\n⌘/Ctrl 拖动整组 · Alt 拖出组合且关闭吸附\n角手柄缩放 · Shift 旋转吸附 · 空格平移 · Esc 取消')
+        hint=QLabel('拖近元素，指向四边箭头停靠。\n拖「移动整排」对齐两排，粉色线标出共同边。\n'
+                    '⌘/Ctrl 拖动整组 · Alt 自由拖动 · Esc 取消\n角手柄缩放 · Shift 旋转吸附 · 空格平移')
         hint.setWordWrap(True); layout.addWidget(hint)
         self._organize_properties()
         self._build_layout_controls()

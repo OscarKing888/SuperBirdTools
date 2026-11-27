@@ -492,7 +492,7 @@ BADGE_DEFAULTS = normalize_badge(_load_builtin_editor_options_raw().get("overlay
 OVERLAY_NEW_TEXT_SIZE = _bounded_preview_option("overlay_new_text_size", 48, 8, 300)
 OVERLAY_ALIGN_PINYIN_TO_NAME = _overlay_flag(_load_builtin_editor_options_raw().get("overlay_align_pinyin_to_name"))
 OVERLAY_IMAGE_WIDTH_PCT = _bounded_preview_option("overlay_image_width_pct", 30, 1, 100)
-OVERLAY_SNAP_DISTANCE = _bounded_preview_option("overlay_snap_distance", 6, 0, 30)
+OVERLAY_SNAP_DISTANCE = _bounded_preview_option("overlay_snap_distance", 8, 0, 30)
 OVERLAY_ROTATION_STEP = _bounded_preview_option("overlay_rotation_step", 15, 1, 90)
 OVERLAY_PREVIEW_MAX_EDGE = _bounded_preview_option("overlay_preview_max_edge", 1600, 400, 4096)
 
