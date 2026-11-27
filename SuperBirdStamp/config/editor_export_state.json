@@ -1,9 +1,9 @@
 {
   "last_image_output_dir": "/Volumes/HP2T/_鸟录/三宝鸟/gif",
-  "last_video_output_dir": "/Users/oscar/Pictures/gif/untitled folder 4",
-  "last_batch_output_dir": "/Volumes/HP2T/_鸟录/三宝鸟/gif",
+  "last_video_output_dir": "/Volumes/HP2T/_鸟录/三宝鸟/gif3",
+  "last_batch_output_dir": "/Volumes/HP2T/_鸟录/三宝鸟/gif3",
   "image_output_format": "png",
-  "gif_fps": 10.0,
+  "gif_fps": 30.0,
   "gif_loop": 0,
   "gif_keep_frame_images": true,
   "gif_scale_factors": [
@@ -12,7 +12,7 @@
   "last_workspace_dir": "/private/var/folders/p2/2rvq_nqj6j16q26hpn77y9200000gn/T/tmp_8tjc_xn",
   "uniform_auto_crop": false,
   "auto_crop_stabilization": 100,
-  "selected_export_stage_id": "export_png",
+  "selected_export_stage_id": "export_video",
   "pipeline_stage_order": [
     "template_crop",
     "resize_limit",
@@ -21,12 +21,14 @@
   ],
   "pipeline_stage_enabled": {
     "template_crop": true,
-    "resize_limit": true,
-    "template_overlay": false,
-    "focus_overlay": true
+    "resize_limit": false,
+    "template_overlay": true,
+    "focus_overlay": false
   },
   "stage_template_crop_enabled": true,
-  "stage_resize_limit_enabled": true,
-  "stage_template_overlay_enabled": false,
-  "stage_focus_overlay_enabled": true
+  "stage_resize_limit_enabled": false,
+  "stage_template_overlay_enabled": true,
+  "stage_focus_overlay_enabled": false,
+  "gif_wechat_sticker": true,
+  "gif_repeat_fps": []
 }

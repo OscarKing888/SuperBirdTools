@@ -1,2548 +1,42 @@
 {
   "report_databases": [],
-  "photos": [
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03752_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03752_ExHiRes.TIF"
-      },
-      "sequence": 1,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03753_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03753_ExHiRes.TIF"
-      },
-      "sequence": 2,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03754_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03754_ExHiRes.TIF"
-      },
-      "sequence": 3,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03755_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03755_ExHiRes.TIF"
-      },
-      "sequence": 4,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03756_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03756_ExHiRes.TIF"
-      },
-      "sequence": 5,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03757_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03757_ExHiRes.TIF"
-      },
-      "sequence": 6,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03758_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03758_ExHiRes.TIF"
-      },
-      "sequence": 7,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03759_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03759_ExHiRes.TIF"
-      },
-      "sequence": 8,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03760_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03760_ExHiRes.TIF"
-      },
-      "sequence": 9,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03761_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03761_ExHiRes.TIF"
-      },
-      "sequence": 10,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03762_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03762_ExHiRes.TIF"
-      },
-      "sequence": 11,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF"
-      },
-      "sequence": 12,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03764_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03764_ExHiRes.TIF"
-      },
-      "sequence": 13,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03765_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03765_ExHiRes.TIF"
-      },
-      "sequence": 14,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03766_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03766_ExHiRes.TIF"
-      },
-      "sequence": 15,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03767_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03767_ExHiRes.TIF"
-      },
-      "sequence": 16,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03768_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03768_ExHiRes.TIF"
-      },
-      "sequence": 17,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03769_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03769_ExHiRes.TIF"
-      },
-      "sequence": 18,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03770_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03770_ExHiRes.TIF"
-      },
-      "sequence": 19,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03771_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03771_ExHiRes.TIF"
-      },
-      "sequence": 20,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03772_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03772_ExHiRes.TIF"
-      },
-      "sequence": 21,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03773_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03773_ExHiRes.TIF"
-      },
-      "sequence": 22,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03774_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03774_ExHiRes.TIF"
-      },
-      "sequence": 23,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03775_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03775_ExHiRes.TIF"
-      },
-      "sequence": 24,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03776_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03776_ExHiRes.TIF"
-      },
-      "sequence": 25,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03777_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03777_ExHiRes.TIF"
-      },
-      "sequence": 26,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03778_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03778_ExHiRes.TIF"
-      },
-      "sequence": 27,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03779_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03779_ExHiRes.TIF"
-      },
-      "sequence": 28,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03780_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03780_ExHiRes.TIF"
-      },
-      "sequence": 29,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03781_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03781_ExHiRes.TIF"
-      },
-      "sequence": 30,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03782_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03782_ExHiRes.TIF"
-      },
-      "sequence": 31,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03783_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03783_ExHiRes.TIF"
-      },
-      "sequence": 32,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03784_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03784_ExHiRes.TIF"
-      },
-      "sequence": 33,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03785_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03785_ExHiRes.TIF"
-      },
-      "sequence": 34,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03786_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03786_ExHiRes.TIF"
-      },
-      "sequence": 35,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03787_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03787_ExHiRes.TIF"
-      },
-      "sequence": 36,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03788_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03788_ExHiRes.TIF"
-      },
-      "sequence": 37,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03789_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03789_ExHiRes.TIF"
-      },
-      "sequence": 38,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03790_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03790_ExHiRes.TIF"
-      },
-      "sequence": 39,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03791_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03791_ExHiRes.TIF"
-      },
-      "sequence": 40,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    },
-    {
-      "path": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03792_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03792_ExHiRes.TIF"
-      },
-      "sequence": 41,
-      "render_settings": {
-        "template_name": "鸟体中心-GIF",
-        "template_payload": {
-          "name": "鸟体中心-GIF",
-          "ratio": 1.0,
-          "banner_color": "#ffffff",
-          "draw_banner_background": false,
-          "banner_background_style": "gradient_bottom",
-          "banner_gradient_height_pct": 25.0,
-          "banner_gradient_top_color": "#000000",
-          "banner_gradient_top_opacity_pct": 0.0,
-          "banner_gradient_bottom_color": "#000000",
-          "banner_gradient_bottom_opacity_pct": 80.0,
-          "center_mode": "bird",
-          "auto_crop_by_bird": true,
-          "max_long_edge": 0,
-          "crop_padding_top": 64,
-          "crop_padding_bottom": 64,
-          "crop_padding_left": 64,
-          "crop_padding_right": 64,
-          "crop_padding_fill": "#000000",
-          "fields": [
-            {
-              "name": "鸟种中文名 (bird_species_cn)",
-              "tag": "EXIF:Model",
-              "fallback": "",
-              "data_source": "auto",
-              "report_field": "",
-              "text_source": {
-                "type": "auto",
-                "key": "bird_species_cn"
-              },
-              "align_horizontal": "left",
-              "align_vertical": "bottom",
-              "x_offset_pct": 0.0,
-              "y_offset_pct": -2.0,
-              "color": "#ff9300",
-              "font_size": 64,
-              "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "style": "bold"
-            }
-          ]
-        },
-        "ratio": 1.0,
-        "center_mode": "image",
-        "crop_padding_top": 768,
-        "crop_padding_bottom": 768,
-        "crop_padding_left": 768,
-        "crop_padding_right": 768,
-        "crop_padding_fill": "#000000",
-        "crop_box": null,
-        "custom_center_x": null,
-        "custom_center_y": null
-      }
-    }
-  ],
+  "photos": [],
   "selection": {
-    "current_photo": {
-      "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF",
-      "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF"
-    },
-    "selected_photos": [
-      {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/吃金龟子/DSC03763_ExHiRes.TIF"
-      }
-    ],
-    "sort_column": 1,
+    "current_photo": null,
+    "selected_photos": [],
+    "sort_column": 0,
     "sort_order": "asc"
   },
   "editor_state": {
+    "photo_start_number": 1,
     "current_render_settings": {
-      "template_name": "鸟体中心-GIF",
+      "template_name": "default_竖版",
       "template_payload": {
-        "name": "鸟体中心-GIF",
-        "ratio": 1.0,
+        "name": "default_竖版",
+        "ratio": 0.5625,
         "banner_color": "#ffffff",
-        "draw_banner_background": false,
+        "draw_banner_background": true,
         "banner_background_style": "gradient_bottom",
         "banner_gradient_height_pct": 25.0,
         "banner_gradient_top_color": "#000000",
         "banner_gradient_top_opacity_pct": 0.0,
         "banner_gradient_bottom_color": "#000000",
-        "banner_gradient_bottom_opacity_pct": 80.0,
+        "banner_gradient_bottom_opacity_pct": 83.0,
         "center_mode": "bird",
         "auto_crop_by_bird": true,
         "max_long_edge": 0,
-        "crop_padding_top": 64,
-        "crop_padding_bottom": 64,
-        "crop_padding_left": 64,
-        "crop_padding_right": 64,
-        "crop_padding_fill": "#000000",
+        "crop_padding_top": 0,
+        "crop_padding_bottom": -655,
+        "crop_padding_left": 256,
+        "crop_padding_right": 256,
+        "crop_padding_fill": "#111111",
+        "crop_box": null,
+        "custom_center_x": 0.5,
+        "custom_center_y": 0.5,
         "fields": [
           {
-            "name": "鸟种中文名 (bird_species_cn)",
-            "tag": "EXIF:Model",
+            "name": "Auto — bird_species_cn  —  鸟种中文名",
+            "tag": "bird",
             "fallback": "",
             "data_source": "auto",
             "report_field": "",
@@ -2552,43 +46,131 @@
             },
             "align_horizontal": "left",
             "align_vertical": "bottom",
-            "x_offset_pct": 0.0,
-            "y_offset_pct": -2.0,
-            "color": "#ff9300",
-            "font_size": 64,
+            "x_offset_pct": 1.5,
+            "y_offset_pct": -7.0,
+            "color": "#FF9C45",
+            "font_size": 72,
             "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
-            "style": "bold"
+            "style": "normal",
+            "stroke_enabled": false,
+            "stroke_color": "#000000",
+            "stroke_width": 2.0,
+            "shadow_enabled": false,
+            "shadow_color": "#000000",
+            "shadow_opacity": 70.0,
+            "shadow_offset_x": 3.0,
+            "shadow_offset_y": 3.0,
+            "shadow_blur": 3.0
+          },
+          {
+            "name": "ReportDB — bird_species_en  —  鸟种英文名",
+            "tag": "EXIF:Model",
+            "fallback": "",
+            "data_source": "auto",
+            "report_field": "",
+            "text_source": {
+              "type": "auto",
+              "key": "bird_species_en"
+            },
+            "align_horizontal": "left",
+            "align_vertical": "bottom",
+            "x_offset_pct": 1.5,
+            "y_offset_pct": -4.0,
+            "color": "#F5F5F0",
+            "font_size": 30,
+            "font_type": "auto",
+            "style": "bold",
+            "stroke_enabled": false,
+            "stroke_color": "#000000",
+            "stroke_width": 2.0,
+            "shadow_enabled": false,
+            "shadow_color": "#000000",
+            "shadow_opacity": 70.0,
+            "shadow_offset_x": 3.0,
+            "shadow_offset_y": 3.0,
+            "shadow_blur": 3.0
+          },
+          {
+            "name": "FromFile — {capture_text}  —  拍摄日期时间",
+            "tag": "EXIF:LensModel",
+            "fallback": "",
+            "data_source": "auto",
+            "report_field": "",
+            "text_source": {
+              "type": "auto",
+              "key": "{capture_text}"
+            },
+            "align_horizontal": "left",
+            "align_vertical": "bottom",
+            "x_offset_pct": 1.5,
+            "y_offset_pct": -1.0,
+            "color": "#FFF8E7",
+            "font_size": 20,
+            "font_type": "auto",
+            "style": "normal",
+            "stroke_enabled": false,
+            "stroke_color": "#000000",
+            "stroke_width": 2.0,
+            "shadow_enabled": false,
+            "shadow_color": "#000000",
+            "shadow_opacity": 70.0,
+            "shadow_offset_x": 3.0,
+            "shadow_offset_y": 3.0,
+            "shadow_blur": 3.0
           }
         ]
       },
+      "overlay_override": null,
       "draw_banner": true,
       "draw_text": true,
+      "draw_images": true,
+      "text_scale": 1.0,
       "draw_focus": false,
       "stage_template_crop_enabled": true,
-      "stage_resize_limit_enabled": true,
-      "stage_template_overlay_enabled": false,
-      "stage_focus_overlay_enabled": true,
+      "stage_resize_limit_enabled": false,
+      "stage_template_overlay_enabled": true,
+      "stage_focus_overlay_enabled": false,
       "pipeline_stage_order": [
         "template_crop",
         "resize_limit",
         "template_overlay",
         "focus_overlay"
       ],
-      "selected_export_stage_id": "export_png",
-      "uniform_auto_crop": false,
-      "auto_crop_stabilization": 100,
-      "ratio": 1.0,
-      "center_mode": "image",
+      "selected_export_stage_id": "export_video",
+      "ratio": 0.5625,
+      "center_mode": "bird",
       "max_long_edge": 0,
-      "crop_padding_top": 768,
-      "crop_padding_bottom": 768,
-      "crop_padding_left": 768,
-      "crop_padding_right": 768,
-      "crop_padding_fill": "#000000",
+      "crop_padding_top": 0,
+      "crop_padding_bottom": -655,
+      "crop_padding_left": 256,
+      "crop_padding_right": 256,
+      "crop_padding_fill": "#111111",
       "crop_box": null,
       "custom_center_x": null,
       "custom_center_y": null,
-      "dejitter_strategy": "median",
+      "dejitter_recognition_method": "reference_region",
+      "dejitter_subject_mode": "lock",
+      "dejitter_subject_window": 5,
+      "dejitter_subject_version": 1,
+      "dejitter_follow_bird": false,
+      "dejitter_follow_window": 9,
+      "dejitter_region_recommendation": {
+        "version": 1,
+        "target": null,
+        "part": "auto",
+        "auto_regions": [],
+        "local_analysis": false,
+        "experimental": false,
+        "model": "",
+        "resolved_part": ""
+      },
+      "dejitter_reference_strength": 100,
+      "dejitter_alignment_mode": "translation",
+      "dejitter_match_mode": "auto",
+      "dejitter_match_rotation_deg": 2.0,
+      "dejitter_match_tolerance_pct": 0.3,
+      "dejitter_pad_to_union": false,
+      "dejitter_strategy": "none",
       "dejitter_reference_enabled": false,
       "dejitter_reference_regions": [],
       "dejitter_reference_source": null
@@ -2596,6 +178,7 @@
     "global_export_settings": {
       "draw_banner": true,
       "draw_text": true,
+      "draw_images": true,
       "draw_focus": false,
       "pipeline_stage_order": [
         "template_crop",
@@ -2605,21 +188,45 @@
       ],
       "pipeline_stage_enabled": {
         "template_crop": true,
-        "resize_limit": true,
-        "template_overlay": false,
-        "focus_overlay": true
+        "resize_limit": false,
+        "template_overlay": true,
+        "focus_overlay": false
       },
       "stage_template_crop_enabled": true,
-      "stage_resize_limit_enabled": true,
-      "stage_template_overlay_enabled": false,
-      "stage_focus_overlay_enabled": true,
+      "stage_resize_limit_enabled": false,
+      "stage_template_overlay_enabled": true,
+      "stage_focus_overlay_enabled": false,
       "max_long_edge": 0,
-      "uniform_auto_crop": false,
-      "auto_crop_stabilization": 100
+      "dejitter_recognition_method": "reference_region",
+      "dejitter_subject_mode": "lock",
+      "dejitter_subject_window": 5,
+      "dejitter_subject_version": 1,
+      "dejitter_follow_bird": false,
+      "dejitter_follow_window": 9,
+      "dejitter_region_recommendation": {
+        "version": 1,
+        "target": null,
+        "part": "auto",
+        "auto_regions": [],
+        "local_analysis": false,
+        "experimental": false,
+        "model": "",
+        "resolved_part": ""
+      },
+      "dejitter_reference_strength": 100,
+      "dejitter_alignment_mode": "translation",
+      "dejitter_match_mode": "auto",
+      "dejitter_match_rotation_deg": 2.0,
+      "dejitter_match_tolerance_pct": 0.3,
+      "dejitter_pad_to_union": false,
+      "dejitter_strategy": "none",
+      "dejitter_reference_enabled": false,
+      "dejitter_reference_regions": [],
+      "dejitter_reference_source": null
     },
     "image_export": {
       "output_format": "png",
-      "selected_export_stage_id": "export_png",
+      "selected_export_stage_id": "export_video",
       "pipeline_stage_order": [
         "template_crop",
         "resize_limit",
@@ -2628,35 +235,33 @@
       ],
       "pipeline_stage_enabled": {
         "template_crop": true,
-        "resize_limit": true,
-        "template_overlay": false,
-        "focus_overlay": true
+        "resize_limit": false,
+        "template_overlay": true,
+        "focus_overlay": false
       },
-      "gif_fps": 10.0,
+      "gif_fps": 30.0,
+      "gif_repeat_fps": [],
       "gif_loop": 0,
       "gif_keep_frame_images": true,
       "gif_scale_factors": [
         0.5
       ],
-      "last_image_output_dir": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/gif",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/gif"
-      },
-      "last_batch_output_dir": {
-        "absolute_path": "/Volumes/HP2T/_鸟录/三宝鸟/gif",
-        "relative_path": "../../../../../../../Volumes/HP2T/_鸟录/三宝鸟/gif"
-      }
+      "gif_wechat_sticker": true,
+      "last_image_output_dir": null,
+      "last_batch_output_dir": null
     },
     "video_export": {
       "container": "mp4",
       "codec": "h264",
       "fps_text": "30",
+      "repeat_fps": [],
       "frame_size_mode": "preset",
       "frame_size_width": 4680,
       "frame_size_height": 2160,
       "orientation": "landscape",
       "custom_width": 4680,
       "custom_height": 2160,
+      "show_safe_frame": true,
       "preset": "slow",
       "crf": 20,
       "preserve_temp_files": true,
@@ -2664,16 +269,39 @@
     },
     "preview": {
       "show_crop_effect": true,
-      "edit_mode": "none",
+      "edit_mode": "reference_region",
       "crop_effect_alpha": 160,
       "show_focus_box": true,
+      "auto_focus_center": false,
       "show_bird_box": true,
-      "composition_grid_mode": "thirds",
+      "composition_grid_mode": "none",
       "composition_grid_line_width": 1,
-      "preview_scale_percent": 59.521484375
-    }
+      "preview_scale_percent": 31.944444444444443,
+      "a_overlays": {
+        "show_focus_box": true,
+        "show_bird_box": true,
+        "composition_grid_mode": "none",
+        "composition_grid_line_width": 1,
+        "show_crop_effect": true,
+        "crop_effect_alpha": 160
+      }
+    },
+    "sequence_preview": {
+      "input_key": null,
+      "active": false,
+      "view": "edit",
+      "show_intersection": true,
+      "export_intersection": false,
+      "auto_region_count": 9,
+      "subject_debug": false,
+      "open_export_workspace": false,
+      "hud_collapsed": false,
+      "matching_expanded": false
+    },
+    "dejitter_manual_matches": [],
+    "dejitter_relay_anchors": []
   },
   "app": "SuperBirdStamp",
   "workspace_version": 1,
-  "saved_at": "2026-06-14T20:44:33.905281+08:00"
+  "saved_at": "2026-10-07T20:29:00.623741+08:00"
 }

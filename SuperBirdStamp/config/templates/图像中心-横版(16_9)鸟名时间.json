@@ -1,0 +1,79 @@
+{
+  "name": "图像中心-横版(16_9)鸟名时间",
+  "ratio": 1.7777777778,
+  "banner_color": "#ffffff",
+  "draw_banner_background": true,
+  "banner_background_style": "gradient_bottom",
+  "banner_gradient_height_pct": 25.0,
+  "banner_gradient_top_color": "#000000",
+  "banner_gradient_top_opacity_pct": 0.0,
+  "banner_gradient_bottom_color": "#000000",
+  "banner_gradient_bottom_opacity_pct": 80.0,
+  "center_mode": "image",
+  "auto_crop_by_bird": true,
+  "max_long_edge": 0,
+  "crop_padding_top": 128,
+  "crop_padding_bottom": 128,
+  "crop_padding_left": 1,
+  "crop_padding_right": 0,
+  "crop_padding_fill": "#000000",
+  "fields": [
+    {
+      "name": "Auto — bird_species_cn  —  鸟种中文名",
+      "tag": "XMP-dc:Title",
+      "fallback": "",
+      "data_source": "auto",
+      "report_field": "",
+      "text_source": {
+        "type": "auto",
+        "key": "bird_species_cn"
+      },
+      "align_horizontal": "left",
+      "align_vertical": "bottom",
+      "x_offset_pct": 1.0,
+      "y_offset_pct": -10.0,
+      "color": "#FF9C45",
+      "font_size": 72,
+      "font_type": "/System/Library/Fonts/Supplemental/Songti.ttc",
+      "style": "normal"
+    },
+    {
+      "name": "慧眼选鸟:拍摄时间 (date_time_original)",
+      "tag": "settings_text",
+      "fallback": "",
+      "data_source": "report_db",
+      "report_field": "date_time_original",
+      "text_source": {
+        "type": "report_db",
+        "key": "date_time_original"
+      },
+      "align_horizontal": "left",
+      "align_vertical": "bottom",
+      "x_offset_pct": 1.0,
+      "y_offset_pct": -2.0,
+      "color": "#FFF8E7",
+      "font_size": 32,
+      "font_type": "auto",
+      "style": "normal"
+    },
+    {
+      "name": "慧眼选鸟:鸟种英文名 (bird_species_en)",
+      "tag": "EXIF:Model",
+      "fallback": "",
+      "data_source": "report_db",
+      "report_field": "bird_species_en",
+      "text_source": {
+        "type": "report_db",
+        "key": "bird_species_en"
+      },
+      "align_horizontal": "left",
+      "align_vertical": "bottom",
+      "x_offset_pct": 1.0,
+      "y_offset_pct": -6.0,
+      "color": "#FFFFFF",
+      "font_size": 32,
+      "font_type": "auto",
+      "style": "normal"
+    }
+  ]
+}
