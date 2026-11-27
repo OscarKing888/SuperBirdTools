@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 from PIL import ImageFont
@@ -68,16 +69,52 @@ def _bitmap_sizes(path: Path, index: int, modified_ns: int) -> tuple[int, ...]:
     return ()
 
 
+def _face_at_size(path: Path, size: int, index: int) -> ImageFont.FreeTypeFont:
+    # FreeType 可成功打开只有 Microsoft Symbol 映射的字体，却将所有字符画成缺字方框。
+    for encoding in ("unic", "symb"):
+        try:
+            return ImageFont.FreeTypeFont(str(path), size=size, index=index, encoding=encoding)
+        except OSError:
+            continue
+    return ImageFont.FreeTypeFont(str(path), size=size, index=index)
+
+
+@lru_cache(maxsize=4)
+def _unhinted_face(path: Path, index: int, modified_ns: int) -> bytes:
+    """保留原字面轮廓，在内存副本上移除 FreeType 无法执行的 TrueType 指令。"""
+    from fontTools.ttLib import TTFont
+
+    with TTFont(path, fontNumber=index, recalcBBoxes=False, recalcTimestamp=False) as face:
+        face["glyf"].removeHinting()
+        for tag in ("fpgm", "prep", "cvt "):
+            if tag in face:
+                del face[tag]
+        stream = BytesIO()
+        face.save(stream)
+        return stream.getvalue()
+
+
 def open_font_face(path: Path, size: int, index: int) -> ImageFont.FreeTypeFont:
     try:
-        return ImageFont.FreeTypeFont(str(path), size=size, index=index)
+        font = _face_at_size(path, size, index)
     except OSError:
         # 对非原生字号 FreeType 会报错。取最接近的原生字号以保留选定的位图字面。
         sizes = _bitmap_sizes(path, index, path.stat().st_mtime_ns)
         if not sizes:
             raise
         nearest = min(sizes, key=lambda px: abs(px - size))
-        return ImageFont.FreeTypeFont(str(path), size=nearest, index=index)
+        font = _face_at_size(path, nearest, index)
+    try:
+        # 某些旧字面的指令在第一次度量时才报错，例如系统 Courier Oblique。
+        font.getbbox(" ")
+    except OSError as error:
+        try:
+            data = _unhinted_face(path, index, path.stat().st_mtime_ns)
+            font = ImageFont.FreeTypeFont(BytesIO(data), size=font.size, encoding=font.encoding)
+            font.getbbox(" ")
+        except Exception:
+            raise error
+    return font
 
 
 def _macos_font_paths() -> Iterator[Path]:

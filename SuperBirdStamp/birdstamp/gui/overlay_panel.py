@@ -195,7 +195,7 @@ class OverlayPanel(QWidget):
         self.metadata.lineEdit().editingFinished.connect(self._metadata_typed)
         self._row('text_source','字段/占位符',self.metadata,('text','badge'))
         self._spin('font_size','基础字号',8,300,kinds=('text','badge'))
-        self.font = FontPicker()
+        self.font = FontPicker(preview_text=self._font_preview_text)
         self.font.activated.connect(lambda i:self.edit('font_type',self.font.itemData(i)))
         self._row('font_type','字体',self.font,('text','badge'))
         self._combo('style','样式',[('常规','normal'),('粗体','bold'),('斜体','italic'),('粗斜体','bold_italic')],kinds=('text','badge'))
@@ -435,6 +435,9 @@ class OverlayPanel(QWidget):
         self._text_timer.stop()
         self.context=str(context); self.doc=doc; self.following=following
         self._refresh()
+
+    def _font_preview_text(self):
+        return self.text.toPlainText() if self.widgets['text_mode'].currentData() == 'literal' else ''
 
     def flush_text(self):
         if self._text_timer.isActive():
