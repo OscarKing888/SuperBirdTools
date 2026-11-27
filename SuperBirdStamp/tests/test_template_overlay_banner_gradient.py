@@ -8,6 +8,16 @@ from birdstamp.gui.editor_template import (
     render_template_overlay,
 )
 from birdstamp.gui.template_context import PhotoInfo, build_template_context_provider
+from birdstamp.overlays.model import document
+
+
+def _legacy_template(name):
+    """为 fields / Banner 兼容路径提供固定输入，内置默认模板可独立更新。"""
+    return normalize_template_payload({
+        "fields": [{"tag": "EXIF:Model"}],
+        "banner_color": "#000000",
+        "banner_background_style": "gradient_bottom",
+    }, fallback_name=name)
 
 
 def test_default_template_draws_bottom_gradient_banner() -> None:
@@ -31,11 +41,13 @@ def test_default_template_draws_bottom_gradient_banner() -> None:
         metadata_context=metadata_context,
         template_payload=payload,
         draw_text=False,
+        draw_images=False,
     )
 
+    background = next(item for item in document(payload)["overlays"] if item["type"] == "background")
     gradient_height = max(
         1,
-        int(round(image.height * float(payload["banner_gradient_height_pct"]) / 100.0)),
+        int(round(image.height * float(background["banner_gradient_height_pct"]) / 100.0)),
     )
     gradient_top = image.height - gradient_height
     top_sample = rendered.getpixel((image.width // 2, max(0, gradient_top - 10)))
@@ -53,7 +65,7 @@ def test_default_template_draws_bottom_gradient_banner() -> None:
 
 def test_render_template_overlay_honors_draw_text_false() -> None:
     image = Image.new("RGB", (640, 360), color="#FFFFFF")
-    payload = default_template_payload(name="default")
+    payload = _legacy_template("default")
     payload["draw_banner_background"] = False
     for field in payload.get("fields", []):
         field["color"] = "#000000"
@@ -78,7 +90,7 @@ def test_template_field_text_falls_back_to_provider_caption_when_empty() -> None
 
 
 def test_template_payload_allows_explicit_empty_fields() -> None:
-    payload = default_template_payload(name="empty-fields")
+    payload = _legacy_template("empty-fields")
     payload["fields"] = []
 
     normalized = normalize_template_payload(payload, fallback_name="empty-fields")
@@ -87,7 +99,7 @@ def test_template_payload_allows_explicit_empty_fields() -> None:
 
 
 def _overlay_payload(style: str, banner_color: str, text_style: str = "bold_italic") -> dict:
-    payload = normalize_template_payload(default_template_payload(name="equivalence"), fallback_name="equivalence")
+    payload = _legacy_template("equivalence")
     payload["banner_background_style"] = style
     payload["draw_banner_background"] = True
     payload["banner_color"] = banner_color
@@ -147,10 +159,8 @@ def test_rgb_layer_composite_matches_alpha_composite_with_clipping() -> None:
 @pytest.mark.parametrize("text_state", ["absent", "empty", "disabled"])
 @pytest.mark.parametrize("draw_banner", [False, True])
 def test_bottom_gradient_does_not_require_text(scene, text_state, draw_banner):
-    from birdstamp.overlays.model import document
-
     image = Image.new("RGB", (320, 200), "white")
-    payload = default_template_payload(name="background-only")
+    payload = _legacy_template("background-only")
     payload.update(banner_gradient_height_pct=50, banner_gradient_bottom_opacity_pct=100,
                    banner_gradient_top_opacity_pct=0, banner_gradient_top_color="#000000",
                    banner_gradient_bottom_color="#000000")
@@ -172,9 +182,7 @@ def test_bottom_gradient_does_not_require_text(scene, text_state, draw_banner):
 
 @pytest.mark.parametrize("style", ["solid", "gradient_bottom"])
 def test_scene_background_with_hidden_text(style):
-    from birdstamp.overlays.model import document
-
-    payload = default_template_payload(name="hidden-text")
+    payload = _legacy_template("hidden-text")
     payload["banner_background_style"] = style
     payload = document(payload)
     for item in payload["overlays"]:
@@ -190,13 +198,12 @@ def test_scene_background_with_hidden_text(style):
 
 def test_gradient_only_preview_respects_safe_area(monkeypatch):
     from birdstamp.overlays import safe_area_options
-    from birdstamp.overlays.model import document
 
     monkeypatch.setattr(safe_area_options, "current_options", lambda: {
         "labels": {"off": "关闭", "test": "测试"},
         "presets": {"test": {"portrait": (.1, .1, .1, .1), "landscape": (.1, .1, .1, .1)}},
     })
-    payload = default_template_payload(name="safe-background")
+    payload = _legacy_template("safe-background")
     payload["fields"] = []
     payload["banner_gradient_height_pct"] = 50
     image = Image.new("RGB", (320, 200), "white")

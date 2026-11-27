@@ -25,7 +25,7 @@ def overlay_doc(tmp_path):
 
 
 def test_new_normalization_roundtrip_and_legacy_unchanged(tmp_path,overlay_doc):
-    legacy=template.default_template_payload()
+    legacy=template.normalize_template_payload(dict(ratio='no_crop', fields=[{'tag': 'EXIF:Model'}]), 'legacy')
     source=Image.new('RGB',(800,450),'#657080')
     original=template.render_template_overlay(source,raw_metadata={},metadata_context={},template_payload=legacy)
     normalized=template.normalize_template_payload(legacy,'default')
@@ -162,7 +162,7 @@ def test_instance_snapshot_wins_over_template_reload(tmp_path,overlay_doc):
     for resolve in (lambda:_resolve_template_payload_for_render(settings,renderer.template_paths),
                     lambda:renderer._resolve_template_payload_for_render(settings)):
         assert resolve()['overlays']==document(overlay_doc)['overlays']
-    updated=template.default_template_payload(); updated['fields'][0]['font_size']=100
+    updated=dict(fields=[dict(tag='EXIF:Model', font_size=100)])
     template.save_template_payload(path,updated)
     assert renderer._resolve_template_payload_for_render(settings)['overlays']==document(overlay_doc)['overlays']
     settings['overlay_override']=None
