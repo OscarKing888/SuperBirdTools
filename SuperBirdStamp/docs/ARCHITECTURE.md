@@ -141,7 +141,9 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 “字段/占位符”、Overlay 字体和旧模板字段/字体选择器统一复用共享 [app_common/filterable_combo.py](../../app_common/filterable_combo.py) 的 `FilterableComboBox`；BirdStamp 原模块仅保留兼容导入。顶部搜索条按中文显示名、字段名及来源进行不区分大小写的多词过滤，支持清除、方向键、回车选择和 Esc 取消。搜索不修改叠加层，明确选择才提交可撤销的字段变化，手动输入自定义占位符仍可用。过滤弹窗使用可获得原生键盘焦点的无边框工具窗口，避免 macOS 上仅 `focusWidget` 改变、`QWindow.focusObject` 仍落在原组合框的问题；组件统一处理窗口失活、外部点击、Esc、父控件隐藏和延迟销毁，弹窗位置限制在所在屏幕内。纯 UI 行为不新增 CLI 参数。共用组件回归见 [test_filterable_combo.py](../../app_common/tests/test_filterable_combo.py)，模板集成回归见 [test_overlay_field_search.py](../tests/test_overlay_field_search.py)。
 
-文字、徽章及旧模板字段共用 [FontPicker](../birdstamp/gui/font_picker.py)。字体框首次显示时启动应用持有的后台扫描，多个面板复用目录，系统字体库变化时合并刷新请求，退出时中断并等待线程结束。共享过滤弹窗直接查看源模型，目录到达后沿用当前搜索和选中值，选择才提交编辑。[font_catalog.py](../birdstamp/render/font_catalog.py) 合并系统/个人字体目录、macOS CoreText 注册文件及 Windows 用户/机器注册表，读取中英文名称并验证 Pillow 能绘制的各个字面。原路径表示集合第 0 面，其余以 `font-face:<索引>:<路径>` 保存在原有 `font_type` 字段。预览、图片/GIF/视频和 CLI 沿用同一字体加载入口，固定字号位图取最近的原生字号。缓存版本 20 重绘过去可能使用回退字体的源帧。回归见 [test_font_picker.py](../tests/test_font_picker.py)。
+文字、徽章及旧模板字段共用 [FontPicker](../birdstamp/gui/font_picker.py)。字体框首次显示时启动应用持有的后台扫描，多个面板复用目录，系统字体库变化时合并刷新请求，退出时中断并等待线程结束。共享过滤弹窗直接查看源模型，目录到达后沿用当前搜索和选中值，选择才提交编辑。[font_catalog.py](../birdstamp/render/font_catalog.py) 合并系统/个人字体目录、macOS CoreText 注册文件及 Windows 用户/机器注册表，读取中英文名称并验证 Pillow 能绘制的各个字面。原路径表示集合第 0 面，其余以 `font-face:<索引>:<路径>` 保存在原有 `font_type` 字段。预览、图片/GIF/视频和 CLI 沿用同一字体加载入口，固定字号位图取最近的原生字号。加载器支持 Microsoft Symbol 字符映射，TrueType 字面因指令失效而无法度量时在内存中移除提示指令，保留该字面的轮廓。缓存版本 22 重绘曾使用缺字图案的导出源帧。回归见 [test_font_picker.py](../tests/test_font_picker.py)。
+
+[字体候选项委托](../birdstamp/gui/font_preview.py)用系统字体绘制名称，并在下一行按实际导出字面绘制当前文字或示例。每个选择器每次仅在后台绘制一个可见行的字样，结果按字体、文字和物理字号限量缓存。列表重绘沿用当前搜索、滚动位置和高亮行。
 
 模板管理器与照片实例停靠／浮动面板直接使用同一个 [OverlayPanel](../birdstamp/gui/overlay_panel.py)，统一把「内容 / 布局 / 效果」横向并列分组，不再保留按宿主切换的 Tab 布局分支。属性绑定、组合布局、类型显隐、撤销历史和字段／字体选择均在组件内；图像和背景不显示文字效果组。长控件按可用列宽换到标签下方，窗口较小时由组件内属性区域横向滚动，外层编辑区负责纵向滚动。模板管理器的「当前模板」与「模板叠加层」按内容高度在顶部紧接排列，余量留在底部；共用叠加层列表固定为 280 个逻辑像素，切换图层或调整窗口不拉高列表或分组间距。点击选择和编辑刷新保持滚动位置，从预览选择其他图层仍自动显示目标行。布局一致性及实例停靠／浮动位置、关闭保留输入回归见 [test_editor_compact_panels.py](../tests/test_editor_compact_panels.py)。纯界面布局无新增 CLI 参数。
 
@@ -156,6 +158,8 @@ Badge 的 `badge_shape` 支持默认 `rounded_rect` 与 `circle`；缺失/无效
 [percent_editor.py](../birdstamp/gui/percent_editor.py) 的 `PercentEditor` 为叠加层的所有百分比参数组合滑动条与精确数值输入；常用滑动区间随超界输入扩展，同步配置不发出编辑信号。`OverlayPanel` 统一处理百分数与归一化值的转换，并把一次滑动手势合并为一条撤销记录，模板和实例共用。
 
 模板列表上方固定提供“导入 / 导出”原生按钮，列表独立滚动；无有效选择时禁用导出。`editor_template.import_template_file` 校验外部 JSON，兼容旧 `fields` 与新 `overlays`（含内嵌素材），按源文件名导入，遇到同名文件自动加序号并选中新模板。导出先提交待输入文字，经既有 `save_template_payload` 原子写入当前模板，文件对话框补全 `.json` 并负责覆盖确认。取消或导入失败保持当前模板。核心文件操作可直接复用；此入口用于窗口内模板交换，不扩展 CLI，现有 `render --template` 可直接使用导出文件。回归见 [test_template_transfer.py](../tests/test_template_transfer.py)。
+
+鸟名逐字注音由 [overlays/pinyin.py](../birdstamp/overlays/pinyin.py) 使用场景已解析的元数据文字和实际字体排版。拼音层的 `align_pinyin_to_name` 默认开启，模板、逐照片覆盖及旧字段模板共用 [build_scene](../birdstamp/overlays/render.py)。配对规则与编辑操作见 [叠加层编辑](OVERLAY_EDITOR.md)，逐字像素与预览/导出回归见 [test_overlay_pinyin_alignment.py](../tests/test_overlay_pinyin_alignment.py)。
 
 ## 4. 预览与导出图像管线
 

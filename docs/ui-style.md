@@ -42,7 +42,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L3 无标题布局容器 | `QWidget` + 布局 | 不为了边框再套一层折叠组，不给每个字段单独建组 |
 | L3 浮窗 | `QDialog`；已有模板/叠加窗口 | 模态与非模态按用户任务决定，复用已有保存/关闭流程 |
 | L4 表单 | `QFormLayout` / `QGridLayout` | 同级字段共享标签/控件列；窄宽度换行或滚动，不裁掉编辑控件 |
-| L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox` | 文字和徽章的“内容 → 字体”直接展开搜索。后台准备字体目录，弹窗内滚动，保留已输入的搜索词。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
+| L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox`，候选项由 BirdStamp 字样委托绘制 | 文字和徽章的“内容 → 字体”直接展开搜索。每行保留系统界面字体的名称，下方用候选字体显示字样。后台准备目录和可见行字样，列表负责滚动，名称与字样跟随 Qt 调色板。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
 | L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证，切换模式保留输入。BirdStamp 连屏切图从底栏浮层打开此表单 |
 | L5 照片编辑参数 | [`ScalarEditor / CurveEditor / ColorWheel / HistogramView`](../app_common/photo_edit/qt_controls.py) | 滑块与数字双向同步；曲线与色轮支持鼠标和键盘；一次拖动一条撤销；界面色来自 palette，曲线/直方图色表示图像通道 |
 | L5 Viewer 自动调节 | [`ImageInfoTabPanel_ColorAdjust`](../SuperViewer/superviewer/image_info_tab_color_adjust.py) + 原生 `QPushButton` | 分组上方单个满行“一键自动调节”，沿用统一滚动与 palette；后台综合重算首个亮度／对比度、色阶、曲线、曝光、自然饱和度、色彩平衡组，原位更新控件并展开。色阶／曲线显示 RGB、色彩平衡显示中间调；无照片、任务中或槽位不足禁用。单次撤销、既有 XMP 保存，重复计算不叠加步骤 |
@@ -63,6 +63,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L1/L4 BirdStamp 拼图 | [`CollageEditor`](../SuperBirdStamp/birdstamp/gui/editor_collage.py) + `CollapsibleSection` / `ColorEditor` / `PreviewWithStatusBar` / `OverlayEditorDock` | 处理设置中位于去抖动之后；原生比例/分辨率组合框与联动宽高框定义最终画布（默认 3:4、1080 × 1440），单格自动计算；自定义宫格显示原生横向列数/纵向行数框，切回预设隐藏但保留数值；左侧参数和素材顺序由主滚动区容纳，右侧独立画布复用 OverlayPanel / OverlaySession，导出/取消/进度固定在 ExportActionBar。切页和折叠保留内容，拼图参数与素材、叠加层随工作区保存，后台单 worker 按版本接收并等真实 finished 交接；见[设计说明](ui-design/birdstamp-collage.md) |
 | L5 Viewer 预览状态与拍摄信息 | [`PreviewPanel`](../SuperViewer/superviewer/preview_panel.py) 原有底部状态 `QLabel`；格式化 [`preview_photo_info.py`](../SuperViewer/superviewer/preview_photo_info.py) | 分辨率/缩放之后显示快门、光圈、ISO、焦距、镜头和机器型号，A/B 各侧独立；窄宽度自动换行，使用原生字体/共享主题色，缺失值显示“—”；只读源照片的浏览器/报告缓存，未选择或视频不显示拍摄信息，无新增显示栏、滚动、保存或 EXIF 读取 |
 | L5 输入字段 | 原生编辑器、项目 `ColorEditor` / `PercentEditor` 等 | 复用范围、校验和信号；UI 不持有新的业务副本 |
+| L5 BirdStamp 拼音注音 | [OverlayPanel](../SuperBirdStamp/birdstamp/gui/overlay_panel.py) 内容表单的原生 `QCheckBox` | 选择拼音元数据字段时，在字段选择器下显示“逐字对齐鸟名”，默认勾选。锁定时禁用，沿用表单滚动、模板和照片的撤销与保存。 |
 | L1/L5 Viewer 连拍计算参数 | [`BurstInfoOptionsDialog`](../SuperViewer/superviewer/burst_info_controller.py) + 原生 `QDoubleSpinBox` / `QToolButton` / `QMenu` | 最低连拍速度以 FPS 输入（0.2–1000，最多两位小数），旁置按厂商分组的档位菜单，选择后仍可编辑；默认 4 FPS，确认后由控制器保留会话参数，取消不更新。`QFormLayout` 对齐字段，窄宽度允许换行，说明自动换行，参数区统一滚动，底部开始/取消固定；无新增折叠组或持久化，菜单沿用 Qt 主题与键盘导航 |
 | L4/L5 Viewer 过滤下拉栏 | [`FilterDropdown / FilterFlowLayout`](../SuperViewer/superviewer/filter_controls.py)、共享 `FilterableComboBox`、已有 `add_filterable_tag_actions` | 镜头、鸟种名、稀有度、标签并列，窄宽度按控件换行；鸟种名与稀有度默认不限，下拉显示已选数量，菜单可连续多选、键盘切换及清除。鸟种名复用列表字段解析，去掉待确定等识别状态及置信度后按主要鸟名归并，从当前目录全部照片的缓存取选项，原生菜单负责长列表滚动，搜索不清空选择；标签搜索/分组与完全匹配保留，稀有度复用共享分档和配置名称。同项按 OR、不同过滤条件按 AND；状态由文件列表持有，关闭菜单与切换目录保留选择，不新增保存或读取 |
 | L5 Viewer 颜色选择 | [`rarity_badge.ColorButton`](../SuperViewer/superviewer/rarity_badge.py) | 颜色色块、色值及原生 QColorDialog；徽章和鸟名悬停框共用，修改设置草稿，确认设置后持久化 |

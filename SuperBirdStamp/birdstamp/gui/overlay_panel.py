@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QListWi
     QAbstractItemView,QPushButton,QToolButton,QMenu,QLabel,QLineEdit,QPlainTextEdit,QComboBox,
     QCheckBox,QDoubleSpinBox,QFileDialog,QMessageBox,QSizePolicy,QScrollArea,QFrame,QLayout)
 from birdstamp.overlays.model import document, new_item
+from birdstamp.overlays.pinyin import metadata_field_key
 from birdstamp.overlays.assets import import_image
 from birdstamp.render.text_effects import DEFAULT_TEXT_EFFECTS, TEXT_EFFECT_RANGES
 from .color_editor import ColorEditor
@@ -194,8 +195,11 @@ class OverlayPanel(QWidget):
         self.metadata.activated.connect(self._metadata_selected)
         self.metadata.lineEdit().editingFinished.connect(self._metadata_typed)
         self._row('text_source','字段/占位符',self.metadata,('text','badge'))
+        self._check('align_pinyin_to_name', '逐字对齐鸟名', ('text',))
+        self.widgets['align_pinyin_to_name'].setAccessibleName('逐字对齐鸟名')
+        self.widgets['align_pinyin_to_name'].setToolTip('将音节对准鸟名中的对应汉字，较长时等比缩小整行拼音。找不到匹配的鸟名时按原文显示。')
         self._spin('font_size','基础字号',8,300,kinds=('text','badge'))
-        self.font = FontPicker()
+        self.font = FontPicker(preview_text=self._font_preview_text)
         self.font.activated.connect(lambda i:self.edit('font_type',self.font.itemData(i)))
         self._row('font_type','字体',self.font,('text','badge'))
         self._combo('style','样式',[('常规','normal'),('粗体','bold'),('斜体','italic'),('粗斜体','bold_italic')],kinds=('text','badge'))
@@ -436,6 +440,9 @@ class OverlayPanel(QWidget):
         self.context=str(context); self.doc=doc; self.following=following
         self._refresh()
 
+    def _font_preview_text(self):
+        return self.text.toPlainText() if self.widgets['text_mode'].currentData() == 'literal' else ''
+
     def flush_text(self):
         if self._text_timer.isActive():
             self._text_timer.stop()
@@ -518,6 +525,7 @@ class OverlayPanel(QWidget):
                     show &= self.advanced_geometry.isChecked() and not chain
                 if key=='text': show &= item.get('text_mode')=='literal'
                 if key=='text_source': show &= item.get('text_mode')=='metadata'
+                if key=='align_pinyin_to_name': show &= metadata_field_key(item)=='bird_species_pinyin'
                 self.forms.get(key,self.form).setRowVisible(widget,show)
                 widget.setEnabled(not item['locked'] or key in ('locked','visible','name'))
                 if key.startswith(('stroke_', 'shadow_')):

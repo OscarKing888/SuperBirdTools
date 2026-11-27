@@ -12,13 +12,14 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTCollection, newTable
 from fontTools.ttLib.tables.sbixGlyph import Glyph
 from fontTools.ttLib.tables.sbixStrike import Strike
+from fontTools.ttLib.tables.ttProgram import Program
 from PIL import Image, ImageChops
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QApplication, QPushButton, QStyleFactory
 
 from birdstamp import config
-from birdstamp.gui import font_picker
+from birdstamp.gui import font_picker, font_preview
 from birdstamp.gui.editor_template import load_template_payload, render_template_overlay, save_template_payload
 from birdstamp.gui.overlay_panel import OverlayPanel
 from birdstamp.overlays.model import new_item
@@ -71,6 +72,43 @@ def test_catalog_includes_latin_and_individual_collection_faces(tmp_path, collec
     assert load_font(tmp_path / "缺失.ttf", 33).getname() == load_font(None, 33).getname()
 
 
+def test_symbol_only_font_previews_and_renders_its_own_glyph(tmp_path):
+    path = tmp_path / "符号.ttf"
+    with latin_font("Symbols", 600) as face:
+        symbols = face["cmap"].tables[0]
+        symbols.platformID, symbols.platEncID = 3, 0
+        symbols.cmap = {0xF041: "A"}
+        face["cmap"].tables = [symbols]
+        face.save(path)
+    mask = load_font(path, 31).getmask("\uF041", mode="L")
+    assert mask.getbbox() is not None
+    preview = font_preview._render_sample(str(path), "晚安，小鸟", 31)
+    assert (preview.width(), preview.height()) == mask.size
+    assert bytes(preview.pixelIndex(x, y) for y in range(preview.height())
+                 for x in range(preview.width())) == bytes(mask)
+
+
+def test_bad_hint_program_preserves_collection_outline_and_source(tmp_path, collection):
+    path = tmp_path / "旧字体集合.ttc"
+    with TTCollection(collection) as faces:
+        wide = faces.fonts[1]
+        wide["maxp"].maxStackElements = 16
+        wide["prep"] = newTable("prep")
+        wide["prep"].program = Program()
+        # NPUSHB 推入 128 个值，超过字体声明的栈容量。
+        wide["prep"].program.fromBytecode([0x40, 128] + [1] * 128)
+        faces.save(path)
+    original_bytes = path.read_bytes()
+    key = font_catalog.font_face_key(path, 1)
+    repaired = load_font(key, 31)
+    expected = load_font(font_catalog.font_face_key(collection, 1), 31).getmask("AAA")
+    assert repaired.getname()[0] == "Wide Bird"
+    assert bytes(repaired.getmask("AAA")) == bytes(expected)
+    preview = font_preview._render_sample(key, "AAA", 31)
+    assert (preview.width(), preview.height()) == expected.size
+    assert path.read_bytes() == original_bytes
+
+
 @pytest.mark.parametrize(("kind", "mode"), [("text", "manual"), ("text", "auto"), ("badge", "manual")])
 def test_saved_face_used_for_rendering(tmp_path, collection, kind, mode, monkeypatch):
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path)
@@ -119,6 +157,7 @@ def test_fixed_size_font_can_be_selected_and_drawn_with_outline(tmp_path, monkey
     monkeypatch.setattr(font_catalog, "list_available_font_paths", lambda: [path])
     assert font_catalog.installed_font_choices(lambda: False) == [("Bitmap Bird（固定字号）", str(path))]
     assert load_font(path, 37).size == 16
+    assert not font_preview._render_sample(str(path), "AAA", 37).isNull()
     item = dict(new_item("text"), text="AAA", font_type=str(path), stroke_color="#ff0000",
                 stroke_enabled=True, stroke_width=2, font_size=37)
     with Image.new("RGB", (800, 450)) as base:
@@ -149,6 +188,169 @@ def wait_for(predicate):
         _APP.processEvents()
         QTest.qWait(5)
     assert predicate()
+
+
+def test_dropdown_glyphs_match_each_export_face_and_its_supported_script(collection):
+    for index in (0, 1):
+        key = font_catalog.font_face_key(collection, index)
+        face = load_font(key, 31)
+        for text, expected in (("AAA", "AAA"), ("晚安，小鸟", "A"), ("", "A")):
+            mask = face.getmask(expected, mode="L")
+            sample = font_preview._render_sample(key, text, 31)
+            assert (sample.width(), sample.height()) == mask.size
+            assert bytes(sample.pixelIndex(x, y) for y in range(sample.height())
+                         for x in range(sample.width())) == bytes(mask)
+
+
+@pytest.fixture
+def ready_catalog(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path)
+    catalog = font_picker._FontCatalog(_APP)
+    monkeypatch.setattr(font_picker, "_application_catalog", lambda: catalog)
+    yield catalog
+    catalog.shutdown()
+    catalog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_browse_font_samples_before_applying_to_layer(ready_catalog, collection):
+    narrow = str(collection)
+    wide = font_catalog.font_face_key(collection, 1)
+    ready_catalog.choices = (font_picker._AUTO, ("Narrow Bird", narrow), ("Wide Bird", wide))
+    panel = OverlayPanel()
+    item = dict(new_item("text"), text_mode="literal", text="AAA", font_type=narrow)
+    badge = dict(new_item("badge"), text_mode="metadata", font_type=narrow)
+    panel.set_document({"overlays": [item, badge]}, "照片")
+    panel.select(item["id"])
+    before = deepcopy(panel.doc)
+    changes = []
+    panel.changed.connect(changes.append)
+    combo = panel.font
+    try:
+        panel.show()
+        combo.showPopup()
+        popup = combo._filter_popup
+        popup.search.setText("bird")
+        view = popup.results
+        style = QStyleFactory.create("macOS") or QStyleFactory.create("Windows")
+        view.setStyle(style)
+        wait_for(lambda: {key[1:3] for key, img in combo._preview._samples.items() if not img.isNull()}
+                 >= {(narrow, "AAA"), (wide, "AAA")})
+        rows = [view.model().index(i, 0) for i in (0, 1)]
+        assert all(view.visualRect(i).height() > 2 * view.fontMetrics().height() for i in rows)
+        panel.select(badge["id"])
+        wait_for(lambda: any(key[1:3] == (wide, "") for key in combo._preview._samples))
+        panel.select(item["id"])
+        assert popup.search.text() == "bird"
+        QTest.mouseMove(view.viewport(), view.visualRect(rows[1]).center())
+        QTest.keyClick(popup.search, Qt.Key.Key_Down)
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == wide
+        image = view.viewport().grab().toImage()
+        dpr = image.devicePixelRatio()
+        backgrounds = [image.pixelColor(round(3 * dpr), round(view.visualRect(i).center().y() * dpr)) for i in rows]
+        assert backgrounds[0] != backgrounds[1]
+        QTest.keyClick(view, Qt.Key.Key_Escape)
+        assert panel.doc == before and not changes
+
+        combo.showPopup()
+        popup = combo._filter_popup
+        popup.search.setText("wide")
+        QTest.mouseClick(popup.results.viewport(), Qt.MouseButton.LeftButton,
+                         pos=popup.results.visualRect(popup.results.currentIndex()).center())
+        assert panel.selected()["font_type"] == wide and len(changes) == 1
+        panel.undo()
+        assert panel.doc == before
+    finally:
+        panel.close()
+        panel.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_slow_sample_only_paints_current_filtered_rows(monkeypatch, ready_catalog, collection):
+    wide = font_catalog.font_face_key(collection, 1)
+    ready_catalog.choices = (font_picker._AUTO, *((f"字体 {i}", f"{i}.otf") for i in range(1000)),
+                             ("目标字体", wide))
+    started, release = Event(), Event()
+    calls = []
+    original_render = font_preview._render_sample
+
+    def render(key, text, size):
+        calls.append((key, get_ident()))
+        if len(calls) == 1:
+            started.set()
+            release.wait(5)
+        return original_render(str(collection) if key == "auto" else key, "AAA", size)
+
+    monkeypatch.setattr(font_preview, "_render_sample", render)
+    combo = font_picker.FontPicker()
+    try:
+        combo.show()
+        combo.showPopup()
+        popup = combo._filter_popup
+        wait_for(started.is_set)
+        popup.results.scrollToBottom()
+        _APP.processEvents()
+        popup.search.setText("目标")
+        view = popup.results
+        row = view.visualRect(view.currentIndex())
+        area = row.adjusted(6, view.fontMetrics().height() + 5, -6, -3)
+        assert area.isValid()
+        before = view.viewport().grab(area).toImage()
+        release.set()
+        wait_for(lambda: view.viewport().grab(area).toImage() != before)
+        assert [key for key, _ in calls] == ["auto", wide]
+        assert all(thread != get_ident() for _, thread in calls)
+        assert combo.currentData() == "auto" and popup.search.text() == "目标"
+    finally:
+        release.set()
+        combo.close()
+        combo.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_late_sample_survives_closed_popup_and_deleted_picker(monkeypatch, ready_catalog, collection):
+    ready_catalog.choices = (font_picker._AUTO, ("窄体", str(collection)))
+    first, second, release_first, release_second, rendered = (Event() for _ in range(5))
+    texts = []
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args))
+    original_render = font_preview._render_sample
+
+    def render(key, text, size):
+        texts.append(text)
+        started, release = (first, release_first) if len(texts) == 1 else (second, release_second)
+        started.set()
+        release.wait(5)
+        image = original_render(str(collection), text, size)
+        if started is second:
+            rendered.set()
+        return image
+
+    monkeypatch.setattr(font_preview, "_render_sample", render)
+    text = "A"
+    combo = font_picker.FontPicker(preview_text=lambda: text)
+    try:
+        combo.show()
+        combo.showPopup()
+        wait_for(first.is_set)
+        combo.hidePopup()
+        text = "AAA"
+        combo.showPopup()
+        combo._filter_popup.search.setText("窄体")
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        release_first.set()
+        wait_for(second.is_set)
+        assert texts == ["A", "AAA"] and combo.currentData() == "auto"
+    finally:
+        combo.close()
+        combo.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        release_first.set()
+        release_second.set()
+    wait_for(rendered.is_set)
+    QTest.qWait(10)
+    assert not errors
 
 
 def test_catalog_retries_failure_and_coalesces_system_changes(monkeypatch):

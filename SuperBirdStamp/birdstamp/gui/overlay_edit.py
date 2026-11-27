@@ -10,6 +10,7 @@ from .edit_modes import EditMode
 from .editor_utils import pil_to_qpixmap
 from . import editor_options
 from birdstamp.overlays.render import Scene, compose_scene
+from birdstamp.overlays.pinyin import position_pinyin_layers
 from birdstamp.overlays import layout as flow
 
 EDIT_MODE_OVERLAY = 'overlay'
@@ -209,6 +210,10 @@ class OverlaySession(QObject):
             positioned = {v.item['id']: v for v in layers}
             flow.arrange(result, positioned, self.scene.size)
             layers = [positioned[v.item['id']] for v in layers]
+        if any(layer.pinyin_target for layer in layers):
+            positioned = {layer.item['id']: layer for layer in layers}
+            position_pinyin_layers(positioned)
+            layers = list(positioned.values())
         d['document'], d['layers'] = result, layers
         d['preview'] = next(v for v in layers if v.item['id'] == key)
 
