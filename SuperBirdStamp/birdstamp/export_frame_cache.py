@@ -20,7 +20,8 @@ VIDEO_FRAME_BUCKET_KIND = "video_frames"
 # v19 无文本时也绘制底部渐变，旧帧需重新渲染。
 # v20 按实际字体集合字面 / 位图字号绘制，已有模板可能曾渲染为回退字体。
 # v21 横行按图像和字形的可见中心对齐，重新生成旧排版的成片。
-SOURCE_FRAME_CACHE_VERSION = 21
+# v22 符号字体及含有失效 TrueType 指令的字面按正确轮廓绘制。
+SOURCE_FRAME_CACHE_VERSION = 22
 VIDEO_FRAME_CACHE_VERSION = 2
 _DEFAULT_PIPELINE_STAGE_ORDER = (
     "template_crop",

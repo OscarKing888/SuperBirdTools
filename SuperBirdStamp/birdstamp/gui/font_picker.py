@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import PureWindowsPath
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QThread, Qt, pyqtSignal
@@ -9,6 +10,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app_common.filterable_combo import FilterableComboBox
 from birdstamp.gui.editor_utils import DEFAULT_TEMPLATE_FONT_TYPE, normalize_template_font_type
+from birdstamp.gui.font_preview import FontPreviewDelegate
 from birdstamp.render.font_catalog import installed_font_choices, split_font_face
 
 _AUTO = ("自动（系统默认）", DEFAULT_TEMPLATE_FONT_TYPE)
@@ -129,8 +131,10 @@ class _FontModel(QAbstractListModel):
 
 
 class FontPicker(FilterableComboBox):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, preview_text: Callable[[], str] | None = None):
         super().__init__(parent)
+        self._preview_text = preview_text
+        self._preview = FontPreviewDelegate(self)
         self._fonts = _FontModel(self)
         self.setModel(self._fonts)
         self.setSizeAdjustPolicy(self.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -146,6 +150,18 @@ class FontPicker(FilterableComboBox):
         super().showEvent(event)
         self._request_fonts()
 
+    def showPopup(self):
+        self._sync_preview_text()
+        super().showPopup()
+        view = self._filter_popup_list
+        view.setItemDelegate(self._preview)
+        self._preview.updated.connect(view.viewport().update)
+        view.scrollTo(view.currentIndex())
+
+    def _sync_preview_text(self):
+        if self._preview_text is not None:
+            self._preview.set_text(self._preview_text())
+
     def _request_fonts(self):
         if self._catalog.choices is None:
             self.setFilterPlaceholderText("正在读取字体，可输入名称搜索")
@@ -155,6 +171,8 @@ class FontPicker(FilterableComboBox):
     def set_font_type(self, value):
         self.setCurrentIndex(self._fonts.row_for(normalize_template_font_type(value)))
         self.setToolTip(self.currentData(Qt.ItemDataRole.ToolTipRole))
+        if self._filter_popup_list is not None:
+            self._sync_preview_text()
 
     def initStyleOption(self, option):
         super().initStyleOption(option)
@@ -168,6 +186,7 @@ class FontPicker(FilterableComboBox):
             self.setFilterPlaceholderText("字体读取失败，重新展开可重试")
             return
         selected = normalize_template_font_type(self.currentData())
+        self._preview.invalidate()
         self._fonts.replace(choices, selected)
         self.set_font_type(selected)
         self.setFilterPlaceholderText("搜索字体名称或文件名")
