@@ -102,7 +102,26 @@ def test_cancel_and_failure_stop_progress_and_reject_late_signals(window, monkey
         wait_until(lambda: bar.value() == 1 and bar.maximum() == 2)
         assert completed.isHidden() and not bar.isHidden()
         if cancel:
-            window.dejitter_preprocess_btn.click()
+            window.inspector_scroll.setMaximumHeight(230)
+            window.show()
+            primary = window.dejitter_preprocess_btn
+            footer_cancel = window.export_action_bar.dejitter_cancel
+            window.inspector_scroll.ensureWidgetVisible(primary)
+            wait_until(lambda: primary.isVisible() and not footer_cancel.isVisible())
+            label = '取消导出' if route == 'export' else '取消分析'
+            assert primary.text() == label
+            if route == 'analysis':
+                scroll = window.inspector_scroll.verticalScrollBar()
+                scroll.setValue(scroll.minimum())
+                wait_until(footer_cancel.isVisible)
+                window.inspector_scroll.ensureWidgetVisible(primary)
+                wait_until(lambda: not footer_cancel.isVisible())
+                window.dejitter_selection_group.set_expanded(False)
+            else:
+                window.mode_bar.setCurrentIndex(0)
+            wait_until(footer_cancel.isVisible)
+            assert footer_cancel.text() == label
+            footer_cancel.click()
             assert '已取消' in bar.format()
             assert window._sequence_worker is worker
     finally:
@@ -113,6 +132,7 @@ def test_cancel_and_failure_stop_progress_and_reject_late_signals(window, monkey
     assert '迟到' not in bar.format()
     assert completed.isHidden() and not bar.isHidden()
     assert window._sequence_progress_kind is None
+    assert window.export_action_bar.dejitter_cancel.isHidden()
 
 
 def test_sharp_upgrade_does_not_reset_completed_analysis_progress(window, monkeypatch):

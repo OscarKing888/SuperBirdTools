@@ -508,7 +508,7 @@ def test_footer_popup_preserves_values_canvas_and_footer_bounds(window, stage):
     window.mode_bar.setCurrentIndex(1)
     bar.settings_button.click()
     assert window.dejitter_export_group.isVisible()
-    assert bar.isAncestorOf(window.dejitter_preprocess_btn)
+    assert window.dejitter_selection_group.isAncestorOf(window.dejitter_preprocess_btn)
 
 
 def test_option_forms_align_short_and_long_labels_at_the_field_column(window):

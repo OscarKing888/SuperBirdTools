@@ -1165,6 +1165,7 @@ class BirdStampEditorWindow(
         self.inspector_scroll.setWidgetResizable(True)
         self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.inspector_scroll.setWidget(inspector)
+        self.inspector_scroll.verticalScrollBar().valueChanged.connect(self.export_action_bar.sync_dejitter_cancel)
         self.inspector_pages = QStackedWidget()
         self.inspector_pages.setMinimumWidth(230)
         self.inspector_pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)

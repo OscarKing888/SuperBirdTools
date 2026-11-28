@@ -8,7 +8,10 @@ from app_common.raw_preview_geometry import RAW_FOCUS_CROP_KEY
 from app_common.collapsible_section import CollapsibleSection
 
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QMenu, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+)
 from PyQt6.QtCore import Qt, QTimer
 
 from app_common.toggle_button import ToggleToolButton
@@ -83,6 +86,7 @@ class _BirdStampDejitterMixin:
         self._sequence_epoch = 0
         self._sequence_shutdown = False
         self._sequence_preview = None
+        self._sequence_relay_failure_path = None
         self._sequence_cache_key = None
         self._sequence_restore_state = None
         self._sequence_restore_timer = QTimer(self)
@@ -243,17 +247,32 @@ class _BirdStampDejitterMixin:
         delete_row.addWidget(self.dejitter_reference_clear_btn)
         form.addLayout(delete_row)
         relay_row = QHBoxLayout()
+        self.dejitter_preprocess_btn = QPushButton('分析并预览成片')
+        self.dejitter_preprocess_btn.clicked.connect(self._on_reference_preprocess_clicked)
         self.dejitter_relay_add_btn = QPushButton('从当前照片接力追踪')
-        self._dejitter_relay_tooltip = (
+        self.dejitter_relay_add_btn.setToolTip(
             '某张照片跟踪失败（原选区出画、被遮挡或场景已变）时使用：\n'
             '把当前照片设为接力参考图，在它上面框选新的稳定纹理；之后的照片改为匹配这组接力选区，\n'
             '并通过相邻且已对齐的衔接照片接回原参考图坐标，整组仍输出同一画幅。')
-        self.dejitter_relay_add_btn.setToolTip(self._dejitter_relay_tooltip)
         self.dejitter_relay_add_btn.clicked.connect(self._on_dejitter_relay_add)
-        self.dejitter_relay_remove_btn = QPushButton('移除接力')
-        self.dejitter_relay_remove_btn.clicked.connect(self._on_dejitter_relay_remove)
-        relay_row.addWidget(self.dejitter_relay_add_btn, 1)
-        relay_row.addWidget(self.dejitter_relay_remove_btn)
+        self.dejitter_analysis_actions = QStackedWidget()
+        self.dejitter_analysis_actions.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for action_button in (self.dejitter_preprocess_btn, self.dejitter_relay_add_btn):
+            _make_primary_button(action_button)
+            self.dejitter_analysis_actions.addWidget(action_button)
+        relay_row.addWidget(self.dejitter_analysis_actions, 1)
+        # 两种操作都可用时，另一种从同一行的菜单进入，保留主动接力和直接重试。
+        self.dejitter_more_actions = QPushButton('更多')
+        self.dejitter_more_actions.setAccessibleName('更多分析与接力操作')
+        self.dejitter_more_actions.setToolTip('更多分析与接力操作')
+        menu = QMenu(self.dejitter_more_actions)
+        self.dejitter_analyze_action = menu.addAction(self.dejitter_preprocess_btn.text(), self.dejitter_preprocess_btn.click)
+        self.dejitter_relay_action = menu.addAction(self.dejitter_relay_add_btn.text(), self.dejitter_relay_add_btn.click)
+        self.dejitter_relay_action.setToolTip(self.dejitter_relay_add_btn.toolTip())
+        self.dejitter_relay_remove_action = menu.addAction('移除接力', self._on_dejitter_relay_remove)
+        menu.setToolTipsVisible(True)
+        self.dejitter_more_actions.setMenu(menu)
+        relay_row.addWidget(self.dejitter_more_actions)
         form.addLayout(relay_row)
         # 接力链：原参考图与各接力参考图各一行，标出各自用于哪些照片；点击切到该照片并进入框选。
         self.dejitter_relay_chain = QListWidget()
@@ -310,10 +329,6 @@ class _BirdStampDejitterMixin:
         self.dejitter_pad_to_union_check.setToolTip('关闭：裁掉所有空白，取整组交集。开启：保留整组画面并集，统一画幅，缺失区域补黑。')
         self.dejitter_pad_to_union_check.toggled.connect(self._on_dejitter_options_changed)
         analysis.addWidget(self.dejitter_pad_to_union_check)
-        self.dejitter_preprocess_btn = QPushButton('分析并预览成片')
-        _make_primary_button(self.dejitter_preprocess_btn)
-        self.dejitter_preprocess_btn.clicked.connect(self._on_reference_preprocess_clicked)
-        analysis.addWidget(self.dejitter_preprocess_btn)
         self.dejitter_analysis_progress = QProgressBar()
         self.dejitter_analysis_progress.setAccessibleName('去抖动分析进度')
         self.dejitter_analysis_progress.hide()
@@ -389,8 +404,10 @@ class _BirdStampDejitterMixin:
             return 1, ('下一步：在这张接力参考图框选新的稳定纹理，或“一键推荐选区”；'
                        f'纹理须在衔接照片第 {relay.bridge + 1} 张{f"（{bridge.name}）" if bridge else ""}中同样可见。'
                        '完成后点击“继续接力分析”，已对齐的照片直接复用。')
-        if sequence is not None:
-            return 2, self._dejitter_partial_step(sequence)
+        if sequence is not None or self._sequence_relay_failure_path is not None:
+            failure = sequence.failure if sequence is not None else None
+            failed = failure.failed_path if failure is not None else self._sequence_relay_failure_path
+            return 2, self._dejitter_failure_step(failed)
         if self.current_path is None:
             return 1, '请先导入并选择照片。'
         if not regions:
@@ -412,11 +429,12 @@ class _BirdStampDejitterMixin:
             step += f'\n接力参考图 {names} 尚未框选，分析时忽略；点击接力链对应行去框选。'
         return 2, step
 
-    def _dejitter_partial_step(self, sequence):
+    def _dejitter_failure_step(self, failed):
         """分析在某张失败时的下一步：少量偏移手动修正，原选区出画/被遮挡则接力。"""
-        failed = sequence.failure.failed_path if sequence.failure is not None else None
         label = _sequence_failure_photo_label(failed, self._list_photo_paths()) if failed else ''
         where = label.replace('图像', '') if label else '部分照片'
+        if failed is not None and path_key(failed) not in self._reference_tracking_results:
+            return f'{where}分析失败。请检查照片后重新分析。'
         if failed is None or self._relay_add_block_reason(Path(failed), ignore_worker=True):
             return f'{where}未匹配：切到该照片拖动选区修正位置，再重新分析。'
         return (f'{where}未匹配。个别选区偏移：在该照片拖动选区修正；'
@@ -766,6 +784,7 @@ class _BirdStampDejitterMixin:
         if hasattr(self, "dejitter_recommendation"):
             self.dejitter_recommendation.cancel()
         self._sequence_preview = None
+        self._sequence_relay_failure_path = None
         self._sequence_frames.clear()
         self._sequence_frame_bytes = 0
         self._sequence_pending_path = None
@@ -790,14 +809,6 @@ class _BirdStampDejitterMixin:
         self.dejitter_reference_status.setText(status)
         self.dejitter_reference_status.setToolTip(status_tip)
         self.dejitter_reference_strength_slider.setEnabled(bool(regions))
-        relay_block = self._relay_add_block_reason(self.current_path)
-        self.dejitter_relay_add_btn.setEnabled(not relay_block)
-        self.dejitter_relay_add_btn.setToolTip(self._dejitter_relay_tooltip
-                                               + (f'\n\n当前不可用：{relay_block}' if relay_block else ''))
-        self.dejitter_relay_remove_btn.setEnabled(owner is not None and self._sequence_worker is None)
-        self.dejitter_relay_remove_btn.setToolTip(
-            f'移除第 {owner.index + 1} 张（{owner.path.name}）的接力及其手动修正；其后照片恢复匹配上一组选区。'
-            if owner is not None else '当前照片未使用接力。')
         self._sync_relay_chain()
         relay_text = self._relay_status_text()
         self.dejitter_relay_status.setText(relay_text)
@@ -850,18 +861,12 @@ class _BirdStampDejitterMixin:
             self.dejitter_reference_clear_btn.setToolTip(
                 f'只清除第 {owner.index + 1} 张接力参考图的选区；原参考区和其它接力保留。' if owner is not None else
                 '清除原参考区；同时清除全部接力和手动修正。')
-        worker = self._sequence_worker
-        stopping = worker is not None and worker.isInterruptionRequested()
-        upgrading = worker is not None and self._sequence_preview is not None and not self._sequence_exporting
-        self.dejitter_preprocess_btn.setText('正在停止…' if stopping else '分析并预览成片' if upgrading
-                                           else self._analysis_button_text() if not worker
-                                           else '取消导出' if self._sequence_exporting else '取消分析')
-        self.dejitter_preprocess_btn.setToolTip('' if worker else self._analysis_resume_detail())
-        self.dejitter_preprocess_btn.setEnabled(not stopping and not upgrading and not self._sequence_shutdown
-                                               and (worker is not None or (self.current_path is not None and bool(regions))))
+        active = self._dejitter_tab_active()
+        if active:
+            self._sync_dejitter_analysis_actions(regions, owner)
         if hasattr(self, 'export_action_bar'):
             self.export_action_bar.sync_running_tasks()
-        if not self._dejitter_tab_active():
+        if not active:
             return
         sequence = self._sequence_preview
         partial = sequence is not None and sequence.partial
@@ -881,7 +886,7 @@ class _BirdStampDejitterMixin:
         self.dejitter_bounds_overview.set_bounds(union, box)
         export_blocked = missing_intersection and self.dejitter_export_intersection_check.isChecked()
         self.dejitter_export_intersection_check.setEnabled(not self._sequence_exporting)
-        self.dejitter_export_btn.setEnabled(worker is None and sequence is not None and not partial
+        self.dejitter_export_btn.setEnabled(self._sequence_worker is None and sequence is not None and not partial
                                             and not export_blocked and not self._sequence_shutdown)
         self.dejitter_export_btn.setToolTip('当前仅保留失败前的成片预览，请完成整组分析后导出全部。' if partial
                                             else detail if export_blocked else _EXPORT_NOTE)
@@ -893,14 +898,45 @@ class _BirdStampDejitterMixin:
         if hasattr(self, 'sequence_transport'):
             self.sequence_transport.sync()
 
+    def _sync_dejitter_analysis_actions(self, regions, owner):
+        worker = self._sequence_worker
+        stopping = worker is not None and worker.isInterruptionRequested()
+        upgrading = (worker is not None and self._sequence_preview is not None
+                     and self._sequence_progress_kind is None and not self._sequence_exporting)
+        analyze, relay = self.dejitter_preprocess_btn, self.dejitter_relay_add_btn
+        if stopping:
+            label = '正在停止…'
+        elif worker is not None and not upgrading:
+            label = '取消导出' if self._sequence_exporting else '取消分析'
+        else:
+            label = self._analysis_button_text()
+        analyze.setText(label)
+        analyze.setToolTip(self._analysis_resume_detail() if worker is None else '')
+        analyze.setEnabled(not stopping and not upgrading and not self._sequence_shutdown
+                           and (worker is not None or (self.current_path is not None and bool(regions))))
+
+        # 升级清晰帧只临时禁用操作，保持当前照片的按钮。
+        relay_block = self._relay_add_block_reason(self.current_path, ignore_worker=upgrading and not stopping)
+        relay.setEnabled(not relay_block and worker is None)
+        show_relay = self._sequence_relay_failure_path is not None and not relay_block
+        self.dejitter_analysis_actions.setCurrentWidget(relay if show_relay else analyze)
+        self.dejitter_analyze_action.setText(label)
+        self.dejitter_analyze_action.setToolTip(analyze.toolTip() or label)
+        self.dejitter_analyze_action.setVisible(show_relay and analyze.isEnabled())
+        self.dejitter_relay_action.setVisible(not show_relay and relay.isEnabled())
+        can_remove = owner is not None and worker is None and not self._sequence_shutdown
+        self.dejitter_relay_remove_action.setVisible(can_remove)
+        if can_remove:
+            self.dejitter_relay_remove_action.setToolTip(
+                f'移除第 {owner.index + 1} 张（{owner.path.name}）的接力及其手动修正，之后的照片恢复匹配上一组选区。')
+        self.dejitter_more_actions.setEnabled(self.dejitter_analyze_action.isVisible()
+                                              or self.dejitter_relay_action.isVisible() or can_remove)
+
     def _on_dejitter_analyze(self):
         if self._sequence_shutdown:
             return
         if self._sequence_worker is not None:
-            self._invalidate_sequence_preview()
-            self._sequence_message = '已取消任务；导出中的本次文件会撤销，等待线程结束后可重新执行。'
-            self._update_dejitter_controls()
-            self._refresh_preview_label(preserve_view=True)
+            self._cancel_dejitter_task()
             return
         paths = self._list_photo_paths()
         if not paths or self.current_path is None:
@@ -915,6 +951,14 @@ class _BirdStampDejitterMixin:
         seeds = self._build_dejitter_seeds(paths)
         self._launch_sequence_worker(seeds=seeds)
         self._set_dejitter_view('result')
+        self._refresh_preview_label(preserve_view=True)
+
+    def _cancel_dejitter_task(self):
+        if self._sequence_worker is None or self._sequence_worker.isInterruptionRequested():
+            return
+        self._invalidate_sequence_preview()
+        self._sequence_message = '已取消任务；导出中的本次文件会撤销，等待线程结束后可重新执行。'
+        self._update_dejitter_controls()
         self._refresh_preview_label(preserve_view=True)
 
     def _launch_sequence_worker(self, *, seeds=(), restore_only=False, path=None):
@@ -1050,11 +1094,14 @@ class _BirdStampDejitterMixin:
                 self._sequence_message += f'\n已生成前 {completed}/{total} 张成片预览，切换“成片预览”查看。'
             self._sequence_pending_path = None
             failure_path = getattr(worker, 'failure_path', None)
-            if (analysis_failed and failure_path is not None and '接力' not in message
-                    and not self._relay_add_block_reason(Path(failure_path), ignore_worker=True)):
-                self._sequence_message += ('\n若此后画面已变化（原选区出画、被遮挡），可在失败照片点击“从当前照片接力追踪”，'
-                                           '框选新的稳定纹理后重新分析。')
             if analysis_failed:
+                # 有跟踪诊断但未能对齐整组时才建议换选区，读取照片或生成清晰预览失败时保留重试。
+                if (failure_path is not None and path_key(failure_path) in self._reference_tracking_results
+                        and (sequence is None or sequence.partial)):
+                    self._sequence_relay_failure_path = failure_path
+                    if '接力' not in message and not self._relay_add_block_reason(failure_path, ignore_worker=True):
+                        self._sequence_message += ('\n若此后画面已变化（原选区出画、被遮挡），可在失败照片点击“从当前照片接力追踪”，'
+                                                   '框选新的稳定纹理后重新分析。')
                 reference = getattr(worker, 'failure_reference', None)
                 if reference:
                     stage = getattr(worker, 'failure_stage', '') or '分析'

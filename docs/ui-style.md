@@ -73,6 +73,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L4 徽章配置表单 | Viewer [`MetadataBadgesForm`](../SuperViewer/superviewer/rarity_badge.py) | 显示文本输入框旁提供“编辑”按钮，使用原生 `QInputDialog`；应用更新草稿及预览，设置页确定后统一保存，取消不写配置 |
 | L5 面板布尔选项 | `QCheckBox` | 启用/禁用与展开/收起分开；折叠不取消功能 |
 | L5 工具栏显示开关 | [`ToggleToolButton`](../app_common/toggle_button.py) | 蓝底白字选中态；与根规范一致。折叠标题是 disclosure，不使用蓝色开关样式 |
+| L5 BirdStamp 去抖动选区 | [去抖动面板](../SuperBirdStamp/birdstamp/gui/editor_dejitter.py)、原生 `QStackedWidget`、`QPushButton` 和 `QMenu` | 分析、接力、续算和取消在选区组共用主按钮位置，次要操作由同排的「更多」承载。见[工作区设计](ui-design/birdstamp-workspace.md#去抖动选区操作) |
 | L5 动作 | `QPushButton` / `QToolButton`、已有菜单动作 | 主次动作位置一致，保留忙碌、取消及键盘行为 |
 | L5/L3 Viewer 同名 RAW 信息更新 | [`CaptureTimeController / CaptureTimeReport`](../SuperViewer/superviewer/capture_time_controller.py)、原生 `QAction` / `QFileDialog` / `QPlainTextEdit` | “拍摄信息”内提供“从同名 RAW 更新所有信息…”，提示整份 XMP 覆盖；单独更新拍摄时间不再提供菜单项，兼容任务互斥、运行中禁用。地点修改/复制/粘贴直接平铺在同级。失败报告使用可缩放滚动正文和固定关闭按钮，全部成功不弹窗；不改变主窗口布局，预览与备注草稿保留，未找到 RAW 的保留选择 |
 | L1/L5 Viewer 清晰度模型实验入口 | [`BirdSharpnessTraceDialog`](../SuperViewer/superviewer/bird_sharpness_trace_view.py) + 原生 `QPushButton`；既有 `ModelChainHost.add_action` | 顶部左侧常驻「＋ 添加模型（实验）」，右侧保留图像来源；加载/失败时禁用，结果就绪后启用。复用模型链添加动作，空链或全部关闭后仍可直接打开；右侧停靠窗口与滚动保持原布局，参数页「预览」入口、链状态保存和正式计算参数保留 |

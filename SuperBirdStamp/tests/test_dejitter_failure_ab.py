@@ -47,6 +47,7 @@ def test_failed_analysis_compares_actual_reference_and_exact_failed_original(win
     with Image.open(paths[1]) as reference:
         assert ab.image.pixelColor(0, 0).getRgb()[:3] == reference.getpixel((0, 0))
     assert window.current_path == failed
+    assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_relay_add_btn
     assert window.photo_list.currentItem() is window._find_photo_item_by_path(failed)
     assert ab.b_panel.filename.toolTip() == str(failed)
     assert ab.b_mode.currentIndex() == 0 and not window._sequence_result_mode()
@@ -114,6 +115,7 @@ def test_initial_sharp_preview_failure_switches_after_quick_frames_arrive(window
     assert window.current_path == paths[1] and window.current_source_image is not None
     assert not window._sequence_result_mode()
     assert '清晰帧生成失败' in window._sequence_message
+    assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_preprocess_btn
     assert '第 2/2 张图像' in window._sequence_message
     assert window.dejitter_debug_check.isChecked()
     assert '分析失败' in window.dejitter_analysis_progress.format()
@@ -136,6 +138,7 @@ def test_broken_photo_failure_selects_it_without_showing_previous_pixels(window,
     wait_until(lambda: window._preview_decode_worker is None)
     assert window.ab_preview.enabled.isChecked() and window.ab_preview.path == paths[0]
     assert window.current_path == paths[broken_index] and window.current_source_image is None
+    assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_preprocess_btn
     assert window.preview_label.canvas._source_pixmap is None
     assert errors and errors[0][0] == ('文件不存在' if missing else '读取失败')
     window._refresh_preview_label(preserve_view=True)

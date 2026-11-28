@@ -100,14 +100,32 @@ def test_gui_button_continues_relay_from_anchor(window, monkeypatch, tmp_path, d
     window._commit_source_reference_regions(paths[0], (BASE,))
     window._update_dejitter_controls()
     assert window.dejitter_preprocess_btn.text() == '分析并预览成片'
+    window.show()
+    analyze = window.dejitter_preprocess_btn
+    relay = window.dejitter_relay_add_btn
+    actions = window.dejitter_analysis_actions
+    assert actions.currentWidget() is analyze and analyze.isVisible() and not relay.isVisible()
+    assert not window.dejitter_more_actions.isEnabled()
+    # 首次分析前即使另一张照片可主动接力，主操作也应当能够分析整组。
+    _select(window, paths[2])
+    window._update_dejitter_controls()
+    assert actions.currentWidget() is analyze and window.dejitter_more_actions.isEnabled()
+    assert window.dejitter_relay_action.isVisible() and not window.dejitter_analyze_action.isVisible()
+    _select(window, paths[0])
+    window._update_dejitter_controls()
     _analyze(window)
     assert window._sequence_preview.partial
     _select(window, paths[3])
     window._update_dejitter_controls()
-    window.dejitter_relay_add_btn.click()
+    assert actions.currentWidget() is relay and relay.isVisible() and not analyze.isVisible()
+    assert window.dejitter_analyze_action.isVisible() and not window.dejitter_relay_action.isVisible()
+    relay_rect = relay.geometry()
+    relay.click()
+    assert actions.currentWidget() is analyze and analyze.geometry() == relay_rect
     window._commit_source_reference_regions(paths[3], (RELAY,))
     window._update_dejitter_controls()
     assert window.dejitter_preprocess_btn.text() == '继续接力分析 · 从第 4 张起'
+    assert analyze.isVisible() and not relay.isVisible()
     assert '复用已对齐的 2 张' in window.dejitter_preprocess_btn.toolTip()
     step, hint = window._dejitter_next_step()
     assert '继续接力分析' in hint

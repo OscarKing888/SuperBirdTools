@@ -224,11 +224,12 @@ class _BirdStampReferenceTrackingMixin:
         button = getattr(self, "dejitter_preprocess_btn", None)
         if button is None:
             return
-        worker = self._reference_tracking_worker
-        stopping = worker is not None and worker.isInterruptionRequested()
-        button.setText("正在停止…" if stopping else "停止预处理" if worker is not None else "预处理跟踪")
-        button.setEnabled(not self._reference_tracking_shutdown and not stopping
-                          and (worker is not None or self._reference_tracking_input() is not None))
+        if not self._dejitter_tab_active():
+            worker = self._reference_tracking_worker
+            stopping = worker is not None and worker.isInterruptionRequested()
+            button.setText("正在停止…" if stopping else "停止预处理" if worker is not None else "预处理跟踪")
+            button.setEnabled(not self._reference_tracking_shutdown and not stopping
+                              and (worker is not None or self._reference_tracking_input() is not None))
         source = getattr(self, "_dejitter_reference_source", None)
         self.dejitter_edit_reference_btn.setEnabled(bool(source) or self.current_path is not None)
         message = self._reference_tracking_message

@@ -111,7 +111,9 @@ class ExportActionBar(QFrame):
         dejitter = QWidget()
         row = QHBoxLayout(dejitter)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(editor.dejitter_preprocess_btn)
+        self.dejitter_cancel = QPushButton()
+        self.dejitter_cancel.clicked.connect(editor._cancel_dejitter_task)
+        row.addWidget(self.dejitter_cancel)
         row.addWidget(editor.dejitter_export_btn)
         self.actions.add_task(dejitter, editor.dejitter_analysis_progress, editor.dejitter_analysis_complete,
                              editor.dejitter_export_progress, editor.dejitter_export_complete)
@@ -122,7 +124,7 @@ class ExportActionBar(QFrame):
             primary.setProperty('primary', True)
         self._current_button = self._batch_button = None
         for button in (editor.export_current_btn, editor.export_batch_btn, editor.video_export_panel.export_button,
-                       editor.dejitter_export_btn, editor.collage.export_button,
+                       editor.dejitter_preprocess_btn, editor.dejitter_export_btn, editor.collage.export_button,
                        editor.seamless_split.export_current_button, editor.seamless_split.export_button):
             button.installEventFilter(self)
         editor.video_export_panel.busyChanged.connect(self.sync_running_tasks)
@@ -179,6 +181,18 @@ class ExportActionBar(QFrame):
         if e.seamless_split.exporting():
             running.add(4)
         self.actions.show_tasks(self._active_page, running)
+        self.sync_dejitter_cancel()
+
+    def sync_dejitter_cancel(self):
+        e = self.editor
+        button = e.dejitter_preprocess_btn
+        running = e._sequence_worker is not None and e._sequence_progress_kind is not None
+        # 选区折叠、滚出视口或切到其他模式时，底栏进度旁仍可取消原任务。
+        fallback = running and not button.visibleRegion().contains(button.rect().center())
+        self.dejitter_cancel.setVisible(fallback)
+        if fallback:
+            self.dejitter_cancel.setText('取消导出' if e._sequence_exporting else '取消分析')
+            self.dejitter_cancel.setEnabled(not e._sequence_worker.isInterruptionRequested())
 
     def _directory_keys(self):
         index = self.editor.export_tabs.currentIndex()
@@ -242,4 +256,7 @@ class ExportActionBar(QFrame):
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.EnabledChange:
             self.sync_shortcuts()
+        elif (event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Resize, QEvent.Type.Move)
+              and watched is self.editor.dejitter_preprocess_btn):
+            self.sync_dejitter_cancel()
         return super().eventFilter(watched, event)
