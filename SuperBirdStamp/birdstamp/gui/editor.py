@@ -276,7 +276,6 @@ _BANNER_GRADIENT_TOP_OPACITY_PCT_DEFAULT = editor_template.BANNER_GRADIENT_TOP_O
 _BANNER_GRADIENT_TOP_COLOR_DEFAULT = editor_template.BANNER_GRADIENT_TOP_COLOR_DEFAULT
 _BANNER_GRADIENT_BOTTOM_COLOR_DEFAULT = editor_template.BANNER_GRADIENT_BOTTOM_COLOR_DEFAULT
 _DEFAULT_TEMPLATE_CENTER_MODE = editor_template.DEFAULT_TEMPLATE_CENTER_MODE
-_DEFAULT_TEMPLATE_MAX_LONG_EDGE = editor_template.DEFAULT_TEMPLATE_MAX_LONG_EDGE
 _path_key = editor_utils.path_key
 from birdstamp.gui.editor_metadata_state import cached_path_key as _metadata_path_key
 from birdstamp.gui.editor_metadata_state import photo_info_from_snapshot as _metadata_photo_info
@@ -823,12 +822,13 @@ class BirdStampEditorWindow(
 
         self._setup_ui()
         self._apply_image_export_preferences_from_state()
-        self._last_global_export_settings = self._current_global_export_settings()
         self._setup_shortcuts()
         self.export_action_bar.sync_shortcuts()
         self._setup_menu_bar()
         self._apply_system_adaptive_style()
         self._reload_template_combo(preferred="default")
+        self._apply_template_output_defaults()
+        self._last_global_export_settings = self._current_global_export_settings()
         self._set_status("就绪。请添加照片并选择模板。")
         self._show_instant_placeholder_preview()
         self._new_workspace_defaults = self._collect_workspace_payload(self._workspace_autosave_path())
@@ -1393,10 +1393,8 @@ class BirdStampEditorWindow(
         self.reset_override_btn = QPushButton("重置为模板值")
         self.reset_override_btn.setToolTip(
             "<b>重置为模板值</b><br>"
-            "将「裁切比例」「裁切中心」以及当前模板<br>"
-            "记录的裁剪框默认值恢复为<br>"
-            "当前所选模板中存储的默认值，并关闭平台安全框。<br>"
-            "<i>适合撤销手动调整、快速回到模板初始状态。</i>"
+            "将模板的裁剪框、比例、中心和留边应用到当前照片，并关闭平台安全框。<br>"
+            "工作区的输出最大长边也会恢复为所选模板的默认值。"
         )
         self.reset_override_btn.clicked.connect(self._reset_template_overrides)
         self.apply_all_btn = QPushButton("全部应用")
@@ -3468,7 +3466,7 @@ class BirdStampEditorWindow(
 
 
 
-    def _reload_template_combo(self, preferred: str | None, *, apply_crop_defaults: bool = True) -> None:
+    def _reload_template_combo(self, preferred: str | None) -> None:
         _ensure_template_repository(self.template_dir)
         names = _list_template_names(self.template_dir)
         self.template_paths = {name: self.template_dir / f"{name}.json" for name in names}
@@ -3485,9 +3483,6 @@ class BirdStampEditorWindow(
             return
 
         self._load_selected_template(self.template_combo.currentText())
-        if apply_crop_defaults:
-            self._apply_template_crop_settings_to_main_output()
-        self._apply_template_max_edge_to_main_output()
 
     def _load_selected_template(self, name: str) -> None:
         path = self.template_paths.get(name)
@@ -3499,7 +3494,8 @@ class BirdStampEditorWindow(
             self._show_error("模板错误", str(exc))
             self.current_template_payload = _default_template_payload(name="default")
 
-    def _apply_template_crop_settings_to_main_output(self) -> None:
+    def _apply_template_output_defaults(self) -> None:
+        """仅在初始化和显式重置时将模板默认值写入当前输出设置。"""
         payload = self.current_template_payload
         ratio_idx = self._ratio_combo_index_for_value(_parse_ratio_value(payload.get("ratio")))
         if ratio_idx >= 0:
@@ -3510,13 +3506,14 @@ class BirdStampEditorWindow(
         self._custom_center = (payload.get("custom_center_x", 0.5), payload.get("custom_center_y", 0.5))
         self._apply_crop_padding_state_from_settings(payload)
         self._crop_box_override = _template_context.normalize_crop_box(payload.get("crop_box"))
+        max_edge_idx = self._ensure_max_edge_option(payload["max_long_edge"])
+        with QSignalBlocker(self.max_edge_combo):
+            self.max_edge_combo.setCurrentIndex(max_edge_idx)
 
     def _reset_template_overrides(self) -> None:
-        """将模板裁切 Stage 的所有选项恢复为当前模板中存储的值。"""
         settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
         self.current_template_payload = self._resolve_base_template_payload(settings)
-        self._apply_template_crop_settings_to_main_output()
-        self._apply_template_max_edge_to_main_output()
+        self._apply_template_output_defaults()
         self.platform_safe_area_combo.blockSignals(True)
         self.platform_safe_area_combo.setCurrentIndex(self.platform_safe_area_combo.findData('off'))
         self.platform_safe_area_combo.blockSignals(False)
@@ -3528,16 +3525,6 @@ class BirdStampEditorWindow(
             self.render_preview()
             self._schedule_workspace_autosave()
 
-    def _apply_template_max_edge_to_main_output(self) -> None:
-        try:
-            max_edge = max(0, int(self.current_template_payload.get("max_long_edge") or _DEFAULT_TEMPLATE_MAX_LONG_EDGE))
-        except Exception:
-            max_edge = _DEFAULT_TEMPLATE_MAX_LONG_EDGE
-        max_edge_idx = self._ensure_max_edge_option(max_edge)
-        if max_edge_idx >= 0:
-            with QSignalBlocker(self.max_edge_combo):
-                self.max_edge_combo.setCurrentIndex(max_edge_idx)
-
     def _on_template_changed(self, name: str) -> None:
         if hasattr(self, 'overlay_panel'):
             self.overlay_panel.flush_text()
@@ -3545,8 +3532,6 @@ class BirdStampEditorWindow(
         if not name:
             return
         self._load_selected_template(name)
-        # 切换模板时沿用照片的构图，输出长边仍取自新模板。
-        self._apply_template_max_edge_to_main_output()
         self._invalidate_original_mode_cache()
         if self.current_path:
             self._on_output_settings_changed()
@@ -3576,20 +3561,21 @@ class BirdStampEditorWindow(
         dialog.deleteLater()
         photo_settings = None
         if self.current_path and not self._is_placeholder_active():
-            # 旧工作区可能只在照片信息中保存裁切框，先按当前实例解析完整的裁切设置。
             photo_settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
             preferred = photo_settings["template_name"]
-        self._reload_template_combo(preferred=preferred, apply_crop_defaults=photo_settings is None)
+        self._reload_template_combo(preferred=preferred)
         if photo_settings is not None:
-            if preferred in self.template_paths:
-                photo_settings["template_payload"] = self.current_template_payload
-                photo_settings["max_long_edge"] = self._selected_max_long_edge()
-            else:
+            if preferred not in self.template_paths:
                 # 已移除的模板仍可通过实例快照显示，不能将当前照片误存为列表中的第一个模板。
                 with QSignalBlocker(self.template_combo):
                     self.template_combo.addItem(preferred)
+                    self.template_combo.setCurrentText(preferred)
                     self.template_combo.model().item(self.template_combo.count() - 1).setEnabled(False)
-            self._apply_render_settings_to_ui(photo_settings)
+                self.current_template_payload = photo_settings["template_payload"]
+            # 旧工作区可能只在 PhotoInfo 中保存裁剪框。
+            if (self._crop_box_override is None
+                    and "crop_box" not in self.photo_render_overrides.get(_path_key(self.current_path), {})):
+                self._crop_box_override = photo_settings["crop_box"]
             self._on_output_settings_changed()
         if self.current_path:
             self._preview_debounce_timer.stop()

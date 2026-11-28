@@ -1028,7 +1028,7 @@ class _BirdStampWorkspaceMixin:
                 self.photo_start_number_spin.blockSignals(blocked)
             current_render_settings = self._normalize_render_settings(
                 editor_state.get("current_render_settings"),
-                fallback=self._build_current_render_settings(),
+                fallback=self._new_workspace_defaults["editor_state"]["current_render_settings"],
             )
             # 去抖动参考区为全局导出设置，需在照片选择前先恢复，确保后续 settings 携带。
             restore_dejitter = getattr(self, "_restore_dejitter_reference_from_settings", None)
@@ -1049,8 +1049,9 @@ class _BirdStampWorkspaceMixin:
                     "draw_focus": current_render_settings.get("draw_focus"),
                     PIPELINE_STAGE_ORDER_KEY: current_render_settings.get(PIPELINE_STAGE_ORDER_KEY),
                     PIPELINE_STAGE_ENABLED_KEY: current_render_settings,
-                    "max_long_edge": current_render_settings.get("max_long_edge"),
                 }
+            # 旧工作区可能只在当前渲染参数中保存长边。已保存的全局值（含 0）优先。
+            global_export_state = {"max_long_edge": current_render_settings["max_long_edge"], **global_export_state}
             image_export_state = editor_state.get("image_export")
             video_export_state = editor_state.get("video_export")
             preview_state = editor_state.get("preview")

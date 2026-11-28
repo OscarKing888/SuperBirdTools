@@ -23,7 +23,7 @@
 
 ## 4. 主编辑器与模板对话框集成
 
-- **editor.py** 中的 `_on_canvas_crop_box_changed` 接收 `preview_label.canvas.crop_box_changed`，更新照片的 `_crop_box_override` 并触发 `_on_crop_settings_changed`。切换模板保留逐图裁剪。点击「重置为模板值」时，`_apply_template_crop_settings_to_main_output` 将模板的裁剪设置应用到当前照片。
+- **editor.py** 中的 `_on_canvas_crop_box_changed` 接收 `preview_label.canvas.crop_box_changed`，更新照片的 `_crop_box_override` 并触发 `_on_crop_settings_changed`。切换模板保留逐图裁剪。点击「重置为模板值」时，`_apply_template_output_defaults` 将模板的裁剪设置应用到当前照片，并更新工作区的输出最大长边。
 - **editor_renderer._apply_preview_overlay_options_from_ui**：根据「调整裁剪框」设置 `canvas.set_crop_edit_mode`，并根据 `_selected_ratio()` 与 `_is_ratio_free` 设置 `canvas.set_crop_ratio_constraint`。
 - **editor_template_dialog.py**：同样新增「调整裁剪框」、连接 `canvas.crop_box_changed` 到 `_on_tmpl_canvas_crop_box_changed`（写回 `current_payload["crop_box"]` 并 `_refresh_preview`）；`_apply_preview_overlay_options` 中同步 canvas 的裁剪编辑模式与比例约束；预览分支中 `_compute_crop_plan` 增加 `crop_box_override`（来自 `current_payload["crop_box"]`）；`_template_ratio_combo_index_for_value` 支持 `RATIO_FREE`。
 

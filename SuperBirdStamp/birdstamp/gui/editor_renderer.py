@@ -1326,7 +1326,6 @@ class _BirdStampRendererMixin:
         widgets_to_block = [
             self.template_combo,
             self.ratio_combo,
-            self.max_edge_combo,
         ]
         text_scale_slider = getattr(self, "text_scale_slider", None)
         if text_scale_slider is not None:
@@ -1361,9 +1360,6 @@ class _BirdStampRendererMixin:
                 if center_idx >= 0:
                     combo.setCurrentIndex(center_idx)
 
-            max_edge_idx = self._ensure_max_edge_option(int(normalized["max_long_edge"]))
-            if max_edge_idx >= 0:
-                self.max_edge_combo.setCurrentIndex(max_edge_idx)
             if text_scale_slider is not None:
                 text_scale_slider.setValue(round(normalized["text_scale"] * 100))
                 self.text_scale_value_label.setText(f"{text_scale_slider.value()}%")

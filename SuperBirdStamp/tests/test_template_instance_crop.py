@@ -1,4 +1,4 @@
-"""编辑或切换模板时保留逐图裁剪，显式重置才采用模板裁剪。"""
+"""编辑或切换模板仅更新叠加内容，显式重置才采用模板的输出参数。"""
 import pytest
 from PIL import Image
 from PyQt6.QtTest import QSignalSpy
@@ -9,6 +9,12 @@ from birdstamp.gui.editor_template_dialog import TemplateManagerDialog
 from birdstamp.gui.editor_utils import path_key
 from birdstamp.workspace import read_workspace_json, write_workspace_json
 from test_overlay_editor import window
+
+
+def _assert_settings_preserved(before, after, *changed_keys):
+    assert before.keys() == after.keys()
+    for key in before.keys() - set(changed_keys):
+        assert after[key] == before[key], key
 
 
 @pytest.mark.parametrize(('name', 'last_viewed'), [
@@ -22,6 +28,8 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
             name=template, ratio='free', center_mode='image', fields=[], overlays=[], max_long_edge=0,
             crop_padding_top=0, crop_padding_bottom=0, crop_padding_left=0, crop_padding_right=0))
     window._reload_template_combo(preferred=name)
+    window.reset_override_btn.click()
+    window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(256))
     settings = window._build_current_render_settings()
     photos = [tmp_path / '白鹭.png', tmp_path / '翠鸟.png']
     boxes = [(-.125, .125, .625, .875), (.25, .25, .75, .75)]
@@ -35,15 +43,20 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
         window._on_canvas_crop_box_changed(box)
         assert window._photo_crop_box_for_path(path) == pytest.approx(box)
     padding = window._get_crop_padding_state()
+    window.text_scale_slider.setValue(150)
+    window.draw_banner_check.setChecked(False)
+    before = window._build_current_render_settings()
     if last_viewed != name:
         # 旧工作区的框也可能只存在于 PhotoInfo。
         del window.photo_render_overrides[path_key(photos[0])]['crop_box']
+        window._crop_box_override = None
     changes = QSignalSpy(window.template_combo.currentTextChanged)
 
     def edit_template(dialog):
         dialog._reload_template_list(preferred=name)
         # 模板本身改成不裁切、添加文字，与照片的手动框和画幅不同。
         dialog.template_ratio_combo.setCurrentIndex(dialog.template_ratio_combo.findData('no_crop'))
+        dialog._set_tmpl_max_long_edge_value(48)
         dialog.overlay_panel.add('text')
         dialog.overlay_panel.edit('text', '编辑后的模板')
         dialog._reload_template_list(preferred=last_viewed)
@@ -56,6 +69,8 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
     assert len(changes) == 0
     current = window._build_current_render_settings()
     assert current['template_name'] == name
+    assert current['template_payload']['max_long_edge'] == 48
+    _assert_settings_preserved(before, current, 'template_payload')
     assert current['crop_box'] == pytest.approx(boxes[0])
     assert window._selected_ratio() == 'free' and window._selected_center_mode() == 'custom'
     assert window._custom_center == pytest.approx(editor_core.box_center(boxes[0]))
@@ -70,10 +85,12 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
     workspace = tmp_path / '保留裁剪.birdstamp-workspace.json'
     write_workspace_json(workspace, window._collect_workspace_payload(workspace))
     saved = read_workspace_json(workspace)
+    assert saved['editor_state']['global_export_settings']['max_long_edge'] == 256
     for job, entry, path, box in zip(jobs, saved['photos'], photos, boxes, strict=True):
         assert window.photo_render_overrides[path_key(path)]['crop_box'] == pytest.approx(box)
         assert entry['render_settings']['crop_box'] == pytest.approx(box)
         assert job.settings['crop_box'] == pytest.approx(box)
+        assert job.settings['max_long_edge'] == 256
         with render_video_frame(job) as rendered:
             assert rendered.size == (round(160 * (box[2] - box[0])), round(80 * (box[3] - box[1])))
     window._restore_workspace_payload(saved, workspace, mark_as_current_workspace=False, autosave_after_restore=False)
@@ -82,9 +99,57 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
     for path, box in reversed(list(zip(photos, boxes))):
         window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
         assert window._crop_box_override == pytest.approx(box)
+        assert window._selected_max_long_edge() == 256
     window.reset_override_btn.click()
     assert window._selected_ratio() == 'no_crop' and window._crop_box_override is None
+    assert window._selected_max_long_edge() == 48
+    job, = window._build_export_render_jobs([photos[0]], precompute_crop_plans=False)
+    with render_video_frame(job) as rendered:
+        assert rendered.size == (48, 24)
     assert window._photo_crop_box_for_path(photos[1]) == pytest.approx(boxes[1])
+
+
+def test_template_manager_keeps_settings_prepared_before_adding_photos(window, monkeypatch):
+    name = '待用模板'
+    editor_template.save_template_payload(window.template_dir / f'{name}.json', dict(
+        name=name, ratio='no_crop', max_long_edge=640, overlays=[dict(type='text', text='新布局')]))
+    window.ratio_combo.setCurrentIndex(window.ratio_combo.findData('free'))
+    window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(960))
+    before = window._build_current_render_settings()
+
+    def choose_template(dialog):
+        dialog._reload_template_list(preferred=name)
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(TemplateManagerDialog, '_load_preview_source', lambda self: None)
+    monkeypatch.setattr(TemplateManagerDialog, 'exec', choose_template)
+    window._open_template_manager()
+    current = window._build_current_render_settings()
+    assert current['template_name'] == name and current['template_payload']['overlays'][0]['text'] == '新布局'
+    _assert_settings_preserved(before, current, 'template_name', 'template_payload')
+    window.reset_override_btn.click()
+    assert window._selected_ratio() == 'no_crop' and window._selected_max_long_edge() == 640
+
+
+@pytest.mark.parametrize(('global_settings', 'has_photo', 'expected'), [({'max_long_edge': 0}, False, 0), ({}, True, 720)])
+def test_workspace_restores_its_own_resize_limit(window, tmp_path, global_settings, has_photo, expected):
+    workspace = tmp_path / '输出设置.birdstamp-workspace.json'
+    payload = window._collect_workspace_payload(workspace)
+    state = payload['editor_state']
+    state['global_export_settings'] = global_settings
+    # 旧工作区可能只在当前渲染设置中记下输出长边。
+    state['current_render_settings']['max_long_edge'] = 720
+    if has_photo:
+        photo = tmp_path / '旧照片.png'
+        with Image.new('RGB', (16, 8), 'white') as image:
+            image.save(photo)
+        payload['photos'] = [dict(path=str(photo), render_settings=dict(max_long_edge=512))]
+    window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(960))
+    window._restore_workspace_payload(payload, workspace, mark_as_current_workspace=False, autosave_after_restore=False)
+    while window._workspace_restore_in_progress():
+        window._process_workspace_restore_photo_batch()
+    assert window._selected_max_long_edge() == expected
 
 
 def test_removed_template_keeps_instance_snapshot_until_another_template_is_chosen(window, monkeypatch, tmp_path):
@@ -93,6 +158,7 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     template = window.template_dir / '已移除的模板.json'
     editor_template.save_template_payload(template, dict(name=template.stem, ratio='free', center_mode='image'))
     window._reload_template_combo(preferred=template.stem)
+    window.reset_override_btn.click()
     photo = tmp_path / '保留快照.png'
     with Image.new('RGB', (160, 80), 'white') as image:
         image.save(photo)
@@ -128,7 +194,8 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     assert window._crop_box_override == window.current_template_payload.get('crop_box')
 
 
-def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
+@pytest.mark.parametrize('max_edge', [0, 96])
+def test_template_switch_keeps_instance_settings_until_explicit_reset(window, tmp_path, max_edge):
     name = '新方形模板'
     template = dict(name=name, ratio=1, center_mode='custom', custom_center_x=.6, custom_center_y=.5,
                     crop_box=[.35, 0, .85, 1], crop_padding_top=7, crop_padding_bottom=8,
@@ -136,6 +203,8 @@ def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
                     max_long_edge=1024, overlays=[dict(type='text', id='caption', text='新模板文字')])
     editor_template.save_template_payload(window.template_dir / f'{name}.json', template)
     window._reload_template_combo(preferred='default')
+    window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(max_edge))
+    window.draw_banner_check.setChecked(False)
     initial = window._build_current_render_settings()
     crop_keys = ('ratio', 'center_mode', 'custom_center_x', 'custom_center_y', 'crop_box', 'crop_padding_top',
                  'crop_padding_bottom', 'crop_padding_left', 'crop_padding_right', 'crop_padding_fill')
@@ -149,17 +218,21 @@ def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
         cx, cy = editor_core.box_center(box) if box else (None, None)
         settings = dict(initial, ratio=ratio, center_mode=center, crop_box=box, custom_center_x=cx, custom_center_y=cy,
                         crop_padding_top=11, crop_padding_bottom=12, crop_padding_left=13, crop_padding_right=14,
-                        crop_padding_fill='#778899')
+                        crop_padding_fill='#778899', text_scale=1.5, platform_safe_area='douyin',
+                        overlay_override=dict(overlays=[dict(type='text', id='old', text='原先的图层')]))
         window._append_photo_path_to_list(path, existing_keys=set(), default_settings=settings)
         crops[path] = {key: settings[key] for key in crop_keys}
 
     for path, crop in crops.items():
         window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+        before = window._build_current_render_settings()
         window.template_combo.setCurrentText(name)
         window.render_preview()
         current = window._build_current_render_settings()
         assert current['template_name'] == name and current['template_payload']['overlays'][0]['text'] == '新模板文字'
-        assert current['max_long_edge'] == template['max_long_edge']
+        assert current['overlay_override'] is None
+        _assert_settings_preserved(before, current, 'template_name', 'template_payload', 'overlay_override')
+        assert current['max_long_edge'] == max_edge
         assert {key: current[key] for key in crop_keys} == crop
         assert window._photo_crop_box_for_path(path) == crop['crop_box']
         assert {key: window.photo_render_overrides[path_key(path)][key] for key in crop_keys} == crop
@@ -171,12 +244,13 @@ def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
                                                   window._current_preview_outer_pad()) == pytest.approx(crop['crop_box'])
 
     jobs = window._build_export_render_jobs(list(crops), precompute_crop_plans=False)
-    for job, size in zip(jobs, [(120, 60), (40, 40), (160, 80)], strict=True):
+    sizes = [(96, 48), (40, 40), (96, 48)] if max_edge else [(120, 60), (40, 40), (160, 80)]
+    for job, size in zip(jobs, sizes, strict=True):
         with render_video_frame(job) as rendered:
             assert rendered.size == size
 
     # 别的照片处于选中状态时，模板自身的默认框也可能已被编辑。
-    template.update(crop_box=[.4, 0, .9, 1], custom_center_x=.65)
+    template.update(crop_box=[.4, 0, .9, 1], custom_center_x=.65, max_long_edge=64)
     editor_template.save_template_payload(window.template_dir / f'{name}.json', template)
     workspace = tmp_path / '切换模板.birdstamp-workspace.json'
     write_workspace_json(workspace, window._collect_workspace_payload(workspace))
@@ -187,10 +261,12 @@ def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
     first = next(iter(crops))
     window.photo_list.setCurrentItem(window._find_photo_item_by_path(first))
     assert window._crop_box_override == crops[first]['crop_box']
+    assert window._selected_max_long_edge() == max_edge
     window.reset_override_btn.click()
     reset = window._build_current_render_settings()
     assert {key: reset[key] for key in crop_keys} == {key: reset['template_payload'][key] for key in crop_keys}
     assert window._photo_crop_box_for_path(first) == tuple(template['crop_box'])
+    assert reset['max_long_edge'] == 64
     for path, crop in crops.items():
         if path != first:
             assert {key: window.photo_render_overrides[path_key(path)][key] for key in crop_keys} == crop
