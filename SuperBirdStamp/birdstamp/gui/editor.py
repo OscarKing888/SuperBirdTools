@@ -3589,13 +3589,18 @@ class BirdStampEditorWindow(
         log.info("opening template manager dialog")
         stat_reset()
         stat_begin("template_manager_open")
-        dialog = TemplateManagerDialog(template_dir=self.template_dir, placeholder=self.placeholder, parent=self)
+        layout_key = 'template_manager_layout'
+        dialog = TemplateManagerDialog(template_dir=self.template_dir, placeholder=self.placeholder, parent=self,
+                                       saved_layout=self._load_editor_export_state_value(layout_key))
         stat_end("template_manager_open")
         for line in stat_report(return_lines=True) or []:
             log.info(line)
-        dialog.showMaximized()
+        # 由 exec 首次显示，浮动编辑面板与模板窗口共享同一模态范围。
+        dialog.setWindowState(dialog.windowState() | Qt.WindowState.WindowMaximized)
         dialog.exec()
         preferred = dialog.current_template_name
+        self._save_editor_export_state_value(layout_key, dialog.panel_workspace.saved_layout())
+        dialog.deleteLater()
         self._reload_template_combo(preferred=preferred)
         if self.current_path:
             settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)

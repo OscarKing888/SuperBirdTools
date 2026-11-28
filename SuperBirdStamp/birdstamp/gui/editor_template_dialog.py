@@ -43,7 +43,7 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSizePolicy,
     QSpinBox,
-    QSplitter,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -61,7 +61,9 @@ from app_common.preview_canvas import (
 )
 from birdstamp.gui import editor_core, editor_options, editor_template, editor_utils, template_context as _template_context
 from birdstamp.gui.color_editor import ColorEditor
+from birdstamp.gui.editor_export_choices import ExportChoiceRow
 from birdstamp.gui.overlay_panel import OverlayPanel
+from birdstamp.gui.template_dock_workspace import TemplateDockWorkspace
 from birdstamp.gui.template_preview_format import preview_format_overridden, template_preview_settings
 from app_common.filterable_combo import FilterableComboBox as _FilterableComboBox
 from birdstamp.gui.font_picker import FontPicker
@@ -422,6 +424,8 @@ class TemplateManagerDialog(QDialog):
         template_dir: Path,
         placeholder: Image.Image | None = None,
         parent: QWidget | None = None,
+        *,
+        saved_layout: dict | None = None,
     ) -> None:
         from app_common.stat import stat_span
 
@@ -453,7 +457,7 @@ class TemplateManagerDialog(QDialog):
             self._load_preview_source()
 
         with stat_span("tmpl_setup_ui"):
-            self._setup_ui()
+            self._setup_ui(saved_layout)
         with stat_span("tmpl_reload_template_list"):
             self._reload_template_list(preferred=None)
         with stat_span("tmpl_refresh_preview_label"):
@@ -511,13 +515,10 @@ class TemplateManagerDialog(QDialog):
     # UI construction
     # ------------------------------------------------------------------
 
-    def _setup_ui(self) -> None:
+    def _setup_ui(self, saved_layout: dict | None) -> None:
         from app_common.stat import stat_span
 
         root_layout = QHBoxLayout(self)
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        root_layout.addWidget(splitter)
-
         with stat_span("tmpl_build_list_panel"):
             left_panel = self._build_template_list_panel()
 
@@ -531,15 +532,9 @@ class TemplateManagerDialog(QDialog):
         with stat_span("tmpl_build_preview_panel"):
             preview_panel = self._build_preview_panel()
 
-        splitter.addWidget(left_panel)
-        splitter.addWidget(editor_scroll)
-        splitter.addWidget(preview_panel)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 6)
-        splitter.setStretchFactor(2, 3)
-        left_panel.setMaximumWidth(200)
-        splitter.setSizes([160, 920, 500])
-        splitter.setChildrenCollapsible(False)
+        self.panel_workspace = TemplateDockWorkspace(left_panel, preview_panel, editor_scroll, saved_layout)
+        self.layout_button.setMenu(self.panel_workspace.menu)
+        root_layout.addWidget(self.panel_workspace)
 
     def _build_template_list_panel(self) -> QWidget:
         """左侧面板：固定导入/导出操作、模板列表及新增/复制/删除。"""
@@ -548,7 +543,16 @@ class TemplateManagerDialog(QDialog):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        layout.addWidget(QLabel("模板列表"))
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("模板列表"))
+        heading.addStretch(1)
+        self.layout_button = QToolButton()
+        self.layout_button.setText("布局")
+        self.layout_button.setAccessibleName("模板面板布局")
+        self.layout_button.setToolTip("显示编辑面板或恢复默认布局。拖动面板标题栏可以停靠或浮动。")
+        self.layout_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        heading.addWidget(self.layout_button)
+        layout.addLayout(heading)
 
         transfer_buttons = QHBoxLayout()
         self.import_template_btn = QPushButton("导入")
@@ -584,16 +588,10 @@ class TemplateManagerDialog(QDialog):
         buttons.addWidget(btn_delete)
 
         layout.addLayout(buttons)
-        for button in panel.findChildren(QPushButton):
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        # 分栏缩小时仍保留完整按钮文字；列表自己滚动，操作区始终可达。
-        for button in (self.import_template_btn, self.export_template_btn):
-            button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         return panel
 
     def _build_editor_panel(self) -> QWidget:
-        """中间面板：当前模板各分组。"""
+        """当前模板的属性与叠加层编辑区。"""
         from app_common.stat import stat_span
 
         panel = QWidget()
@@ -623,10 +621,8 @@ class TemplateManagerDialog(QDialog):
         return panel
 
     def _build_preview_panel(self) -> QWidget:
-        """右侧面板：预览图。"""
+        """可停靠的预览工具和画布。"""
         panel = QWidget()
-        panel.setMinimumWidth(120)
-        panel.setMaximumWidth(1024)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
@@ -651,26 +647,26 @@ class TemplateManagerDialog(QDialog):
         self.preview_orientation_combo.currentIndexChanged.connect(self._on_preview_format_changed)
         self.preview_ratio_combo.currentIndexChanged.connect(self._on_preview_format_changed)
 
-        preview_toolbar = QHBoxLayout()
-        preview_toolbar.setContentsMargins(0, 0, 0, 0)
-        preview_toolbar.setSpacing(8)
+        preview_toolbar = ExportChoiceRow()
+        preview_toolbar.layout().setSpacing(6)
 
         self.show_crop_effect_check = ToggleToolButton("显示裁切效果")
         self.show_crop_effect_check.setChecked(True)
         self.show_crop_effect_check.toggled.connect(self._on_preview_overlay_toggled)
-        preview_toolbar.addWidget(self.show_crop_effect_check)
+        preview_toolbar.add_option(self.show_crop_effect_check)
 
         self.crop_edit_mode_check = ToggleToolButton("调整裁剪框")
         self.crop_edit_mode_check.setToolTip("拖动手柄即可显示分辨率参考线，靠近虚线框时吸附至配置的档位。")
         self.crop_edit_mode_check.toggled.connect(self._on_preview_overlay_toggled)
-        preview_toolbar.addWidget(self.crop_edit_mode_check)
         self.overlay_edit_check = ToggleToolButton("编辑叠加层")
         self.overlay_edit_check.setToolTip("拖动移动，角手柄缩放，顶部手柄旋转；Esc 退出")
         self.overlay_edit_check.toggled.connect(self._toggle_overlay_edit)
-        preview_toolbar.addWidget(self.overlay_edit_check)
 
+        alpha_control = QWidget()
+        alpha_layout = QHBoxLayout(alpha_control)
+        alpha_layout.setContentsMargins(0, 0, 0, 0)
         self.crop_effect_alpha_label = QLabel("Alpha")
-        preview_toolbar.addWidget(self.crop_effect_alpha_label)
+        alpha_layout.addWidget(self.crop_effect_alpha_label)
 
         self.crop_effect_alpha_slider = QSlider(Qt.Orientation.Horizontal)
         self.crop_effect_alpha_slider.setRange(0, 255)
@@ -679,21 +675,22 @@ class TemplateManagerDialog(QDialog):
         self.crop_effect_alpha_slider.setValue(_DEFAULT_CROP_EFFECT_ALPHA)
         self.crop_effect_alpha_slider.setFixedWidth(120)
         self.crop_effect_alpha_slider.valueChanged.connect(self._on_preview_crop_effect_alpha_changed)
-        preview_toolbar.addWidget(self.crop_effect_alpha_slider)
+        alpha_layout.addWidget(self.crop_effect_alpha_slider)
 
         self.crop_effect_alpha_value_label = QLabel(str(_DEFAULT_CROP_EFFECT_ALPHA))
         self.crop_effect_alpha_value_label.setMinimumWidth(28)
-        preview_toolbar.addWidget(self.crop_effect_alpha_value_label)
+        alpha_layout.addWidget(self.crop_effect_alpha_value_label)
+        preview_toolbar.add_option(alpha_control)
 
         self.show_focus_box_check = ToggleToolButton("显示对焦点")
         self.show_focus_box_check.setChecked(True)
         self.show_focus_box_check.toggled.connect(self._on_preview_overlay_toggled)
-        preview_toolbar.addWidget(self.show_focus_box_check)
+        preview_toolbar.add_option(self.show_focus_box_check)
 
         self.show_bird_box_check = ToggleToolButton("显示鸟体框")
         self.show_bird_box_check.setChecked(True)
         self.show_bird_box_check.toggled.connect(self._on_preview_overlay_toggled)
-        preview_toolbar.addWidget(self.show_bird_box_check)
+        preview_toolbar.add_option(self.show_bird_box_check)
 
         self.preview_grid_combo = QComboBox()
         self.preview_grid_combo.setFixedWidth(_PREVIEW_GRID_MODE_COMBO_WIDTH)
@@ -708,7 +705,7 @@ class TemplateManagerDialog(QDialog):
             self.preview_grid_combo.setCurrentIndex(current_grid_index)
         self.preview_grid_combo.setToolTip("设置模板预览构图辅助线；显示范围会限制在当前裁切区域内。")
         self.preview_grid_combo.currentIndexChanged.connect(self._on_preview_grid_mode_changed)
-        preview_toolbar.addWidget(self.preview_grid_combo)
+        preview_toolbar.add_option(self.preview_grid_combo)
 
         self.preview_grid_line_width_combo = QComboBox()
         self.preview_grid_line_width_combo.setFixedWidth(_PREVIEW_GRID_LINE_WIDTH_COMBO_WIDTH)
@@ -721,7 +718,7 @@ class TemplateManagerDialog(QDialog):
             self.preview_grid_line_width_combo.setCurrentIndex(current_width_index)
         self.preview_grid_line_width_combo.setToolTip("设置构图辅助线线宽。")
         self.preview_grid_line_width_combo.currentIndexChanged.connect(self._on_preview_grid_line_width_changed)
-        preview_toolbar.addWidget(self.preview_grid_line_width_combo)
+        preview_toolbar.add_option(self.preview_grid_line_width_combo)
 
         self.preview_scale_combo = QComboBox()
         configure_preview_scale_preset_combo(
@@ -730,23 +727,22 @@ class TemplateManagerDialog(QDialog):
             fixed_width=_PREVIEW_SCALE_COMBO_WIDTH,
         )
         self.preview_scale_combo.activated.connect(self._on_preview_scale_preset_activated)
-        preview_toolbar.addWidget(self.preview_scale_combo)
+        preview_toolbar.add_option(self.preview_scale_combo)
 
         mode_toolbar = QHBoxLayout()
         for widget in (self.crop_edit_mode_check, self.overlay_edit_check):
-            preview_toolbar.removeWidget(widget)
             widget.setMinimumWidth(widget.sizeHint().width())
             mode_toolbar.addWidget(widget)
         mode_toolbar.addStretch(1)
         layout.addLayout(mode_toolbar)
-        preview_toolbar.addStretch(1)
-        layout.addLayout(preview_toolbar)
+        layout.addWidget(preview_toolbar)
 
         preview_group = CollapsibleSection("预览")
         preview_layout = QVBoxLayout(preview_group.body)
         self.preview_label = PreviewWithStatusBar(
             canvas=EditorPreviewCanvas(placeholder_text="暂无预览"),
         )
+        self.preview_label._status_label.setWordWrap(True)
         canvas = self.preview_label.canvas
         self.overlay_session = OverlaySession(canvas, self.overlay_panel, committed=self._refresh_preview)
         canvas.overlay_exit_requested.connect(lambda: self.overlay_edit_check.setChecked(False))
