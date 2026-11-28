@@ -18,6 +18,8 @@ _PATHS = {
     'clear': 'M3 5h16 M3 10h12 M3 15h5 M14 14l7 7 M21 14l-7 7',
     'thumbnails': 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     'columns': 'M3 4h18v16H3z M3 9h18 M9 9v11 M15 9v11',
+    'move-up': 'M4 16l8-8 8 8',
+    'move-down': 'M4 8l8 8 8-8',
     'link-db': 'M9.5 14.5l5-5 M8.5 11l-3 3a3.9 3.9 0 0 0 5.5 5.5l3-3 '
                'M10 7.5l3-3A3.9 3.9 0 0 1 18.5 10l-3 3',
     'databases': 'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0z M4 6v12a8 3 0 0 0 16 0V6 '

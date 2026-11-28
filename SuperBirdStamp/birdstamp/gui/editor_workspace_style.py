@@ -81,6 +81,12 @@ def _stylesheet(c):
         }}
         QToolButton#BirdStampBrand:hover {{ background: {c.hover}; }}
         QToolButton#BirdStampBrand:focus {{ border-color: {c.accent}; }}
+        QToolButton[photoOrderAction="true"] {{
+            background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 0;
+        }}
+        QToolButton[photoOrderAction="true"]:enabled:hover {{ background: {c.hover}; }}
+        QToolButton[photoOrderAction="true"]:enabled:pressed {{ background: {c.selection}; }}
+        QToolButton[photoOrderAction="true"]:focus {{ border-color: {c.accent}; }}
         QTabBar[birdstampNavigation="true"]::tab {{
             color: {c.muted}; background: transparent;
             border: 1px solid transparent; border-bottom-width: 2px;

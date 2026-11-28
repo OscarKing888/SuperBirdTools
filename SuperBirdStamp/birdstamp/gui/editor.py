@@ -151,6 +151,7 @@ from birdstamp.gui.editor_photo_list import (
     PhotoListItem,
     PhotoListWidget,
 )
+from birdstamp.gui.editor_photo_icons import PhotoToolIcon
 from birdstamp.gui.editor_photo_toolbar import PhotoListToolBar
 from birdstamp.gui.editor_workspace_style import apply_workspace_style, navigation_tabs
 from birdstamp.gui.editor_collapsible import CollapsibleSection, CurrentPageTabWidget
@@ -1283,20 +1284,28 @@ class BirdStampEditorWindow(
         numbering_row.addWidget(numbering_label)
         numbering_row.addWidget(self.photo_start_number_spin)
         numbering_row.addStretch(1)
+        move_buttons = QHBoxLayout()
+        move_buttons.setSpacing(2)
+        numbering_row.addLayout(move_buttons)
         self.photo_move_up_button = QToolButton()
         self.photo_move_down_button = QToolButton()
-        for button, text, arrow, direction in (
-            (self.photo_move_up_button, "上移", Qt.ArrowType.UpArrow, -1),
-            (self.photo_move_down_button, "下移", Qt.ArrowType.DownArrow, 1),
+        for button, text, icon_name, direction in (
+            (self.photo_move_up_button, "上移", "move-up", -1),
+            (self.photo_move_down_button, "下移", "move-down", 1),
         ):
             button.setText(text)
-            button.setArrowType(arrow)
+            button.setProperty("photoOrderAction", True)
+            button.setIcon(QIcon(PhotoToolIcon(icon_name)))
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(24, 22)
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setAccessibleName(f"照片{text}")
             button.setToolTip(f"将选中的照片{text}一行（支持多选），并使用手动顺序。")
             button.setEnabled(False)
             button.clicked.connect(lambda checked=False, step=direction: self._move_selected_photos(step))
-            numbering_row.addWidget(button)
+            move_buttons.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         photos_layout.addLayout(numbering_row)
 
         self.photo_list_progress = QProgressBar()

@@ -5,6 +5,7 @@ import time
 import pytest
 from PIL import Image
 from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from birdstamp import config
@@ -145,6 +146,24 @@ def test_start_number_validation(value, expected):
     assert normalize_start_number(value) == expected
 
 
+@pytest.mark.parametrize("font_px", [13, 19])
+def test_move_buttons_fit_the_numbering_row(window, font_px):
+    window.setStyleSheet(window.styleSheet() + f"\nQWidget {{ font-size: {font_px}px; }}")
+    window.show()
+    _APP.processEvents()
+    spin = window.photo_start_number_spin
+    up, down = window.photo_move_up_button, window.photo_move_down_button
+    for button in (up, down):
+        assert button.isVisible() and not button.icon().isNull()
+        assert 22 <= button.width() <= 24 and 22 <= button.height() <= 24
+        assert abs(button.geometry().center().y() - spin.geometry().center().y()) <= 1
+        glyph = Image.fromqpixmap(button.icon().pixmap(button.iconSize(), 1.0)).getchannel("A").getbbox()
+        assert glyph is not None
+        left, top, right, bottom = glyph
+        assert 8 <= right - left <= 14 and 4 <= bottom - top <= 9
+    assert 0 < down.x() - up.geometry().right() <= 5
+
+
 def test_move_buttons_numbering_append_and_workspace_round_trip(window, tmp_path):
     paths = _add_photos(window, tmp_path, ("甲.png", "乙.png", "丙.png"))
     window.photo_start_number_spin.setValue(101)
@@ -153,7 +172,13 @@ def test_move_buttons_numbering_append_and_workspace_round_trip(window, tmp_path
     assert window.photo_move_up_button.isEnabled()
     assert window.photo_move_down_button.isEnabled()
     window._workspace_autosave_timer.stop()
-    window.photo_move_up_button.click()
+    window.show()
+    window.activateWindow()
+    _APP.processEvents()
+    window.photo_start_number_spin.setFocus()
+    QTest.keyClick(window.photo_start_number_spin, Qt.Key.Key_Tab)
+    assert window.photo_move_up_button.hasFocus()
+    QTest.keyClick(_APP.focusWidget(), Qt.Key.Key_Space)
     assert window._list_photo_paths() == [paths[1], paths[0], paths[2]]
     assert window.photo_list.currentItem() is current
     assert not window.photo_move_up_button.isEnabled()
