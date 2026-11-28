@@ -2,7 +2,7 @@
 from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QScrollArea, QStyle, QToolButton,
+    QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QScrollArea, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -77,19 +77,18 @@ class ExportSettingsPopup(QFrame):
         frame = self.frameWidth() * 2
         sides = margins.left() + margins.right() + frame
         preferred = self.form.sizeHint()
-        # Use the visible form's unwrapped width before asking it to fit the window.
+        # 按单行表单和滚动条自身的首选宽度预留空间。字号或分组变化时，
+        # 滚动条可在下一次布局中出现，此时仍能保持同组选项对齐。
+        scroll_bar_width = self.scroll.verticalScrollBar().sizeHint().width()
         width = min(bounds.width(), max(368, self.fontMetrics().horizontalAdvance('宽') * 26,
-                                        preferred.width() + sides))
+                                        preferred.width() + sides + scroll_bar_width))
         content_height = self.form.totalHeightForWidth(max(1, width - sides))
         if content_height < 0:
             content_height = preferred.height()
         height = (content_height + margins.top() + margins.bottom() + frame
                   + self.layout().itemAt(0).sizeHint().height() + self.layout().spacing())
         available_height = max(1, bottom - bounds.top())
-        if height > available_height:
-            height = available_height
-            scroll_bar = self.scroll.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
-            width = min(bounds.width(), width + scroll_bar)
+        height = min(height, available_height)
         anchor = self.button.mapTo(host, self.button.rect().center()).x()
         left = max(bounds.left(), min(anchor - width // 2, bounds.right() + 1 - width))
         self.setGeometry(left, bottom - height, width, height)
