@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QColor,
@@ -3473,18 +3473,18 @@ class BirdStampEditorWindow(
         names = _list_template_names(self.template_dir)
         self.template_paths = {name: self.template_dir / f"{name}.json" for name in names}
 
-        self.template_combo.blockSignals(True)
-        self.template_combo.clear()
-        self.template_combo.addItems(names)
-        self.template_combo.blockSignals(False)
+        # 刷新模板库时恢复选中项，不触发用户更换模板时的逐图设置回写。
+        with QSignalBlocker(self.template_combo):
+            self.template_combo.clear()
+            self.template_combo.addItems(names)
+            if preferred in self.template_paths:
+                self.template_combo.setCurrentText(preferred)
 
         if not names:
             self.current_template_payload = _default_template_payload(name="default")
             return
 
-        selected = preferred if preferred in self.template_paths else names[0]
-        self.template_combo.setCurrentText(selected)
-        self._load_selected_template(selected)
+        self._load_selected_template(self.template_combo.currentText())
         self._apply_template_ratio_to_main_output()
         self._apply_template_output_settings_to_main_output()
         self._apply_template_crop_padding_to_main_output()
@@ -3601,10 +3601,26 @@ class BirdStampEditorWindow(
         preferred = dialog.current_template_name
         self._save_editor_export_state_value(layout_key, dialog.panel_workspace.saved_layout())
         dialog.deleteLater()
+        photo_settings = None
+        if self.current_path and not self._is_placeholder_active():
+            # 旧工作区可能只在照片信息中保存裁切框，先按当前实例解析完整的裁切设置。
+            photo_settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
+            preferred = photo_settings["template_name"]
         self._reload_template_combo(preferred=preferred)
+        if photo_settings is not None:
+            if preferred in self.template_paths:
+                photo_settings["template_payload"] = self.current_template_payload
+                photo_settings["max_long_edge"] = self._selected_max_long_edge()
+            else:
+                # 已移除的模板仍可通过实例快照显示，不能将当前照片误存为列表中的第一个模板。
+                with QSignalBlocker(self.template_combo):
+                    self.template_combo.addItem(preferred)
+                    self.template_combo.model().item(self.template_combo.count() - 1).setEnabled(False)
+            self._apply_render_settings_to_ui(photo_settings)
+            self._on_output_settings_changed()
         if self.current_path:
-            settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
-            self._apply_render_settings_to_ui(settings)
+            self._preview_debounce_timer.stop()
+            self._invalidate_original_mode_cache()
             self.render_preview()
         self._schedule_workspace_autosave()
 
