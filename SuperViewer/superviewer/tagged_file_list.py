@@ -268,12 +268,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
     def uses_compact_thumbnail_grid(self) -> bool:
         return bool(self._list_widget.compact_columns)
 
-    def restore_natural_thumbnail_grid(self) -> None:
-        if self.uses_compact_thumbnail_grid():
-            cell = self.thumbnail_delegate_class.grid_size(self.preview_quick_size())
-            self._list_widget.fit_compact_columns(0, cell)
-
-    def show_selection_thumbnail_grid(self) -> int:
+    def show_three_column_thumbnails(self) -> int:
         """切到最小缩略图档位，返回容纳三列及垂直滚动条的面板宽度。"""
         self._size_slider.setValue(self._size_slider.minimum())
         if self._view_mode != self._MODE_THUMB:

@@ -650,9 +650,9 @@ class MainWindow(QMainWindow):
 
         saved_layout = load_main_splitter_state_from_settings()
         if not splitter.restore_panel_state(saved_layout):
-            splitter.apply_default_layout()
+            splitter.apply_view_layout(self._file_list.show_three_column_thumbnails(), show_directory=True)
         elif saved_layout.get("compact_thumbnail_grid") is True:
-            self._file_list.show_selection_thumbnail_grid()
+            self._file_list.show_three_column_thumbnails()
             splitter.setStretchFactor(2, 1)
         splitter.splitterMoved.connect(self._queue_save_main_splitter_state)
         splitter.stateChanged.connect(self._queue_save_main_splitter_state)
@@ -734,17 +734,17 @@ class MainWindow(QMainWindow):
         if self._shutdown_requested:
             return
         self._restore_single_preview_for_layout()
-        self._file_list.restore_natural_thumbnail_grid()
-        self._main_splitter.apply_default_layout()
+        thumb_width = self._file_list.show_three_column_thumbnails()
+        self._main_splitter.apply_view_layout(thumb_width, show_directory=True)
 
     def _apply_selection_layout(self) -> None:
         if self._shutdown_requested:
             return
         self._restore_single_preview_for_layout()
-        thumb_width = self._file_list.show_selection_thumbnail_grid()
+        thumb_width = self._file_list.show_three_column_thumbnails()
         if self.media_info_stack.currentWidget() is self.image_info_tabs:
             self.image_info_tabs.setCurrentWidget(self.image_info_panel)
-        self._main_splitter.apply_selection_layout(thumb_width)
+        self._main_splitter.apply_view_layout(thumb_width, show_directory=False)
 
     def _restore_single_preview_for_layout(self) -> None:
         # 取消上一次 A/B 切换排队的宽度恢复，保留当前正在查看的照片。

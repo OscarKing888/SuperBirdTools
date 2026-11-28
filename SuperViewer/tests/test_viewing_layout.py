@@ -38,18 +38,22 @@ def _layout_button(window, label):
 
 def _assert_viewing_layout(window):
     splitter = window._main_splitter
-    grid = window._file_list._list_widget
     assert splitter.sizes()[0] == 0
     assert splitter.sizes()[3] == window.media_info_stack.minimumWidth()
     assert window.media_info_stack.isVisible() and window.preview_panel.canvas.isVisible()
+    _assert_three_columns(window)
+    assert not window.ab_preview.enabled.isChecked()
+    assert window.image_info_tabs.currentWidget() is window.image_info_panel
+
+
+def _assert_three_columns(window):
+    grid = window._file_list._list_widget
     assert window._file_list.preview_quick_size() == 128
     assert grid.isVisible()
     rects = [grid.visualRect(grid.model().index(i, 0)) for i in range(4)]
     assert rects[0].top() == rects[1].top() == rects[2].top() < rects[3].top()
     assert rects[2].right() < grid.viewport().width()
     assert rects[0].left() == rects[3].left()
-    assert not window.ab_preview.enabled.isChecked()
-    assert window.image_info_tabs.currentWidget() is window.image_info_panel
 
 
 def _assert_default_layout(window):
@@ -58,9 +62,8 @@ def _assert_default_layout(window):
     assert window._dir_browser.width() == splitter.sizes()[0] >= window._dir_browser.minimumWidth()
     assert window._dir_browser.isVisible() and window.preview_panel.canvas.isVisible()
     assert not window.ab_preview.enabled.isChecked()
-    files = window._file_list
-    assert not files.uses_compact_thumbnail_grid()
-    assert files._list_widget.gridSize() == files.thumbnail_delegate_class.grid_size(files.preview_quick_size())
+    assert splitter.sizes()[3] == window.media_info_stack.minimumWidth()
+    _assert_three_columns(window)
 
 
 @pytest.mark.parametrize("width,theme,points", [(1280, "dark", 16), (2340, "light", 11)])
@@ -107,7 +110,7 @@ def test_button_restores_three_columns_and_minimum_details(window, photos, width
     _wait_until(lambda: (paths_settings.load_main_splitter_state_from_settings() or {}).get("sizes") == splitter.sizes())
 
 
-def test_default_restores_directory_and_factory_widths_then_selection_can_be_reapplied(window, photos):
+def test_default_and_selection_share_sidebar_widths_and_give_remaining_space_to_preview(window, photos):
     files = window._file_list
     directory = files.get_current_dir()
     default = _layout_button(window, "默认布局")
@@ -119,20 +122,32 @@ def test_default_restores_directory_and_factory_widths_then_selection_can_be_rea
     selection.click()
     QApplication.processEvents()
     _assert_viewing_layout(window)
+    selection_sizes = splitter.sizes()
     for _ in range(2):
         default.setFocus()
         QTest.keyClick(default, Qt.Key.Key_Space)
         QApplication.processEvents()
         _assert_default_layout(window)
+        directory_width, thumbs, preview, details = splitter.sizes()
+        assert selection_sizes == [0, thumbs, preview + directory_width, details]
         assert splitter.sizes() == factory_sizes
         assert files.get_current_dir() == directory and files._filter_edit.text() == "照片"
         assert set(files.selected_photo_paths()) == set(photos[2:4])
         assert window.preview_panel.current_path() == photos[3]
+    # 收起文件栏时宽度应全部给预览，展开后回到原来的三列。
+    splitter.toggle_panel_for_handle(splitter.handle(2))
+    QApplication.processEvents()
+    assert splitter.sizes() == [directory_width, 0, preview + thumbs, details]
+    splitter.toggle_panel_for_handle(splitter.handle(2))
+    QApplication.processEvents()
+    assert splitter.sizes() == factory_sizes
+    _assert_default_layout(window)
     files._btn_list.click()
     files._size_slider.setValue(1)
     window.image_info_tabs.setCurrentWidget(window.tags_info_panel)
     QTest.mouseClick(default, Qt.MouseButton.LeftButton)
-    assert files._tree_widget.isVisible() and files.preview_quick_size() == 256
+    QApplication.processEvents()
+    _assert_default_layout(window)
     assert window.image_info_tabs.currentWidget() is window.tags_info_panel
     selection.click()
     QApplication.processEvents()
@@ -183,6 +198,14 @@ def test_narrow_window_keeps_each_panes_mouse_area_and_three_compact_columns(win
         _wheel_at(window, canvas, pixels=30)
         assert window.preview_panel.current_display_scale_percent() > before
     _assert_viewing_layout(window)
+    selected_sizes = splitter.sizes()
+    _layout_button(window, "默认布局").click()
+    QApplication.processEvents()
+    _assert_default_layout(window)
+    directory, thumbnails, preview, details = splitter.sizes()
+    assert selected_sizes == [0, thumbnails, directory + preview, details]
+    _layout_button(window, "选图模式").click()
+    QApplication.processEvents()
     splitter.toggle_panel_for_handle(splitter.handle(1))
     QApplication.processEvents()
     assert splitter.sizes()[0] > 0 and splitter.sizes()[3] > 0
@@ -202,7 +225,7 @@ def test_saved_layout_reopens_in_a_narrow_window(window, photos, label):
         _layout_button(window, label).click()
     window._save_main_splitter_state()
     state = paths_settings.load_main_splitter_state_from_settings()
-    assert state.get("compact_thumbnail_grid", False) == (label == "选图模式")
+    assert state["compact_thumbnail_grid"] is True
     reopened = MainWindow(initial_received_files=["skip-restore"])
     try:
         reopened.resize(window.size())
@@ -211,13 +234,10 @@ def test_saved_layout_reopens_in_a_narrow_window(window, photos, label):
         assert reopened._main_splitter.sizes() == state["sizes"]
         reopened.resize(900, 600)
         QApplication.processEvents()
-        if label == "默认布局":
-            _assert_default_layout(reopened)
-        else:
-            grid = reopened._file_list._list_widget
-            assert reopened._main_splitter.sizes()[0] == 0
-            assert reopened._main_splitter.sizes()[3] == reopened.media_info_stack.minimumWidth()
-            assert grid.viewport().width() // grid.gridSize().width() == 3
+        grid = reopened._file_list._list_widget
+        assert (reopened._main_splitter.sizes()[0] > 0) == (label == "默认布局")
+        assert reopened._main_splitter.sizes()[3] == reopened.media_info_stack.minimumWidth()
+        assert grid.viewport().width() // grid.gridSize().width() == 3
     finally:
         reopened.close()
         _wait_until(lambda: reopened._shutdown_finalized)

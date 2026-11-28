@@ -32,7 +32,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | --- | --- | --- |
 | L5 Viewer 文件夹重命名 | `DirectoryFileController`、`ViewerDirectoryBrowser`、原生 `QMenu` / `QInputDialog` | 目录右键“重命名文件夹…”预填原名；取消不修改，非法名称/重名/权限错误提示并允许重试。磁盘根、系统文件操作中或关闭时禁用；执行前保护目录内已知编辑输入。增量更新已加载子树路径，保留选择、展开与滚动，当前目录受影响时沿新路径刷新；照片/XMP 随目录整体移动，report.db 保持只读，无新增保存选项 |
 | L0 外壳 | 现有 `QMainWindow`、应用菜单/状态栏 | 不因分组重排改启动、后台线程和关闭行为 |
-| L0/L2 Viewer 布局切换 | 主工具栏右端两个原生 `QAction`、[`ViewerMainSplitter`](../SuperViewer/superviewer/view_layout.py) 继承 `TriangleToggleSplitter`、已有目录和文件视图 | 「默认布局」展开目录树，恢复目录、文件、预览、详情四栏及常规网格。「选图模式」收起目录树，左侧显示三列 128 px 档缩略图，详情栏取最小宽度，余宽留给单图预览。窄窗口自动缩小卡片。两个按钮均可重复应用，分隔条仍可拖动，布局随原有配置保存。 |
+| L0/L2 Viewer 布局切换 | 主工具栏右端两个原生 `QAction`、[`ViewerMainSplitter`](../SuperViewer/superviewer/view_layout.py) 继承 `TriangleToggleSplitter`、已有目录和文件视图 | 两个布局共用三列 128 px 档缩略图和最小宽度的详情栏。「默认布局」以最小宽度展开目录树；「选图模式」收起目录树，腾出的宽度全部给单图预览。窄窗口自动缩小卡片。两个按钮均可重复应用，分隔条仍可拖动，布局随原有配置保存。 |
 | L1 用户选项 | [`SettingsDialog / SettingsPage`](../app_common/settings_dialog.py) | 用 `add_page` 注册页面；确认/取消固定在滚动区外 |
 | L2 左侧页面导航 | [`SidebarTabWidget`](../app_common/sidebar_tabs.py) | 复用统一的左侧图标/文字页签 |
 | L0/L2 BirdStamp 工作区外观 | [工作区配色与样式](../SuperBirdStamp/birdstamp/gui/editor_workspace_style.py)、原生 `QTabBar`、`QPalette` | 顶部模式与去抖动视图使用蓝色底线页签。侧栏分组、列表和底栏沿用同一深浅配色，独立滚动与动作接线由各原控件管理。见[工作区设计](ui-design/birdstamp-workspace.md) |
