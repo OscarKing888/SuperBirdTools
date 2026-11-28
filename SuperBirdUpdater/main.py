@@ -16,6 +16,15 @@ from .runtime import (active_instances, cleanup_helpers, isolated_updater, launc
 from .sources import source_from_config
 
 
+def _gui_application():
+    from PyQt6.QtWidgets import QApplication
+    from app_qt_language import install_chinese_dialogs
+
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    install_chinese_dialogs(app)
+    return app
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="SuperBirdTools 独立增量更新器")
     parser.add_argument("--root", type=Path)
@@ -98,9 +107,8 @@ def main(argv=None) -> int:
                 apply_update(root, load(Path(job["manifest"])), Path(job["cache"]), request=request_instance)
                 logging.info("headless update completed")
                 return 0
-            from PyQt6.QtWidgets import QApplication
             from .gui import UpdateWindow
-            app = QApplication([sys.argv[0]])
+            app = _gui_application()
             app.setQuitOnLastWindowClosed(False)
             window = UpdateWindow(root, automatic=args.automatic, job=args.apply_job)
             app._update_window = window
@@ -117,8 +125,8 @@ def main(argv=None) -> int:
         if args.check or args.recover or args.prepare or args.apply or args.headless:
             print(str(exc), file=sys.stderr)
         elif not args.automatic:
-            from PyQt6.QtWidgets import QApplication, QMessageBox
-            app = QApplication.instance() or QApplication([sys.argv[0]])
+            from PyQt6.QtWidgets import QMessageBox
+            app = _gui_application()
             QMessageBox.warning(None, "更新未完成", str(exc))
         return 1
 

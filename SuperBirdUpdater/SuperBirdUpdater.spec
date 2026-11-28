@@ -30,7 +30,9 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SuperBirdUpdater", co
 if sys.platform == "darwin":
     # macOS 无需中间 onedir；Windows 保留独立更新器的 COLLECT 布局。
     app = BUNDLE(exe, a.binaries, a.datas, name="SuperBirdUpdater.app", bundle_identifier="local.superbirdtools.updater",
-                 info_plist={"CFBundleShortVersionString": identity.bundle_version,
+                 info_plist={"CFBundleDevelopmentRegion": "zh-Hans",
+                             "CFBundleLocalizations": ["zh-Hans"],
+                             "CFBundleShortVersionString": identity.bundle_version,
                              "CFBundleVersion": identity.build_number,
                              "CFBundleDisplayName": "SuperBirdTools 更新器"})
 else:

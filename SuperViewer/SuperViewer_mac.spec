@@ -120,6 +120,8 @@ app = BUNDLE(
     icon=str(ICON_PATH) if ICON_PATH.exists() else None,
     bundle_identifier=None,
     info_plist={
+        "CFBundleDevelopmentRegion": "zh-Hans",
+        "CFBundleLocalizations": ["zh-Hans"],
         "CFBundleShortVersionString": APP_INFO.bundle_version,
         "CFBundleVersion": APP_INFO.build_number,
         "CFBundleDisplayName": APP_INFO.product_name,

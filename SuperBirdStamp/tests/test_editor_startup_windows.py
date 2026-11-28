@@ -26,23 +26,29 @@ from pathlib import Path
 import sys
 from PyQt6 import sip
 from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QMessageBox
 from birdstamp import config
 config.get_user_data_dir = lambda: Path(sys.argv[1]) / "user"
 from birdstamp.gui import editor
 
 windows = []
+labels = []
 class ClosingEditor(editor.BirdStampEditorWindow):
     def _start_bird_detector_preload(self):
         pass
 
     def _run_deferred_startup_tasks(self):
         windows.append(self)
+        role = QMessageBox.StandardButton
+        box = QMessageBox(QMessageBox.Icon.Question, "退出", "是否保存？", role.Save | role.Discard | role.Cancel, self)
+        labels.extend(box.button(r).text().partition("(&")[0] for r in (role.Save, role.Discard, role.Cancel))
         QTimer.singleShot(0, self.close)
 
 editor.BirdStampEditorWindow = ClosingEditor
 editor.SingleInstanceReceiver.start = lambda self: False
 editor.launch_gui()
 assert len(windows) == 1 and sip.isdeleted(windows[0])
+assert labels == ["保存", "不保存", "取消"], labels
 """
     env = {**os.environ, "PYTHONPATH": str(root / "SuperBirdStamp"), "QT_QPA_PLATFORM": "offscreen",
            "APPDATA": str(tmp_path), "LOCALAPPDATA": str(tmp_path), "HOME": str(tmp_path),

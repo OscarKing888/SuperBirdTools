@@ -18,7 +18,7 @@
 | --- | --- |
 | [entry.py](../entry.py) | `main` 补齐仓库导入路径，开发环境优先重启到仓库 `.venv`，再进入应用入口。Windows 保留 `pythonw.exe` 无控制台模式，已使用仓库解释器时不重启；目标环境缺少 `pythonw.exe` 时以隐藏控制台方式回退到 `python.exe`。回归见 [test_entry_venv.py](../tests/test_entry_venv.py)。 |
 | [main.py](../main.py) | `main` 配置启动日志、处理文件参数和已有实例转发，延迟导入 GUI。 |
-| [gui/editor.py](../birdstamp/gui/editor.py) | `launch_gui` 创建应用、窗口、FileOpen 处理和单实例接收器；窗口显示后安排启动恢复与文件导入。`closeEvent` 先取消元数据读取、在后台关闭 ExifTool，并等实际线程结束；`aboutToQuit` 停止接收器并再次执行幂等清理。 |
+| [gui/editor.py](../birdstamp/gui/editor.py) | `launch_gui` 创建应用并安装[套件中文对话框翻译](../../app_qt_language.py)，再创建窗口、FileOpen 处理和单实例接收器。窗口显示后安排启动恢复与文件导入。`closeEvent` 先取消元数据读取、在后台关闭 ExifTool，并等实际线程结束；`aboutToQuit` 停止接收器并再次执行幂等清理。 |
 | [cli.py](../birdstamp/cli.py) / [__main__.py](../birdstamp/__main__.py) | Typer 命令 `render`、`inspect`、`inspect-auto-proxy`、`init-config`、`gui`。适合批处理、字段路由诊断和无窗口验证。 |
 | [gui/editor_core.py](../birdstamp/gui/editor_core.py) / [decoders/image_decoder.py](../birdstamp/decoders/image_decoder.py) | 裁切、缩放等图像计算与原图/预览解码。部分可复用计算目前仍位于 `gui` 包内，不能仅凭目录名判断是否依赖窗口。 |
 | [collage.py](../birdstamp/collage.py) / [gui/editor_collage.py](../birdstamp/gui/editor_collage.py) | 无窗口拼图布局、渲染和原子导出；独立页签参数、素材顺序、预览、Overlay 编辑与单 worker 生命周期。CLI `collage` 使用同一核心。 |

@@ -161,6 +161,8 @@ app = BUNDLE(
     icon=str(ICON_PATH) if ICON_PATH.exists() else None,
     bundle_identifier="com.birdstamp.app",
     info_plist={
+        "CFBundleDevelopmentRegion": "zh-Hans",
+        "CFBundleLocalizations": ["zh-Hans"],
         "NSPrincipalClass": "NSApplication",
         "NSHighResolutionCapable": True,
         "NSCameraUsageDescription": "BirdStamp does not require camera access.",

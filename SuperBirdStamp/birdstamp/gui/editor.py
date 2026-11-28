@@ -6253,12 +6253,15 @@ def launch_gui(
     startup_file: Path | None = None,
     startup_files: list[Path] | None = None,
 ) -> None:
+    from app_qt_language import install_chinese_dialogs
+
     _log.info(
         "launch_gui enter startup_file=%s startup_files=%s",
         str(startup_file) if startup_file else "",
         [str(path) for path in (startup_files or [])],
     )
     app = ensure_file_open_aware_application(sys.argv)
+    install_chinese_dialogs(app)
     _ensure_positive_qt_application_font(app)
     about_info = _load_birdstamp_about_info()
     app_name = _birdstamp_product_name(about_info)

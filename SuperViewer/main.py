@@ -2028,6 +2028,8 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    from app_qt_language import install_chinese_dialogs
+
     # 打包运行时将工作目录设为 exe 所在目录，便于资源与插件加载
     if getattr(sys, "frozen", False):
         app_dir = os.path.dirname(os.path.abspath(sys.executable))
@@ -2044,6 +2046,7 @@ def main():
     # 2) 已运行实例接收 Finder/LaunchServices 的热打开事件
     # 3) 第二实例转发 QLocalSocket 前也已完成 Qt 初始化
     app = ensure_file_open_aware_application(sys.argv)
+    install_chinese_dialogs(app)
     argv_files = get_initial_file_list_from_argv()
     app_id = (app_name or "SuperViewer").strip()
     if argv_files and send_file_list_to_running_app(app_id, argv_files):
