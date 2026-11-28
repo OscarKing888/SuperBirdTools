@@ -246,7 +246,7 @@ RAW 源图的去抖动分析、成片预览和导出统一优先读取长边至�
 
 模板的 `crop_box` 与 `custom_center_x/y` 随 JSON 保存。`render_template_overlay(..., layout_size=...)` 按当前导出阶段的逻辑尺寸计算文字、百分比偏移和避让，再映射到预览尺寸；因此调整输出长边或阶段顺序不会让缩略预览独立改变排版。CLI 的 `apply_full_crop` 同样接收手动裁切框和自定义中心。文字自动倍率与画幅尺寸成正比，取消固定倍率和字体像素上限；「模板叠加 → 文本缩放」在自动倍率上乘以逐图 `text_scale`（25%～300%，默认 100%），可单独恢复 100%，也参与全部应用和工作区保存。参数范围由 [render/text_scale.py](../birdstamp/render/text_scale.py) 统一规范化，滑块配置读取 `editor_options.json`，GUI、图片/GIF/视频管线和 CLI `render --text-scale` 共用该倍率；逐帧缓存签名包含它，自动排版算法变化同时提升源帧缓存版本。相关回归见 [test_template_text_scale.py](../tests/test_template_text_scale.py)。
 
-只添加文字可选择内置 [不裁切_仅文字.json](../config/templates/不裁切_仅文字.json)，或在已有模板上选择「不裁切」、最大长边「不限制」并关闭 Banner 背景。此时保留解码后的原图尺寸和完整构图，仍可叠加文字。相关坐标、模板保存、预览/导出排版及 CLI 回归见 [test_crop_coordinate_regressions.py](../tests/test_crop_coordinate_regressions.py)。
+主窗口切换模板时保留逐图裁剪。要在已裁剪的照片上使用完整原图叠加文字，可选择内置「不裁切_仅文字」，再点击「重置为模板值」。也可在自定义模板中设置「不裁切」、最大长边「不限制」并关闭 Banner 背景。参见[内置模板](../config/templates/不裁切_仅文字.json)、[逐图裁剪回归](../tests/test_template_instance_crop.py)和[预览与导出坐标回归](../tests/test_crop_coordinate_regressions.py)。
 
 渲染 mixin 的完整解码缓存和预览缓存分开管理，以源路径/大小/修改时间签名失效，各限制为少量图像并关闭被淘汰图像。预览解码默认限制长边 2048，显示位图另有像素预算；这些限制只影响交互，不能下传为导出尺寸。
 

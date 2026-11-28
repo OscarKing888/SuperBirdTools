@@ -3468,7 +3468,7 @@ class BirdStampEditorWindow(
 
 
 
-    def _reload_template_combo(self, preferred: str | None) -> None:
+    def _reload_template_combo(self, preferred: str | None, *, apply_crop_defaults: bool = True) -> None:
         _ensure_template_repository(self.template_dir)
         names = _list_template_names(self.template_dir)
         self.template_paths = {name: self.template_dir / f"{name}.json" for name in names}
@@ -3485,9 +3485,9 @@ class BirdStampEditorWindow(
             return
 
         self._load_selected_template(self.template_combo.currentText())
-        self._apply_template_ratio_to_main_output()
-        self._apply_template_output_settings_to_main_output()
-        self._apply_template_crop_padding_to_main_output()
+        if apply_crop_defaults:
+            self._apply_template_crop_settings_to_main_output()
+        self._apply_template_max_edge_to_main_output()
 
     def _load_selected_template(self, name: str) -> None:
         path = self.template_paths.get(name)
@@ -3499,22 +3499,24 @@ class BirdStampEditorWindow(
             self._show_error("模板错误", str(exc))
             self.current_template_payload = _default_template_payload(name="default")
 
-    def _apply_template_ratio_to_main_output(self) -> None:
-        ratio = _parse_ratio_value(self.current_template_payload.get("ratio"))
-        idx = self._ratio_combo_index_for_value(ratio)
-        if idx < 0:
-            return
-        self.ratio_combo.blockSignals(True)
-        try:
-            self.ratio_combo.setCurrentIndex(idx)
-        finally:
-            self.ratio_combo.blockSignals(False)
+    def _apply_template_crop_settings_to_main_output(self) -> None:
+        payload = self.current_template_payload
+        ratio_idx = self._ratio_combo_index_for_value(_parse_ratio_value(payload.get("ratio")))
+        if ratio_idx >= 0:
+            with QSignalBlocker(self.ratio_combo):
+                self.ratio_combo.setCurrentIndex(ratio_idx)
+        center = _normalize_center_mode(payload.get("center_mode", _DEFAULT_TEMPLATE_CENTER_MODE))
+        self._set_center_mode_value(center, emit_changed=False)
+        self._custom_center = (payload.get("custom_center_x", 0.5), payload.get("custom_center_y", 0.5))
+        self._apply_crop_padding_state_from_settings(payload)
+        self._crop_box_override = _template_context.normalize_crop_box(payload.get("crop_box"))
 
     def _reset_template_overrides(self) -> None:
         """将模板裁切 Stage 的所有选项恢复为当前模板中存储的值。"""
-        self._apply_template_ratio_to_main_output()
-        self._apply_template_output_settings_to_main_output()
-        self._apply_template_crop_padding_to_main_output()
+        settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
+        self.current_template_payload = self._resolve_base_template_payload(settings)
+        self._apply_template_crop_settings_to_main_output()
+        self._apply_template_max_edge_to_main_output()
         self.platform_safe_area_combo.blockSignals(True)
         self.platform_safe_area_combo.setCurrentIndex(self.platform_safe_area_combo.findData('off'))
         self.platform_safe_area_combo.blockSignals(False)
@@ -3526,43 +3528,15 @@ class BirdStampEditorWindow(
             self.render_preview()
             self._schedule_workspace_autosave()
 
-    def _apply_template_crop_padding_to_main_output(self) -> None:
-        p = self.current_template_payload
-        self._set_crop_padding_state(
-            top=_parse_padding_value(p.get("crop_padding_top", _DEFAULT_CROP_PADDING_PX), _DEFAULT_CROP_PADDING_PX),
-            bottom=_parse_padding_value(p.get("crop_padding_bottom", _DEFAULT_CROP_PADDING_PX), _DEFAULT_CROP_PADDING_PX),
-            left=_parse_padding_value(p.get("crop_padding_left", _DEFAULT_CROP_PADDING_PX), _DEFAULT_CROP_PADDING_PX),
-            right=_parse_padding_value(p.get("crop_padding_right", _DEFAULT_CROP_PADDING_PX), _DEFAULT_CROP_PADDING_PX),
-            fill=_safe_color(str(p.get("crop_padding_fill", "#FFFFFF")), "#FFFFFF"),
-        )
-        cb = p.get("crop_box")
-        if cb is not None and isinstance(cb, (list, tuple)) and len(cb) == 4:
-            try:
-                self._crop_box_override = (float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3]))
-            except (TypeError, ValueError):
-                self._crop_box_override = None
-        else:
-            self._crop_box_override = None
-
-    def _apply_template_output_settings_to_main_output(self) -> None:
-        """将模板中的裁切中心 / 最大长边应用到主界面控件。"""
-        p = self.current_template_payload
-
-        center = _normalize_center_mode(p.get("center_mode", _DEFAULT_TEMPLATE_CENTER_MODE))
-        self._set_center_mode_value(center, emit_changed=False)
-        self._custom_center = (p.get("custom_center_x", 0.5), p.get("custom_center_y", 0.5))
-
+    def _apply_template_max_edge_to_main_output(self) -> None:
         try:
-            max_edge = max(0, int(p.get("max_long_edge") or _DEFAULT_TEMPLATE_MAX_LONG_EDGE))
+            max_edge = max(0, int(self.current_template_payload.get("max_long_edge") or _DEFAULT_TEMPLATE_MAX_LONG_EDGE))
         except Exception:
             max_edge = _DEFAULT_TEMPLATE_MAX_LONG_EDGE
         max_edge_idx = self._ensure_max_edge_option(max_edge)
         if max_edge_idx >= 0:
-            self.max_edge_combo.blockSignals(True)
-            try:
+            with QSignalBlocker(self.max_edge_combo):
                 self.max_edge_combo.setCurrentIndex(max_edge_idx)
-            finally:
-                self.max_edge_combo.blockSignals(False)
 
     def _on_template_changed(self, name: str) -> None:
         if hasattr(self, 'overlay_panel'):
@@ -3571,9 +3545,8 @@ class BirdStampEditorWindow(
         if not name:
             return
         self._load_selected_template(name)
-        self._apply_template_ratio_to_main_output()
-        self._apply_template_output_settings_to_main_output()
-        self._apply_template_crop_padding_to_main_output()
+        # 切换模板时沿用照片的构图，输出长边仍取自新模板。
+        self._apply_template_max_edge_to_main_output()
         self._invalidate_original_mode_cache()
         if self.current_path:
             self._on_output_settings_changed()
@@ -3606,7 +3579,7 @@ class BirdStampEditorWindow(
             # 旧工作区可能只在照片信息中保存裁切框，先按当前实例解析完整的裁切设置。
             photo_settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
             preferred = photo_settings["template_name"]
-        self._reload_template_combo(preferred=preferred)
+        self._reload_template_combo(preferred=preferred, apply_crop_defaults=photo_settings is None)
         if photo_settings is not None:
             if preferred in self.template_paths:
                 photo_settings["template_payload"] = self.current_template_payload

@@ -1,4 +1,4 @@
-"""模板管理器返回主窗口时，保留每张照片自己的裁切。"""
+"""编辑或切换模板时保留逐图裁剪，显式重置才采用模板裁剪。"""
 import pytest
 from PIL import Image
 from PyQt6.QtTest import QSignalSpy
@@ -118,6 +118,79 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     assert template.stem not in window.template_paths
     assert not window.template_combo.model().item(window.template_combo.currentIndex()).isEnabled()
 
+    window.reset_override_btn.click()
+    assert window._selected_ratio() == 'free' and window._crop_box_override is None
+    window._on_canvas_crop_box_changed(box)
     window.template_combo.setCurrentText('default')
     assert window.photo_render_overrides[path_key(photo)]['template_name'] == 'default'
+    assert window._crop_box_override == before['crop_box']
+    window.reset_override_btn.click()
     assert window._crop_box_override == window.current_template_payload.get('crop_box')
+
+
+def test_template_switch_keeps_each_crop_until_explicit_reset(window, tmp_path):
+    name = '新方形模板'
+    template = dict(name=name, ratio=1, center_mode='custom', custom_center_x=.6, custom_center_y=.5,
+                    crop_box=[.35, 0, .85, 1], crop_padding_top=7, crop_padding_bottom=8,
+                    crop_padding_left=9, crop_padding_right=10, crop_padding_fill='#335577',
+                    max_long_edge=1024, overlays=[dict(type='text', id='caption', text='新模板文字')])
+    editor_template.save_template_payload(window.template_dir / f'{name}.json', template)
+    window._reload_template_combo(preferred='default')
+    initial = window._build_current_render_settings()
+    crop_keys = ('ratio', 'center_mode', 'custom_center_x', 'custom_center_y', 'crop_box', 'crop_padding_top',
+                 'crop_padding_bottom', 'crop_padding_left', 'crop_padding_right', 'crop_padding_fill')
+    crops = {}
+    for filename, ratio, center, box in [('白鹭', 'free', 'custom', (-.125, .125, .625, .875)),
+                                         ('翠鸟', 1.0, 'custom', (.25, .25, .5, .75)),
+                                         ('灰鹤', 'no_crop', 'image', None)]:
+        path = tmp_path / f'{filename}.png'
+        with Image.new('RGB', (160, 80), 'gray') as image:
+            image.save(path)
+        cx, cy = editor_core.box_center(box) if box else (None, None)
+        settings = dict(initial, ratio=ratio, center_mode=center, crop_box=box, custom_center_x=cx, custom_center_y=cy,
+                        crop_padding_top=11, crop_padding_bottom=12, crop_padding_left=13, crop_padding_right=14,
+                        crop_padding_fill='#778899')
+        window._append_photo_path_to_list(path, existing_keys=set(), default_settings=settings)
+        crops[path] = {key: settings[key] for key in crop_keys}
+
+    for path, crop in crops.items():
+        window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+        window.template_combo.setCurrentText(name)
+        window.render_preview()
+        current = window._build_current_render_settings()
+        assert current['template_name'] == name and current['template_payload']['overlays'][0]['text'] == '新模板文字'
+        assert current['max_long_edge'] == template['max_long_edge']
+        assert {key: current[key] for key in crop_keys} == crop
+        assert window._photo_crop_box_for_path(path) == crop['crop_box']
+        assert {key: window.photo_render_overrides[path_key(path)][key] for key in crop_keys} == crop
+        preview_box = window.preview_overlay_state.crop_effect_box
+        if crop['crop_box'] is None:
+            assert preview_box is None
+        else:
+            assert editor_core.crop_box_to_source(preview_box, window.current_source_image.size,
+                                                  window._current_preview_outer_pad()) == pytest.approx(crop['crop_box'])
+
+    jobs = window._build_export_render_jobs(list(crops), precompute_crop_plans=False)
+    for job, size in zip(jobs, [(120, 60), (40, 40), (160, 80)], strict=True):
+        with render_video_frame(job) as rendered:
+            assert rendered.size == size
+
+    # 别的照片处于选中状态时，模板自身的默认框也可能已被编辑。
+    template.update(crop_box=[.4, 0, .9, 1], custom_center_x=.65)
+    editor_template.save_template_payload(window.template_dir / f'{name}.json', template)
+    workspace = tmp_path / '切换模板.birdstamp-workspace.json'
+    write_workspace_json(workspace, window._collect_workspace_payload(workspace))
+    window._restore_workspace_payload(read_workspace_json(workspace), workspace, mark_as_current_workspace=False,
+                                      autosave_after_restore=False)
+    while window._workspace_restore_in_progress():
+        window._process_workspace_restore_photo_batch()
+    first = next(iter(crops))
+    window.photo_list.setCurrentItem(window._find_photo_item_by_path(first))
+    assert window._crop_box_override == crops[first]['crop_box']
+    window.reset_override_btn.click()
+    reset = window._build_current_render_settings()
+    assert {key: reset[key] for key in crop_keys} == {key: reset['template_payload'][key] for key in crop_keys}
+    assert window._photo_crop_box_for_path(first) == tuple(template['crop_box'])
+    for path, crop in crops.items():
+        if path != first:
+            assert {key: window.photo_render_overrides[path_key(path)][key] for key in crop_keys} == crop

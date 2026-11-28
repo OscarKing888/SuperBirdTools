@@ -1227,16 +1227,14 @@ class _BirdStampRendererMixin:
                 settings["crop_box"] = None
         if "center_mode" in raw:
             settings["center_mode"] = _normalize_center_mode(raw.get("center_mode"))
-        if "custom_center_x" in raw:
-            try:
-                settings["custom_center_x"] = float(raw.get("custom_center_x"))
-            except Exception:
-                settings["custom_center_x"] = settings.get("custom_center_x")
-        if "custom_center_y" in raw:
-            try:
-                settings["custom_center_y"] = float(raw.get("custom_center_y"))
-            except Exception:
-                settings["custom_center_y"] = settings.get("custom_center_y")
+        for key in ("custom_center_x", "custom_center_y"):
+            if key in raw:
+                # 显式保存的空中心属于这张照片，不能继承当前模板或其他照片的坐标。
+                value = raw[key]
+                try:
+                    settings[key] = float(value) if value is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    pass
 
         if "max_long_edge" in raw:
             try:
@@ -1471,7 +1469,7 @@ class _BirdStampRendererMixin:
         merged.paste(patch, (left, top))
         return merged
 
-    def _resolve_template_payload_for_render(self, settings: dict[str, Any]) -> dict[str, Any]:
+    def _resolve_base_template_payload(self, settings: dict[str, Any]) -> dict[str, Any]:
         template_name = str(settings.get("template_name") or "default").strip() or "default"
         payload_raw = settings.get("template_payload")
         if isinstance(payload_raw, dict):
@@ -1479,14 +1477,17 @@ class _BirdStampRendererMixin:
         else:
             payload = _default_template_payload(name=template_name)
 
-        # 主预览和导出的模板内容始终跟随模板文件配置。
+        # 优先使用模板文件，文件不可用时沿用照片的模板快照。
         template_path = self.template_paths.get(template_name)
         if template_path and template_path.is_file():
             try:
                 payload = _load_template_payload(template_path)
             except Exception:
                 pass
-        return effective_payload(payload, settings.get("overlay_override"))
+        return payload
+
+    def _resolve_template_payload_for_render(self, settings: dict[str, Any]) -> dict[str, Any]:
+        return effective_payload(self._resolve_base_template_payload(settings), settings.get("overlay_override"))
 
     def _render_overlay_for_preview_frame(
         self,
