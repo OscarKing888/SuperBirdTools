@@ -32,7 +32,7 @@ def test_template_crop_selector_and_actions_fit_visible_inspector(window, tmp_pa
     window.show()
     group = window._pipeline_stage_option_groups['template_crop']
     selector = window.template_combo
-    controls = (window.manage_template_btn, window.reset_override_btn, window.apply_all_btn)
+    controls = (window.manage_template_btn, window.save_template_as_btn, window.reset_override_btn, window.apply_all_btn)
     hint = window.template_apply_hint
     assert not window.apply_all_btn.isEnabled()
     settings = window._build_current_render_settings()
@@ -58,9 +58,10 @@ def test_template_crop_selector_and_actions_fit_visible_inspector(window, tmp_pa
         assert all(button.height() == selector.height() for button in controls)
         assert max(button.width() for button in controls) - min(button.width() for button in controls) <= 1
         assert all(button.width() >= button.sizeHint().width() for button in controls)
+        assert selector.geometry().bottom() < min(button.y() for button in controls)
         assert hint.height() >= hint.heightForWidth(hint.width())
         columns_seen.add(len({button.x() for button in controls}))
-    assert {1, 3} <= columns_seen
+    assert columns_seen == {1, 2, 4}
     assert selector.accessibleName() == '当前模板'
     assert group.body.layout().labelForField(selector.parentWidget()) is None
 

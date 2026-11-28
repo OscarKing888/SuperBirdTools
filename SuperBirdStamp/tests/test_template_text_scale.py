@@ -240,17 +240,19 @@ def test_cli_text_scale_changes_rendered_text_size(payload, tmp_path, monkeypatc
     source = tmp_path / "Bird.png"
     Image.new("RGB", (800, 450)).save(source)
     template_path = tmp_path / "template.json"
-    template.save_template_payload(template_path, payload)
+    template.save_template_payload(template_path, dict(payload, text_scale=0.5))
     monkeypatch.setattr(cli, "extract_many_with_xmp_priority", lambda *a, **k: {source: {"SourceFile": str(source)}})
     widths = []
-    for scale in (0.5, 2.0):
-        output = tmp_path / str(scale)
+    for scale in (None, 0.5, 2.0):
+        output = tmp_path / (str(scale) if scale is not None else "模板倍率")
+        scale_args = ["--text-scale", str(scale)] if scale is not None else []
         result = CliRunner().invoke(cli.app, [
             "render", str(source), "--out", str(output), "--template", str(template_path),
-            "--format", "png", "--max-long-edge", "0", "--text-scale", str(scale),
+            "--format", "png", "--max-long-edge", "0", *scale_args,
         ])
         assert result.exit_code == 0, result.output + str(result.exception)
         with Image.open(next(output.glob("*.png"))) as rendered:
             box = rendered.getbbox()
             widths.append(box[2] - box[0])
-    assert widths[1] / widths[0] == pytest.approx(4.0, rel=0.1)
+    assert widths[0] == widths[1]
+    assert widths[2] / widths[0] == pytest.approx(4.0, rel=0.1)

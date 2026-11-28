@@ -13,12 +13,12 @@ from .editor_utils import configure_form_layout
 
 
 class TemplateCropHeader(QWidget):
-    """模板选择与三个等宽操作按当前字体和侧栏宽度排成一至三列。"""
+    """选择器独占首行，四个等宽操作按可见宽度分成一、二或四列。"""
 
-    def __init__(self, selector, manage, reset, apply_all, hint):
+    def __init__(self, selector, manage, save_as, reset, apply_all, hint):
         super().__init__()
         self.selector = selector
-        self.buttons = (manage, reset, apply_all)
+        self.buttons = (manage, save_as, reset, apply_all)
         self.hint = hint
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -38,14 +38,14 @@ class TemplateCropHeader(QWidget):
         if self.grid.rowMinimumHeight(0) != control_height:
             self.grid.setRowMinimumHeight(0, control_height)
         width = max(1, self.contentsRect().width())
-        columns = max(1, min(3, (width + gap) // (button_width + gap)))
+        columns = max(1, min(len(self.buttons), (width + gap) // (button_width + gap)))
+        if columns == 3:
+            columns = 2  # 两行时将管理与另存、重置与批量应用分别放在一起。
         if columns != self._columns:
-            for col in range(3):
+            for col in range(len(self.buttons)):
                 self.grid.setColumnStretch(col, int(col < columns))
-            # 两列时选择器和管理按钮同排，四个控件刚好排成两行。
-            span = 1 if columns == 2 else columns
-            self.grid.addWidget(self.selector, 0, 0, 1, span)
-            for cell, button in enumerate(self.buttons, start=span):
+            self.grid.addWidget(self.selector, 0, 0, 1, columns)
+            for cell, button in enumerate(self.buttons, start=columns):
                 row, col = divmod(cell, columns)
                 self.grid.addWidget(button, row, col)
             self.grid.addWidget(self.hint, row + 1, 0, 1, columns)
