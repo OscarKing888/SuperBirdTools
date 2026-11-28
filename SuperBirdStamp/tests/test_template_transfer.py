@@ -13,6 +13,7 @@ from birdstamp.overlays.assets import decode_asset, import_image
 from birdstamp.overlays.model import document, new_item
 from test_overlay_editor import window
 from test_overlay_layers import overlay_doc
+from test_reference_tracking import wait_until
 
 
 _APP = QApplication.instance() or QApplication([])
@@ -134,6 +135,7 @@ def test_crop_header_saves_current_instance_as_reusable_template(window, overlay
             image.save(path)
         window._append_photo_path_to_list(path, existing_keys=set(), default_settings=initial)
     window.photo_list.setCurrentItem(window._find_photo_item_by_path(paths[0]))
+    wait_until(lambda: window.current_source_image is not None)
     window.ratio_combo.setCurrentIndex(window.ratio_combo.findData("free"))
     window._on_canvas_crop_box_changed((.15, .2, .85, .9))
     window._set_crop_padding_state(top=3, bottom=9, left=4, right=7, fill="#527496")
@@ -207,6 +209,7 @@ def test_dock_save_keeps_followed_legacy_fields_and_external_destination(window,
         image.save(path)
     window._append_photo_path_to_list(path, existing_keys=set(), default_settings=window._build_current_render_settings())
     window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+    wait_until(lambda: window.current_source_image is not None)
     window.overlay_editor_button.click()
     assert window.overlay_panel.following
     target = tmp_path / "分享.json"

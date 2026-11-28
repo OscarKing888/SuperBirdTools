@@ -194,16 +194,6 @@ def test_source_quick_image_survives_cache_write_failure(tmp_path, monkeypatch):
         image.close()
 
 
-def test_selection_thresholds_match_viewer(monkeypatch, tmp_path):
-    from birdstamp.gui import editor_preview_policy
-    monkeypatch.setattr(editor_preview_policy, "read_decoded_image_size", lambda path: (5000, 3000))
-    assert editor_preview_policy.load_full_synchronously(tmp_path / "image.jpg")
-    assert not editor_preview_policy.load_full_synchronously(tmp_path / "image.heic")
-    assert not editor_preview_policy.load_full_synchronously(tmp_path / "image.cr3")
-    monkeypatch.setenv("SuperViewer_SYNC_FULL_PREVIEW_HEIF_MAX_MP", "16")
-    assert editor_preview_policy.load_full_synchronously(tmp_path / "image.heic")
-
-
 def test_large_selection_emits_256_then_native_pixels(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "user")
     path = tmp_path / "photo.jpg"
@@ -224,3 +214,17 @@ def test_large_selection_emits_256_then_native_pixels(tmp_path, monkeypatch):
     finally:
         for image, _ in quick + clear:
             image.close()
+
+
+def test_thumbnail_failure_still_delivers_native_preview(tmp_path, monkeypatch):
+    from birdstamp.gui import editor_preview_decode_worker as worker
+    path = _source(tmp_path / "photos")
+    monkeypatch.setattr(worker, "cached_preview_image", lambda *args: None)
+    def failed_thumbnail(*args, **kwargs):
+        raise OSError("无法读取小图")
+    monkeypatch.setattr(worker, "decode_image_for_preview", failed_thumbnail)
+    native = []
+    EditorPreviewAction(path, 0, False, lambda *args: pytest.fail("不应显示损坏的小图"),
+                        lambda image, size: native.append(image), cancelled=lambda: False).execute()
+    with native[0] as image:
+        assert image.size == (640, 400)

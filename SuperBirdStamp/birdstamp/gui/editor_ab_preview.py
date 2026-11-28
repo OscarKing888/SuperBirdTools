@@ -250,6 +250,7 @@ class ABPreview(QObject):
         editor._set_dejitter_view('edit')
         editor._sequence_upgrade_timer.stop()
         editor._sequence_pending_path = None
+        editor._analysis_failure_preview_token = editor._preview_decode_token
 
     def sync(self, *, force=False):
         if self.stopping:

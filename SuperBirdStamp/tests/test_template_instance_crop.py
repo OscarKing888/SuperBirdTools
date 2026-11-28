@@ -9,6 +9,7 @@ from birdstamp.gui.editor_template_dialog import TemplateManagerDialog
 from birdstamp.gui.editor_utils import path_key
 from birdstamp.workspace import read_workspace_json, write_workspace_json
 from test_overlay_editor import window
+from test_reference_tracking import wait_until
 
 
 def _assert_settings_preserved(before, after, *changed_keys):
@@ -73,7 +74,7 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
         window._append_photo_path_to_list(path, existing_keys=set(), default_settings=settings)
     for path, box in reversed(list(zip(photos, boxes))):
         window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
-        assert window.current_path == path and window.current_source_image is not None
+        wait_until(lambda: window.current_path == path and window.current_source_image is not None)
         window._on_canvas_crop_box_changed(box)
         assert window._photo_crop_box_for_path(path) == pytest.approx(box)
     padding = window._get_crop_padding_state()
@@ -201,6 +202,7 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     _, item = window._append_photo_path_to_list(photo, existing_keys=set(),
                                                 default_settings=window._build_current_render_settings())
     window.photo_list.setCurrentItem(item)
+    wait_until(lambda: window.current_source_image is not None)
     box = (0, 0, 1, 1)
     window._on_canvas_crop_box_changed(box)
     before = window._build_current_render_settings()
@@ -273,6 +275,7 @@ def test_template_switch_keeps_instance_settings_until_explicit_reset(window, tm
 
     for path, crop in crops.items():
         window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+        wait_until(lambda: window.current_source_image is not None)
         before = window._build_current_render_settings()
         window.template_combo.setCurrentText(name)
         window.render_preview()
