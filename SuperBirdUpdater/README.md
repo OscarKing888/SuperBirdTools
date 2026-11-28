@@ -25,7 +25,7 @@
 
 ## 构建和发布
 
-仓库根运行 `build_all.sh` 或 `build_all.bat`，保持原有增量缓存和 `--clean` 规则。构建器新增独立 Updater；最后生成：
+仓库根的 `build_all.sh` 和 `build_all.bat` 默认生成双应用套件 `dist/SuperBirdTools.zip`。如需单独验证更新流程，先将 `SuperBirdUpdater/SuperBirdUpdater.spec` 构建到同一个 `dist/`，再运行下面的清单生成工具。其产物包括：
 
 - `dist/installed-update.json`：初始安装版本和受管理文件清单。
 - `dist/update_config.json`：初始更新来源；已有配置保留。

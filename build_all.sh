@@ -38,10 +38,8 @@ mkdir -p "$DIST_ROOT" "$BUILD_ROOT"
 
 export SUPERBIRDTOOLS_DIST_ROOT="$DIST_ROOT"
 export SUPERBIRDTOOLS_BUILD_ROOT="$BUILD_ROOT"
-if [[ $APPS_ONLY -eq 1 ]]; then
-  # 本地应用验证不生成任何 ZIP，包括子脚本的可选单应用包。
-  export BIRDSTAMP_CREATE_ZIP=0
-fi
+# 汇总构建只生成套件 ZIP。
+export BIRDSTAMP_CREATE_ZIP=0
 
 resolve_python() {
   if [[ -n "${PYTHON_BIN:-}" ]]; then
@@ -109,14 +107,6 @@ else
   bash "${ROOT_DIR}/SuperBirdStamp/scripts_dev/build_mac.sh"
 fi
 
-"$BUILD_PYTHON" -m PyInstaller --noconfirm \
-  --distpath "$DIST_ROOT" --workpath "$BUILD_ROOT/SuperBirdUpdater" \
-  "$ROOT_DIR/SuperBirdUpdater/SuperBirdUpdater.spec"
-# 兼容旧构建留下的 COLLECT 目录；macOS spec 现在直接生成 BUNDLE。
-if [[ -d "$DIST_ROOT/SuperBirdUpdater.app" && -d "$DIST_ROOT/SuperBirdUpdater" ]]; then
-  rm -rf "$DIST_ROOT/SuperBirdUpdater"
-fi
-
 if [[ $SKIP_DEDUPE -eq 0 ]]; then
   "$BUILD_PYTHON" "${ROOT_DIR}/build_tools/hardlink_dedupe.py" \
     "${DIST_ROOT}/SuperViewer.app" \
@@ -124,19 +114,13 @@ if [[ $SKIP_DEDUPE -eq 0 ]]; then
 fi
 
 if [[ $APPS_ONLY -eq 0 ]]; then
-  MANIFEST_ARGS=(--dist "$DIST_ROOT" --package)
-  if [[ -n "$TARGET_ARCH" ]]; then
-    MANIFEST_ARGS+=(--arch "$TARGET_ARCH")
-  fi
-  "$BUILD_PYTHON" "$ROOT_DIR/build_tools/generate_update_manifest.py" "${MANIFEST_ARGS[@]}"
-else
-  echo "[build_all] Apps only: skipping update manifests and release ZIPs; existing release artifacts are not refreshed."
+  "$BUILD_PYTHON" "$ROOT_DIR/build_tools/package_release.py" --local --dist "$DIST_ROOT" \
+    --platform macos --arch "${TARGET_ARCH:-$(uname -m)}"
 fi
 
 echo "[OK] outputs:"
 echo "  ${DIST_ROOT}/SuperViewer.app"
 echo "  ${DIST_ROOT}/SuperBirdStamp.app"
-echo "  ${DIST_ROOT}/SuperBirdUpdater.app"
 if [[ $APPS_ONLY -eq 0 ]]; then
-  echo "  ${DIST_ROOT}/updates/"
+  echo "  ${DIST_ROOT}/SuperBirdTools.zip"
 fi

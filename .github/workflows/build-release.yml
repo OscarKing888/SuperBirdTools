@@ -164,8 +164,7 @@ jobs:
         run: |
           $expected = @(
             "dist/SuperBirdTools/SuperViewer.exe",
-            "dist/SuperBirdTools/SuperBirdStamp.exe",
-            "dist/SuperBirdUpdater/SuperBirdUpdater.exe"
+            "dist/SuperBirdTools/SuperBirdStamp.exe"
           )
           foreach ($path in $expected) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -199,8 +198,6 @@ jobs:
           if ($stamp.ExitCode -ne 0) { throw "Packaged BirdStamp failed: $($stamp.ExitCode)" }
           $runtime = Get-Content -LiteralPath $stampReport -Raw | ConvertFrom-Json
           if ($runtime.cpu_inference -ne "ok" -or $runtime.jpeg_png_export -ne "ok") { throw "BirdStamp runtime check failed" }
-          & "dist/SuperBirdUpdater/SuperBirdUpdater.exe" --diagnose
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv\Scripts\python.exe build_tools/package_release.py --platform windows --arch x86_64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -269,7 +266,6 @@ jobs:
         run: |
           test -x "dist/SuperViewer.app/Contents/MacOS/SuperViewer"
           test -x "dist/SuperBirdStamp.app/Contents/MacOS/SuperBirdStamp"
-          test -x "dist/SuperBirdUpdater.app/Contents/MacOS/SuperBirdUpdater"
           ./.venv/bin/python3 build_tools/download_models.py yolo11n.pt yolo11l-seg.pt sam2.1_b.pt --no-denoise --check-only --dest dist/SuperViewer.app/Contents/Resources/models
           ./.venv/bin/python3 build_tools/download_denoise_model.py --check-only --dest dist/SuperViewer.app/Contents/Resources/models/denoise/NAFNet-SIDD-width64.pth
           SUPERBIRD_DENOISE_MODEL_DIR="" "dist/SuperViewer.app/Contents/MacOS/SuperViewer" \
@@ -277,7 +273,6 @@ jobs:
           cat "$RUNNER_TEMP/denoise-macos.json"
           "dist/SuperViewer.app/Contents/MacOS/SuperViewer" --check-photo-edit --output "$RUNNER_TEMP/photo-edit-macos.json"
           cat "$RUNNER_TEMP/photo-edit-macos.json"
-          "dist/SuperBirdUpdater.app/Contents/MacOS/SuperBirdUpdater" --diagnose
           ./.venv/bin/python3 build_tools/package_release.py --platform macos --arch arm64
 
       - name: Upload macOS package

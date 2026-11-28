@@ -144,20 +144,11 @@ if defined PYTHON_EXE (
   %PYTHON_LAUNCHER% "%ROOT_DIR%build_tools\stage_windows_exiftool.py" --dist "%DIST_ROOT%"
 )
 if errorlevel 1 exit /b 1
+if "%APPS_ONLY%"=="1" goto outputs
 if defined PYTHON_EXE (
-  "%PYTHON_EXE%" -m PyInstaller --noconfirm --distpath "%DIST_ROOT%" --workpath "%BUILD_ROOT%\SuperBirdUpdater" "%ROOT_DIR%SuperBirdUpdater\SuperBirdUpdater.spec"
+  "%PYTHON_EXE%" "%ROOT_DIR%build_tools\package_release.py" --dist "%DIST_ROOT%" --platform windows --arch x86_64 --local
 ) else (
-  %PYTHON_LAUNCHER% -m PyInstaller --noconfirm --distpath "%DIST_ROOT%" --workpath "%BUILD_ROOT%\SuperBirdUpdater" "%ROOT_DIR%SuperBirdUpdater\SuperBirdUpdater.spec"
-)
-if errorlevel 1 exit /b 1
-if "%APPS_ONLY%"=="1" (
-  echo [INFO] Apps only: skipping update manifests and release ZIPs; existing release artifacts are not refreshed.
-  goto outputs
-)
-if defined PYTHON_EXE (
-  "%PYTHON_EXE%" "%ROOT_DIR%build_tools\generate_update_manifest.py" --dist "%DIST_ROOT%" --platform windows --arch x86_64 --package
-) else (
-  %PYTHON_LAUNCHER% "%ROOT_DIR%build_tools\generate_update_manifest.py" --dist "%DIST_ROOT%" --platform windows --arch x86_64 --package
+  %PYTHON_LAUNCHER% "%ROOT_DIR%build_tools\package_release.py" --dist "%DIST_ROOT%" --platform windows --arch x86_64 --local
 )
 if errorlevel 1 exit /b 1
 
@@ -165,8 +156,7 @@ if errorlevel 1 exit /b 1
 echo [OK] outputs:
 echo   %DIST_ROOT%\SuperBirdTools\SuperViewer.exe
 echo   %DIST_ROOT%\SuperBirdTools\SuperBirdStamp.exe
-echo   %DIST_ROOT%\SuperBirdUpdater\SuperBirdUpdater.exe
-if "%APPS_ONLY%"=="0" echo   %DIST_ROOT%\updates
+if "%APPS_ONLY%"=="0" echo   %DIST_ROOT%\SuperBirdTools.zip
 
 endlocal
 exit /b 0
