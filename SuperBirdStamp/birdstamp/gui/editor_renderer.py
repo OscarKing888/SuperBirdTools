@@ -1865,8 +1865,8 @@ class _BirdStampRendererMixin:
             output_size = self._preview_crop_size
             output_text = f" | 输出 {output_size[0]}x{output_size[1]}" if output_size is not None else ""
             if pad_top or pad_bottom or pad_left or pad_right:
-                self._set_status(
+                self._set_preview_status(
                     f"预览完成: {rendered.width}x{rendered.height}{output_text} | 外填充 上{pad_top}px 下{pad_bottom}px 左{pad_left}px 右{pad_right}px"
                 )
             else:
-                self._set_status(f"预览完成: {rendered.width}x{rendered.height}{output_text}")
+                self._set_preview_status(f"预览完成: {rendered.width}x{rendered.height}{output_text}")

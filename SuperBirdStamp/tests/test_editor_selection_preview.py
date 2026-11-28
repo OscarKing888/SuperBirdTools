@@ -257,8 +257,6 @@ def test_preview_decode_is_single_flight_and_keeps_gui_responsive(
             with state_lock:
                 active -= 1
 
-    from birdstamp.gui import editor_preview_policy
-    monkeypatch.setattr(editor_preview_policy, "load_full_synchronously", lambda path: False)
     monkeypatch.setattr(editor_preview_decode_worker, "decode_image", slow_decode)
     window = _make_window()
     timer = QTimer()
@@ -275,12 +273,20 @@ def test_preview_decode_is_single_flight_and_keeps_gui_responsive(
         window.photo_list.setCurrentItem(first_item)
         window.photo_list.blockSignals(previous)
         window._on_photo_selected(first_item, None)
-        assert _wait_until(app, entered.is_set)
+        assert _wait_until(app, lambda: entered.is_set() and window._preview_is_quick)
+        assert window.preview_pixmap is not None
 
         previous = window.photo_list.blockSignals(True)
         window.photo_list.setCurrentItem(second_item)
         window.photo_list.blockSignals(previous)
         window._on_photo_selected(second_item, first_item)
+
+        # 旧线程还在解码时，列表送达的小图也应立即显示在新选中的照片上。
+        signature = window._source_signature(second_path)
+        window.sequence_transport._source_signatures.add(signature)
+        window.sequence_transport._on_source_ready(signature, str(second_path), Image.new("RGB", (24, 16)), (48, 32))
+        assert window._preview_is_quick and window.current_source_image.size == (24, 16)
+        assert window.current_source_full_size == (48, 32)
 
         heartbeat_deadline = time.monotonic() + 0.15
         while time.monotonic() < heartbeat_deadline:
@@ -292,7 +298,8 @@ def test_preview_decode_is_single_flight_and_keeps_gui_responsive(
         release.set()
         assert _wait_until(
             app,
-            lambda: window.current_path == second_path.resolve(strict=False) and window.current_source_image is not None,
+            lambda: window.current_path == second_path.resolve() and window.current_source_image is not None
+            and not window._preview_is_quick,
         )
         assert decode_calls == [
             first_path.resolve(strict=False),
@@ -303,6 +310,45 @@ def test_preview_decode_is_single_flight_and_keeps_gui_responsive(
         release.set()
         timer.stop()
         _cleanup_window(app, window)
+
+
+@pytest.mark.parametrize("native_cached", [False, True])
+def test_list_click_shows_memory_thumbnail_and_only_upgrades_last_photo(monkeypatch, tmp_path, native_cached):
+    window = _make_window()
+    paths = [tmp_path / f"照片-{index}.jpg" for index in range(2)]
+    decodes, thumbnail_reads = [], []
+    decode = editor_preview_decode_worker.decode_image
+
+    def track_decode(path, **kwargs):
+        decodes.append((path, threading.get_ident()))
+        return decode(path, **kwargs)
+
+    monkeypatch.setattr(editor_preview_decode_worker, "decode_image", track_decode)
+    monkeypatch.setattr(editor_preview_decode_worker, "cached_preview_image",
+                        lambda path, edge: thumbnail_reads.append(path))
+    try:
+        for path in paths:
+            with Image.new("RGB", (1200, 800), "red") as original:
+                original.save(path)
+                if native_cached:
+                    window._accept_async_preview_image(path, original.copy()).close()
+            _add_photo(window, path)
+            window.sequence_transport._source_cache[window._source_signature(path)] = (
+                Image.new("RGB", (256, 171)), (1200, 800))
+        for path in paths:
+            window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+            assert window.current_path == path and window._preview_is_quick
+            assert window.preview_pixmap is not None
+            assert window.current_source_image.size == (256, 171)
+            assert window.current_source_full_size == (1200, 800)
+            assert window._preview_decode_worker is None
+        assert _wait_until(_APP, lambda: not window._preview_is_quick)
+        assert window.current_source_image.size == (1200, 800)
+        assert not thumbnail_reads
+        assert [path for path, _ in decodes] == ([] if native_cached else [paths[-1]])
+        assert all(thread_id != threading.get_ident() for _, thread_id in decodes)
+    finally:
+        _cleanup_window(_APP, window)
 
 
 def test_click_does_not_resort_or_refresh_list(monkeypatch, tmp_path):
@@ -329,8 +375,6 @@ def test_quick_preview_upgrade_preserves_edits_and_metadata(monkeypatch, tmp_pat
         entered.set()
         assert release.wait(3)
         return Image.new("RGB", (600, 400), "blue")
-    from birdstamp.gui import editor_preview_policy
-    monkeypatch.setattr(editor_preview_policy, "load_full_synchronously", lambda path: False)
     monkeypatch.setattr(editor_preview_decode_worker, "decode_image", decode)
     monkeypatch.setattr(editor_preview_decode_worker, "cached_preview_image", lambda *a: Image.new("RGB", (120, 80), "red"))
     window = _make_window()
@@ -577,8 +621,6 @@ def test_decode_handoff_waits_for_real_thread_finished(monkeypatch, tmp_path):
     window = _make_window()
     worker = FinishingWorker()
     try:
-        from birdstamp.gui import editor_preview_policy
-        monkeypatch.setattr(editor_preview_policy, "load_full_synchronously", lambda path: False)
         _add_photo(window, path)
         window._preview_decode_worker = worker
         starts = []

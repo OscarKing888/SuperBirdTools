@@ -25,11 +25,12 @@ class EditorPreviewAction(WorkerAction):
     """读取单张预览；Qt 协调线程与 A/B 视图共用同一动作。"""
 
     def __init__(self, path, max_long_edge, quick_only, emit_quick, emit_full, *, cancelled,
-                 show_raw=False, source_mode=None):
+                 show_raw=False, source_mode=None, quick_shown=False):
         super().__init__(cancelled=cancelled)
         self.path = Path(path)
         self.max_long_edge = max_long_edge
         self.quick_only = quick_only
+        self.quick_shown = quick_shown
         self.emit_quick = emit_quick
         self.emit_full = emit_full
         self.source_mode = normalize_preview_source_mode(source_mode, show_raw=show_raw)
@@ -37,16 +38,17 @@ class EditorPreviewAction(WorkerAction):
 
     def execute(self):
         image: Image.Image | None = None
-        quick_emitted = False
+        quick_emitted = self.quick_shown
         denoised_full = False
         try:
             if self.is_cancelled():
                 return
-            with perf.span("preview.cached_thumbnail", path=str(self.path)):
-                try:
-                    image = cached_preview_image(self.path, self.max_long_edge or THUMB_EDGE)
-                except Exception:
-                    image = None
+            if not quick_emitted:
+                with perf.span("preview.cached_thumbnail", path=str(self.path)):
+                    try:
+                        image = cached_preview_image(self.path, self.max_long_edge or THUMB_EDGE)
+                    except Exception:
+                        image = None
             full_size = None
             if image is not None:
                 try:
@@ -71,8 +73,9 @@ class EditorPreviewAction(WorkerAction):
                 return
             if (not quick_emitted and not self.quick_only and self.max_long_edge == 0
                     and self.path.suffix.lower() not in HEIF_EXTENSIONS | RAW_EXTENSIONS):
-                quick = decode_image_for_preview(self.path, max_long_edge=THUMB_EDGE, decoder="auto")
+                quick = None
                 try:
+                    quick = decode_image_for_preview(self.path, max_long_edge=THUMB_EDGE, decoder="auto")
                     properties = quick.info.get("birdstamp_source_properties") or {}
                     quick_size = properties.get("size") or read_decoded_image_size(self.path)
                     write_thumbnail(self.path, quick)
@@ -80,6 +83,8 @@ class EditorPreviewAction(WorkerAction):
                         set_preview_source_info(quick, self.path, "default")
                         self.emit_quick(quick, quick_size)
                         quick = None
+                except (OSError, ValueError, RuntimeError):
+                    pass  # 小图是可选帧，仍用原生解码结果判断照片能否读取。
                 finally:
                     if quick is not None:
                         quick.close()
@@ -146,6 +151,7 @@ class EditorPreviewDecodeWorker(QThread):
         *,
         max_long_edge: int,
         quick_only: bool = False,
+        quick_shown: bool = False,
         show_raw: bool = False,
         source_mode: str | None = None,
         pool=None,
@@ -156,6 +162,7 @@ class EditorPreviewDecodeWorker(QThread):
         self._path = Path(path).resolve(strict=False)
         self._max_long_edge = max(0, int(max_long_edge))
         self._quick_only = bool(quick_only)
+        self._quick_shown = quick_shown
         self._source_mode = normalize_preview_source_mode(source_mode, show_raw=show_raw)
         self._show_raw = self._source_mode == "raw"
         self._pool = pool
@@ -166,7 +173,7 @@ class EditorPreviewDecodeWorker(QThread):
                 self._path, self._max_long_edge, self._quick_only,
                 lambda image, size: self.quick_decoded.emit(self._token, str(self._path), image, size),
                 lambda image, size: self.decoded.emit(self._token, str(self._path), image, size),
-                cancelled=self.isInterruptionRequested, source_mode=self._source_mode,
+                cancelled=self.isInterruptionRequested, source_mode=self._source_mode, quick_shown=self._quick_shown,
             )
             if self._pool is None:
                 action.execute()
