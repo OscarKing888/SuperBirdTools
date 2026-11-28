@@ -1164,6 +1164,7 @@ class BirdStampEditorWindow(
         self.inspector_scroll.setObjectName("EditorInspectorScroll")
         self.inspector_scroll.setWidgetResizable(True)
         self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector_scroll.horizontalScrollBar().rangeChanged.connect(self.template_crop_header.fit_scroll_width)
         self.inspector_scroll.setWidget(inspector)
         self.inspector_scroll.verticalScrollBar().valueChanged.connect(self.export_action_bar.sync_dejitter_cancel)
         self.inspector_pages = QStackedWidget()
@@ -1220,7 +1221,10 @@ class BirdStampEditorWindow(
 
     def _sync_photo_scope(self):
         count = self.photo_list.topLevelItemCount()
-        self.apply_all_btn.setText(f"应用到全部 {count} 张照片")
+        hint = (f"批量覆盖 {count} 张照片的裁切、文本缩放和叠加设置。" if count
+                else "添加照片后可将当前设置应用到全部照片。")
+        self.template_apply_hint.setText(hint)
+        self.apply_all_btn.setAccessibleDescription(hint)
         self.apply_all_btn.setEnabled(count > 0)
         self.export_action_bar.sync_scope(count)
         if self.seamless_split.active():
@@ -1358,6 +1362,7 @@ class BirdStampEditorWindow(
     def _setup_ui_template_output_actions(self) -> None:
         """构建各工作模式的参数页与导出控件。"""
         self.template_combo = QComboBox()
+        self.template_combo.setAccessibleName("当前模板")
         self.template_combo.currentTextChanged.connect(self._on_template_changed)
 
         self.manage_template_btn = QPushButton("模板管理")
@@ -1407,16 +1412,15 @@ class BirdStampEditorWindow(
             "工作区的输出最大长边也会恢复为所选模板的默认值。"
         )
         self.reset_override_btn.clicked.connect(self._reset_template_overrides)
-        self.apply_all_btn = QPushButton("全部应用")
+        self.apply_all_btn = QPushButton("应用到全部")
         self.apply_all_btn.setToolTip(
-            "<b>全部应用</b><br>"
+            "<b>应用到全部</b><br>"
             "将当前「模板裁切」中的所有设置<br>"
             "批量覆盖到已加载的每张照片，<br>"
             "包括裁切比例、中心模式、平台安全框以及<br>"
             "当前照片上调整过的裁剪框、文本缩放和叠加设置。<br>"
             "<i>仅影响本次会话的照片列表，不修改模板文件。</i>"
         )
-        self.apply_all_btn.setAccessibleDescription("覆盖目标照片的裁切、文本缩放和叠加设置")
         self.apply_all_btn.clicked.connect(self._apply_current_settings_to_all_photos)
 
         # ── 导出设置 ───────────────────────────────────────────────────────
@@ -1700,6 +1704,8 @@ class BirdStampEditorWindow(
         self._set_photo_crop_box_for_path(self.current_path, None)
 
     def _setup_pipeline_stage_option_groups(self) -> None:
+        from .editor_compact_panels import TemplateCropHeader
+
         descriptors = {
             descriptor.stage_id: descriptor
             for descriptor in build_default_image_proc_pipeline().ui_descriptors()
@@ -1714,27 +1720,13 @@ class BirdStampEditorWindow(
         template_group = CollapsibleSection("")
         template_form = QFormLayout(template_group.body)
         _configure_form_layout(template_form)
-        template_row_widget = QWidget()
-        template_row_layout = QHBoxLayout(template_row_widget)
-        template_row_layout.setContentsMargins(0, 0, 0, 0)
-        template_row_layout.setSpacing(6)
-        template_row_layout.addWidget(self.template_combo, 1)
-        template_row_layout.addWidget(self.manage_template_btn)
-
-        template_form.addRow("模板", template_row_widget)
-
-        override_btn_widget = QWidget()
-        override_btn_layout = QHBoxLayout(override_btn_widget)
-        override_btn_layout.setContentsMargins(0, 0, 0, 0)
-        override_btn_layout.setSpacing(6)
-        override_btn_layout.addWidget(self.reset_override_btn)
-        override_btn_layout.addWidget(self.apply_all_btn)
-        override_btn_layout.addStretch()
-        template_form.addRow(override_btn_widget)
-        
-        template_hint = QLabel("应用到全部照片会覆盖各自的裁切、文本缩放和叠加设置。")
-        template_hint.setWordWrap(True)
-        template_form.addRow(template_hint)
+        self.template_apply_hint = QLabel()
+        self.template_apply_hint.setObjectName("BirdStampTemplateApplyHint")
+        self.template_apply_hint.setWordWrap(True)
+        self.template_crop_header = TemplateCropHeader(
+            self.template_combo, self.manage_template_btn, self.reset_override_btn, self.apply_all_btn,
+            self.template_apply_hint)
+        template_form.addRow(self.template_crop_header)
         template_form.addRow("裁切比例", self.ratio_combo)
         template_form.addRow("裁切中心", self.center_mode_widget)
         safe_area_row = QWidget()
@@ -3559,6 +3551,7 @@ class BirdStampEditorWindow(
         stat_begin("template_manager_open")
         layout_key = 'template_manager_layout'
         dialog = TemplateManagerDialog(template_dir=self.template_dir, placeholder=self.placeholder, parent=self,
+                                       initial_template=self.template_combo.currentText(),
                                        saved_layout=self._load_editor_export_state_value(layout_key))
         stat_end("template_manager_open")
         for line in stat_report(return_lines=True) or []:

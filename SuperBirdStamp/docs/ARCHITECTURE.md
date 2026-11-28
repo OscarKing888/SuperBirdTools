@@ -129,7 +129,7 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 画布用拖动开始时的目标几何定位四边停靠手柄，按成片、独立图层及组合的外框分别吸附水平和垂直方向。整组移动后在现有 `anchor_x`、`anchor_y` 中记录吸附的边或中线，内容尺寸改变时继续沿该点排版。手柄、对齐线、双轴标签避让与命中检测集中在 [overlay_drag_guides.py](../birdstamp/gui/overlay_drag_guides.py)，嵌套组合与停靠后的排版由 [layout.py](../birdstamp/overlays/layout.py) 处理。照片、模板和拼图共用该手势。四个方向、边角命中与独立行列对齐回归见 [test_overlay_dock_guides.py](../tests/test_overlay_dock_guides.py)。
 
-[TemplateDockWorkspace](../birdstamp/gui/template_dock_workspace.py) 在模板列表旁嵌入原生停靠区，默认中央预览、右侧编辑。预览画布及属性控件各创建一次，换位、调宽、浮动或叠成页签均复用这些实例。主窗口以 `template_manager_layout` 将停靠状态和列表宽度保存在本机视图偏好中。关闭模板管理器会收起浮窗。回归见 [test_template_panel_layout.py](../tests/test_template_panel_layout.py)。
+主窗口「模板裁切」顶部的 [TemplateCropHeader](../birdstamp/gui/editor_compact_panels.py) 按侧栏可见宽度排列模板选择和操作按钮。打开管理器时将下拉框中的模板名传给列表的首次加载，属性与预览使用同一选中项。[TemplateDockWorkspace](../birdstamp/gui/template_dock_workspace.py) 在模板列表旁嵌入原生停靠区，默认中央预览、右侧编辑。预览画布及属性控件各创建一次，换位、调宽、浮动或叠成页签均复用这些实例。主窗口以 `template_manager_layout` 将停靠状态和列表宽度保存在本机视图偏好中。关闭模板管理器会收起浮窗。回归见 [test_template_panel_layout.py](../tests/test_template_panel_layout.py)。
 
 模板管理器修改叠加层参数时立即保存，预览通过 `_schedule_preview_refresh` 的 120 ms 单次定时器合并连续输入；等待期间清除旧命中场景，切换模板立即绘制最新模板，关闭及 Esc/确认退出提交待输入文字并取消定时器。[template_context.template_render_context](../birdstamp/gui/template_context.py) 在每次 `_refresh_preview` 内复用 provider 上下文（最多 16 项）和元数据查找表（最多 8 项），退出即清空。完整元数据与仅侧车元数据、同名字段的命名空间插入顺序保持独立，下一帧沿用完整读取与 XMP 优先级规则；不跨帧缓存照片数据。此改动属于 GUI 调度，不增加 CLI 参数。回归见 [test_template_preview_performance.py](../tests/test_template_preview_performance.py)。
 

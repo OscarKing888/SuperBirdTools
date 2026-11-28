@@ -108,6 +108,7 @@ def _stylesheet(c):
         QTabBar[birdstampNavigation="true"]::tab:selected:disabled {{ border-bottom-color: {c.disabled}; }}
         QTabWidget#BirdStampInspectorModes::pane {{ border: 0; }}
         QMenuBar, QStatusBar {{ background: {c.surface}; color: {c.muted}; }}
+        QLabel#BirdStampTemplateApplyHint {{ color: {c.muted}; }}
         QMenuBar::item:selected {{ background: {c.hover}; color: {c.text}; }}
         QStatusBar::item {{ border: 0; }}
         QLineEdit {{

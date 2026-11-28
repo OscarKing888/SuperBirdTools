@@ -196,6 +196,8 @@ def test_main_window_remembers_layout_across_two_modal_sessions(window, monkeypa
     def interact(manager):
         def in_dialog():
             try:
+                assert manager.current_template_name == window.template_combo.currentText()
+                assert manager.template_list.currentItem().text() == manager.current_template_name
                 workspace = manager.panel_workspace
                 dock = workspace.preview_dock
                 snapshots.append((_APP.activeModalWidget() is manager, dock.isFloating(), dock.isVisible()))
@@ -216,9 +218,11 @@ def test_main_window_remembers_layout_across_two_modal_sessions(window, monkeypa
         return real_exec(manager)
 
     monkeypatch.setattr(TemplateManagerDialog, 'exec', interact)
-    window._open_template_manager()
+    window.template_combo.setCurrentIndex(window.template_combo.count() - 1)
+    window.manage_template_btn.click()
     saved = window._load_editor_export_state_value('template_manager_layout')
     assert saved['docks'] and saved['list_width'] > 0
-    window._open_template_manager()
+    window.template_combo.setCurrentIndex(0)
+    window.manage_template_btn.click()
     assert not failures
     assert snapshots == [(True, False, True), (True, True, True)]

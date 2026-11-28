@@ -1,4 +1,4 @@
-"""三栏工作区的导出设置与常驻操作。"""
+"""三栏工作区的模板操作、导出设置与常驻操作。"""
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt
@@ -10,6 +10,65 @@ from PyQt6.QtWidgets import (
 from app_common.toggle_button import ToggleToolButton
 from .editor_export_settings_popup import ExportSettingsPopup
 from .editor_utils import configure_form_layout
+
+
+class TemplateCropHeader(QWidget):
+    """模板选择与三个等宽操作按当前字体和侧栏宽度排成一至三列。"""
+
+    def __init__(self, selector, manage, reset, apply_all, hint):
+        super().__init__()
+        self.selector = selector
+        self.buttons = (manage, reset, apply_all)
+        self.hint = hint
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(6)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        selector.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        for button in self.buttons:
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._columns = 0
+        self._arrange()
+
+    def _arrange(self):
+        gap = self.grid.horizontalSpacing()
+        sizes = [button.sizeHint() for button in self.buttons]
+        button_width = max(size.width() for size in sizes)
+        control_height = max(size.height() for size in sizes)
+        if self.grid.rowMinimumHeight(0) != control_height:
+            self.grid.setRowMinimumHeight(0, control_height)
+        width = max(1, self.contentsRect().width())
+        columns = max(1, min(3, (width + gap) // (button_width + gap)))
+        if columns != self._columns:
+            for col in range(3):
+                self.grid.setColumnStretch(col, int(col < columns))
+            # 两列时选择器和管理按钮同排，四个控件刚好排成两行。
+            span = 1 if columns == 2 else columns
+            self.grid.addWidget(self.selector, 0, 0, 1, span)
+            for cell, button in enumerate(self.buttons, start=span):
+                row, col = divmod(cell, columns)
+                self.grid.addWidget(button, row, col)
+            self.grid.addWidget(self.hint, row + 1, 0, 1, columns)
+            self._columns = columns
+        # 外层表单按整页宽度估算行高，这里按实际排版宽度给折行说明留够高度。
+        height = self.grid.heightForWidth(width)
+        if height >= 0 and height != self.minimumHeight():
+            self.setMinimumHeight(height)
+
+    def fit_scroll_width(self, minimum, maximum):
+        # 下方参数可能撑宽滚动内容。顶部操作只使用视口内的宽度。
+        self.setContentsMargins(0, 0, maximum - minimum, 0)
+        self._arrange()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest and hasattr(self, '_columns'):
+            self._arrange()
+        return result
 
 
 class _CurrentExportActions(QWidget):

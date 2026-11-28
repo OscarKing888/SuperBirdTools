@@ -27,6 +27,44 @@ def wait_until(predicate):
     assert predicate()
 
 
+def test_template_crop_selector_and_actions_fit_visible_inspector(window, tmp_path):
+    window.resize(1120, 720)
+    window.show()
+    group = window._pipeline_stage_option_groups['template_crop']
+    selector = window.template_combo
+    controls = (window.manage_template_btn, window.reset_override_btn, window.apply_all_btn)
+    hint = window.template_apply_hint
+    assert not window.apply_all_btn.isEnabled()
+    settings = window._build_current_render_settings()
+    for name in ('白鹭', '翠鸟'):
+        path = tmp_path / f'{name}.png'
+        with Image.new('RGB', (40, 30), 'white') as image:
+            image.save(path)
+        window._append_photo_path_to_list(path, existing_keys=set(), default_settings=settings)
+    wait_until(lambda: '2 张照片' in hint.text())
+    assert window.apply_all_btn.isEnabled() and window.apply_all_btn.accessibleDescription() == hint.text()
+    viewport = window.inspector_scroll.viewport()
+    stylesheet = window.styleSheet()
+    columns_seen = set()
+    for pane_width, font_size in ((530, 13), (310, 15), (245, 19), (530, 19)):
+        window.setStyleSheet(stylesheet + f'\nQWidget {{ font-size: {font_size}px; }}')
+        splitter = window.workspace_splitter
+        splitter.setSizes([170, splitter.width() - pane_width - 186, pane_width])
+        settle()
+        window.inspector_scroll.horizontalScrollBar().setValue(0)
+        assert selector.mapTo(group, QPoint()).x() == hint.mapTo(group, QPoint()).x()
+        assert all(0 <= control.mapTo(viewport, QPoint()).x() <= viewport.width() - control.width()
+                   for control in (selector, *controls, hint))
+        assert all(button.height() == selector.height() for button in controls)
+        assert max(button.width() for button in controls) - min(button.width() for button in controls) <= 1
+        assert all(button.width() >= button.sizeHint().width() for button in controls)
+        assert hint.height() >= hint.heightForWidth(hint.width())
+        columns_seen.add(len({button.x() for button in controls}))
+    assert {1, 3} <= columns_seen
+    assert selector.accessibleName() == '当前模板'
+    assert group.body.layout().labelForField(selector.parentWidget()) is None
+
+
 def test_export_actions_stay_visible_when_scrolled_and_collapsed(window):
     window.resize(1120, 720)
     window.show()

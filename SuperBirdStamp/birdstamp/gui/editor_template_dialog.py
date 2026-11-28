@@ -425,6 +425,7 @@ class TemplateManagerDialog(QDialog):
         placeholder: Image.Image | None = None,
         parent: QWidget | None = None,
         *,
+        initial_template: str | None = None,
         saved_layout: dict | None = None,
     ) -> None:
         from app_common.stat import stat_span
@@ -459,7 +460,7 @@ class TemplateManagerDialog(QDialog):
         with stat_span("tmpl_setup_ui"):
             self._setup_ui(saved_layout)
         with stat_span("tmpl_reload_template_list"):
-            self._reload_template_list(preferred=None)
+            self._reload_template_list(preferred=initial_template)
         with stat_span("tmpl_refresh_preview_label"):
             self._refresh_preview_label()
 

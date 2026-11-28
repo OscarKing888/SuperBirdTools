@@ -53,7 +53,8 @@ def test_edit_template_preserves_photo_crops_in_preview_workspace_and_export(win
     changes = QSignalSpy(window.template_combo.currentTextChanged)
 
     def edit_template(dialog):
-        dialog._reload_template_list(preferred=name)
+        assert dialog.template_list.currentItem().text() == dialog.current_template_name == name
+        assert dialog.current_payload['name'] == name
         # 模板本身改成不裁切、添加文字，与照片的手动框和画幅不同。
         dialog.template_ratio_combo.setCurrentIndex(dialog.template_ratio_combo.findData('no_crop'))
         dialog._set_tmpl_max_long_edge_value(48)
@@ -118,6 +119,7 @@ def test_template_manager_keeps_settings_prepared_before_adding_photos(window, m
     before = window._build_current_render_settings()
 
     def choose_template(dialog):
+        assert dialog.template_list.currentItem().text() == before['template_name']
         dialog._reload_template_list(preferred=name)
         dialog.accept()
         return dialog.result()
@@ -183,6 +185,18 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     assert window._photo_crop_box_for_path(photo) == before['crop_box']
     assert template.stem not in window.template_paths
     assert not window.template_combo.model().item(window.template_combo.currentIndex()).isEnabled()
+
+    def reopen(dialog):
+        # 只存在于照片快照的模板没有库文件。管理器仍可编辑库里的模板。
+        assert dialog.current_template_name == dialog.template_list.item(0).text()
+        assert dialog.current_template_name in dialog.template_paths
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(TemplateManagerDialog, 'exec', reopen)
+    window.manage_template_btn.click()
+    assert window.template_combo.currentText() == template.stem and not template.exists()
+    assert window._build_current_render_settings()['template_payload'] == before['template_payload']
 
     window.reset_override_btn.click()
     assert window._selected_ratio() == 'free' and window._crop_box_override is None
