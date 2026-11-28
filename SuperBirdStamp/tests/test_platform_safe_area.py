@@ -231,7 +231,8 @@ def test_instance_photo_switch_apply_all_workspace_and_reset(window, payload, tm
     workspace = tmp_path / '安全框.birdstamp-workspace.json'
     write_workspace_json(workspace, window._collect_workspace_payload(workspace))
     monkeypatch.setattr(window, '_schedule_workspace_photo_selection', lambda *args, **kwargs: None)
-    window._restore_workspace_payload(read_workspace_json(workspace), workspace, autosave_after_restore=False)
+    window._restore_workspace_payload(read_workspace_json(workspace), workspace,
+                                      mark_as_current_workspace=False, autosave_after_restore=False)
     for _ in range(20):
         if not window._workspace_restore_in_progress():
             break
@@ -284,15 +285,17 @@ def test_cli_safe_area(payload, tmp_path, monkeypatch):
     source = tmp_path / 'Bird.png'
     Image.new('RGB', (800, 600)).save(source)
     path = tmp_path / 'template.json'
-    template.save_template_payload(path, payload)
+    template.save_template_payload(path, dict(payload, platform_safe_area="douyin"))
     monkeypatch.setattr(cli, 'extract_many_with_xmp_priority', lambda *a, **k: {source: {'SourceFile': str(source)}})
-    args = ['render', str(source), '--out', str(tmp_path/'output'), '--template', str(path),
-            '--format', 'png', '--max-long-edge', '0', '--platform-safe-area']
-    result = CliRunner().invoke(cli.app, args + ['douyin'])
-    assert result.exit_code == 0, result.output + str(result.exception)
-    with Image.open(next((tmp_path/'output').glob('*.png'))) as image:
-        assert image.getbbox()[3] <= safe_rect(image.size, 'douyin')[3] + 1
-    assert CliRunner().invoke(cli.app, args + ['invalid']).exit_code != 0
+    args = ['render', str(source), '--template', str(path), '--format', 'png', '--max-long-edge', '0']
+    for folder, options in [('默认', []), ('关闭', ['--platform-safe-area', 'off'])]:
+        output = tmp_path / folder
+        result = CliRunner().invoke(cli.app, [*args, '--out', str(output), *options])
+        assert result.exit_code == 0, result.output + str(result.exception)
+        with Image.open(next(output.glob('*.png'))) as image:
+            inside = image.getbbox()[3] <= safe_rect(image.size, 'douyin')[3] + 1
+            assert inside == (folder == '默认')
+    assert CliRunner().invoke(cli.app, args + ['--platform-safe-area', 'invalid']).exit_code != 0
 
 
 @pytest.mark.parametrize('direction', ['row', 'up', 'down'])

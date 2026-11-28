@@ -105,6 +105,7 @@ from app_common.exif_io import (
     read_batch_metadata,
 )
 from birdstamp.meta.normalize import format_settings_line, normalize_metadata
+from birdstamp.overlays.safe_area import normalize_platform
 
 from birdstamp.gui import editor_core
 from birdstamp.gui import editor_options
@@ -1368,6 +1369,10 @@ class BirdStampEditorWindow(
         self.manage_template_btn = QPushButton("模板管理")
         self.manage_template_btn.clicked.connect(self._open_template_manager)
 
+        self.save_template_as_btn = QPushButton("另存为模板")
+        self.save_template_as_btn.setToolTip("将当前叠加层、裁切、文本缩放、安全框组和输出最大长边保存为新模板。")
+        self.save_template_as_btn.clicked.connect(self._save_overlay_template)
+
         self.ratio_combo = QComboBox()
         for label, ratio in RATIO_OPTIONS:
             self.ratio_combo.addItem(label, ratio)
@@ -1408,7 +1413,8 @@ class BirdStampEditorWindow(
         self.reset_override_btn = QPushButton("重置为模板值")
         self.reset_override_btn.setToolTip(
             "<b>重置为模板值</b><br>"
-            "将模板的裁剪框、比例、中心和留边应用到当前照片，并关闭平台安全框。<br>"
+            "将模板的裁剪框、比例、中心、留边和安全框组应用到当前照片。<br>"
+            "如果模板保存了文本缩放，也会恢复其倍率。<br>"
             "工作区的输出最大长边也会恢复为所选模板的默认值。"
         )
         self.reset_override_btn.clicked.connect(self._reset_template_overrides)
@@ -1444,7 +1450,7 @@ class BirdStampEditorWindow(
         self.text_scale_slider.setSingleStep(scale_options["step"])
         self.text_scale_slider.setPageStep(10)
         self.text_scale_slider.setValue(scale_options["default"])
-        self.text_scale_slider.setToolTip("100% 为随画幅自动缩放；此倍率只保存到当前照片，可通过应用全部批量使用。")
+        self.text_scale_slider.setToolTip("100% 表示随画幅自动缩放。当前照片的倍率可另存为模板，也可应用到全部照片。")
         self.text_scale_value_label = QLabel(f"{self.text_scale_slider.value()}%")
         self.text_scale_value_label.setMinimumWidth(44)
         self.text_scale_slider.valueChanged.connect(
@@ -1724,8 +1730,8 @@ class BirdStampEditorWindow(
         self.template_apply_hint.setObjectName("BirdStampTemplateApplyHint")
         self.template_apply_hint.setWordWrap(True)
         self.template_crop_header = TemplateCropHeader(
-            self.template_combo, self.manage_template_btn, self.reset_override_btn, self.apply_all_btn,
-            self.template_apply_hint)
+            self.template_combo, self.manage_template_btn, self.save_template_as_btn,
+            self.reset_override_btn, self.apply_all_btn, self.template_apply_hint)
         template_form.addRow(self.template_crop_header)
         template_form.addRow("裁切比例", self.ratio_combo)
         template_form.addRow("裁切中心", self.center_mode_widget)
@@ -3510,14 +3516,18 @@ class BirdStampEditorWindow(
         max_edge_idx = self._ensure_max_edge_option(payload["max_long_edge"])
         with QSignalBlocker(self.max_edge_combo):
             self.max_edge_combo.setCurrentIndex(max_edge_idx)
+        if "text_scale" in payload:
+            with QSignalBlocker(self.text_scale_slider):
+                self.text_scale_slider.setValue(round(payload["text_scale"] * 100))
+            self.text_scale_value_label.setText(f"{self.text_scale_slider.value()}%")
+        combo = self.platform_safe_area_combo
+        with QSignalBlocker(combo):
+            combo.setCurrentIndex(combo.findData(normalize_platform(payload.get("platform_safe_area"))))
 
     def _reset_template_overrides(self) -> None:
         settings = self._render_settings_for_path(self.current_path, prefer_current_ui=False)
         self.current_template_payload = self._resolve_base_template_payload(settings)
         self._apply_template_output_defaults()
-        self.platform_safe_area_combo.blockSignals(True)
-        self.platform_safe_area_combo.setCurrentIndex(self.platform_safe_area_combo.findData('off'))
-        self.platform_safe_area_combo.blockSignals(False)
         self._invalidate_original_mode_cache()
         self._pending_preview_fit_reset = True
         if self.current_path:

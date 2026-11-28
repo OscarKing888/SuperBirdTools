@@ -3,13 +3,16 @@ import pytest
 from PIL import Image
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QPushButton
 
 from birdstamp import config, workspace
+from birdstamp.export_stage import render_video_frame
 from birdstamp.gui import editor_template as templates
 from birdstamp.gui.editor_template_dialog import TemplateManagerDialog
 from birdstamp.overlays.assets import decode_asset, import_image
-from birdstamp.overlays.model import new_item
+from birdstamp.overlays.model import document, new_item
+from test_overlay_editor import window
+from test_overlay_layers import overlay_doc
 
 
 _APP = QApplication.instance() or QApplication([])
@@ -115,6 +118,117 @@ def select_export(monkeypatch, destination):
         dialog.selectFile(str(destination))
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(QFileDialog, "exec", accept)
+
+
+def test_crop_header_saves_current_instance_as_reusable_template(window, overlay_doc, tmp_path, monkeypatch):
+    name = "相机参数_右侧"
+    base = window.template_dir / f"{name}.json"
+    templates.save_template_payload(base, dict(name=name, ratio="no_crop", fields=[]))
+    original = base.read_bytes()
+    window._reload_template_combo(preferred=name)
+    window.reset_override_btn.click()
+    initial = window._build_current_render_settings()
+    paths = [tmp_path / filename for filename in ("白鹭.png", "翠鸟.png")]
+    for path in paths:
+        with Image.new("RGB", (400, 240), "#7890ab") as image:
+            image.save(path)
+        window._append_photo_path_to_list(path, existing_keys=set(), default_settings=initial)
+    window.photo_list.setCurrentItem(window._find_photo_item_by_path(paths[0]))
+    window.ratio_combo.setCurrentIndex(window.ratio_combo.findData("free"))
+    window._on_canvas_crop_box_changed((.15, .2, .85, .9))
+    window._set_crop_padding_state(top=3, bottom=9, left=4, right=7, fill="#527496")
+    window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(320))
+    window.text_scale_slider.setValue(145)
+    window.platform_safe_area_combo.setCurrentIndex(window.platform_safe_area_combo.findData("douyin"))
+    layer_ids = [layer["id"] for layer in overlay_doc["overlays"]]
+    overlay_doc["overlay_layouts"] = [dict(id="横排", direction="row", children=layer_ids)]
+    panel = window.overlay_panel
+    panel.commit(overlay_doc)
+    panel.select(layer_ids[-1])
+    panel.text.setPlainText("刚输入的白鹭图注")
+    assert panel._text_timer.isActive()
+
+    target = window.template_dir / "我的实例.json"
+    select_export(monkeypatch, target.with_suffix(""))
+    QTest.keyClick(window.save_template_as_btn, Qt.Key.Key_Space)
+    saved = templates.load_template_payload(target)
+    assert saved["name"] == target.stem and saved["overlays"][-1]["text"] == "刚输入的白鹭图注"
+    assert document(saved) == panel.doc
+    assert saved["overlay_assets"] == overlay_doc["overlay_assets"] and saved["overlay_layouts"]
+    assert window.template_paths[target.stem] == target
+    assert window.template_combo.currentText() == name and base.read_bytes() == original
+    assert window.current_path == paths[0] and not panel.following
+    settings = window._build_current_render_settings()
+    keys = ("ratio", "center_mode", "custom_center_x", "custom_center_y", "crop_box", "crop_padding_top",
+            "crop_padding_bottom", "crop_padding_left", "crop_padding_right", "crop_padding_fill",
+            "max_long_edge", "text_scale", "platform_safe_area")
+    assert {key: saved[key] for key in keys} == {key: settings[key] for key in keys}
+    source_job, = window._build_export_render_jobs([paths[0]], precompute_crop_plans=False)
+
+    window.photo_list.setCurrentItem(window._find_photo_item_by_path(paths[1]))
+    window.template_combo.setCurrentText(target.stem)
+    assert window._build_current_render_settings()["crop_box"] is None
+    assert window.text_scale_slider.value() == 100 and window.platform_safe_area_combo.currentData() == "off"
+    window.reset_override_btn.click()
+    job, = window._build_export_render_jobs([paths[1]], precompute_crop_plans=False)
+    assert {key: job.settings[key] for key in keys} == {key: saved[key] for key in keys}
+    assert document(window._resolve_template_payload_for_render(job.settings)) == document(saved)
+    with render_video_frame(source_job) as source, render_video_frame(job) as reused:
+        assert reused.size == source.size and reused.tobytes() == source.tobytes()
+
+
+def test_cancel_or_failed_save_does_not_register_template(window, monkeypatch):
+    target = window.template_dir / "未保存.json"
+    before = dict(window.template_paths)
+    current = window.template_combo.currentText()
+    monkeypatch.setattr(QFileDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    window.save_template_as_btn.click()
+    assert window.template_paths == before and window.template_combo.currentText() == current
+
+    def fail_write(path, payload):
+        raise OSError("写入失败")
+
+    select_export(monkeypatch, target)
+    warnings = []
+    monkeypatch.setattr(workspace, "atomic_write_json", fail_write)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
+    window.save_template_as_btn.click()
+    assert warnings and str(target) in warnings[0][1]
+    assert not target.exists() and window.template_paths == before and window.template_combo.findText(target.stem) < 0
+    assert window.template_combo.currentText() == current
+
+
+def test_dock_save_keeps_followed_legacy_fields_and_external_destination(window, tmp_path, monkeypatch):
+    base = window.template_dir / "旧模板.json"
+    templates.save_template_payload(base, dict(name=base.stem, fields=[dict(tag="EXIF:Model", name="机身")]))
+    window._reload_template_combo(preferred=base.stem)
+    path = tmp_path / "白鹭.png"
+    with Image.new("RGB", (160, 96)) as image:
+        image.save(path)
+    window._append_photo_path_to_list(path, existing_keys=set(), default_settings=window._build_current_render_settings())
+    window.photo_list.setCurrentItem(window._find_photo_item_by_path(path))
+    window.overlay_editor_button.click()
+    assert window.overlay_panel.following
+    target = tmp_path / "分享.json"
+    select_export(monkeypatch, target)
+    save_button = next(b for b in window.overlay_dock.findChildren(QPushButton) if b.text() == "另存模板")
+    save_button.click()
+    saved = templates.load_template_payload(target)
+    assert saved["fields"] == templates.load_template_payload(base)["fields"] and "overlays" not in saved
+    assert window.overlay_panel.following and window.template_combo.currentText() == base.stem
+    assert target.stem not in window.template_paths and window.template_combo.findText(target.stem) < 0
+
+
+def test_save_dotted_name_preserves_existing_json(window, tmp_path, monkeypatch):
+    selected = tmp_path / "白鹭.v2"
+    target = tmp_path / "白鹭.v2.json"
+    templates.save_template_payload(target, dict(name="已有模板", fields=[]))
+    original = target.read_bytes()
+    warnings = []
+    select_export(monkeypatch, selected)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
+    window.save_template_as_btn.click()
+    assert warnings and target.name in warnings[0][1] and target.read_bytes() == original
 
 
 def test_export_button_flushes_pending_text_and_appends_json(dialog, tmp_path, monkeypatch):

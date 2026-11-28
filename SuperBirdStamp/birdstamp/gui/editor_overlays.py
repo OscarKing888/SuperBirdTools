@@ -1,11 +1,13 @@
 """主编辑器叠加层实例的绑定；配置优先级由无窗口模型处理。"""
 from copy import deepcopy
 from pathlib import Path
-from PyQt6.QtWidgets import QGridLayout,QPushButton,QFileDialog,QMessageBox,QLabel
-from birdstamp.overlays.model import document, effective_payload
+from PyQt6.QtCore import QSignalBlocker
+from PyQt6.QtWidgets import QDialog, QFileDialog, QGridLayout, QLabel, QMessageBox, QPushButton
+from birdstamp.overlays.model import document
 from .overlay_panel import OverlayPanel
 from .overlay_edit import OverlaySession, EDIT_MODE_OVERLAY
-from .editor_utils import path_key
+from .editor_template import save_template_payload
+from .editor_utils import path_key, sanitize_template_name
 from .overlay_editor_dock import OverlayEditorDock
 
 
@@ -127,23 +129,46 @@ class _BirdStampOverlaysMixin:
 
     def _save_overlay_template(self):
         self.overlay_panel.flush_text()
-        from .editor_template import save_template_payload
-        path,_=QFileDialog.getSaveFileName(self,'另存为模板',str(self.template_dir/'自定义叠加层.json'),'模板 (*.json)')
-        if not path: return
-        target=Path(path).with_suffix('.json')
-        payload=effective_payload(self.current_template_payload,self.overlay_panel.doc)
-        payload['name']=target.stem
+        settings = self._build_current_render_settings()
+        payload = self._resolve_template_payload_for_render(settings)
+        # 只携带可在另一张照片上复用的参数，保留图层中的元数据字段和内嵌素材。
+        for key in ("ratio", "center_mode", "custom_center_x", "custom_center_y", "crop_box",
+                    "crop_padding_top", "crop_padding_bottom", "crop_padding_left", "crop_padding_right",
+                    "crop_padding_fill", "max_long_edge", "text_scale", "platform_safe_area"):
+            payload[key] = settings[key]
+
+        dialog = QFileDialog(self, "另存为模板", str(self.template_dir), "模板 JSON (*.json)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("json")
+        source_name = sanitize_template_name(settings["template_name"]) or "叠加层"
+        dialog.selectFile(f"{source_name}_副本.json")
         try:
-            save_template_payload(target,payload)
-            if target.parent.resolve() == self.template_dir.resolve():
-                self.template_paths[target.stem]=target
-                if self.template_combo.findText(target.stem)<0:
-                    blocked=self.template_combo.blockSignals(True)
-                    self.template_combo.addItem(target.stem)
-                    self.template_combo.blockSignals(blocked)
-            self._set_status(f'已保存模板: {target.name}')
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            selected = Path(dialog.selectedFiles()[0])
+        finally:
+            dialog.deleteLater()
+        target = selected.with_suffix(".json") if selected.suffix.lower() == ".json" else Path(f"{selected}.json")
+        payload["name"] = target.stem
+        try:
+            # 文件对话框只确认了所选路径的覆盖。补全后缀不能静默替换另一个文件。
+            if target != selected and target.exists() and not (selected.exists() and selected.samefile(target)):
+                raise FileExistsError(f"模板文件已存在，请在保存窗口中选择 {target.name} 以确认覆盖。")
+            save_template_payload(target, payload)
         except Exception as exc:
-            QMessageBox.warning(self,'模板保存失败',str(exc))
+            QMessageBox.warning(self, "模板保存失败", f"{target}\n\n{exc}")
+            return
+
+        if target.parent.resolve() == self.template_dir.resolve():
+            self.template_paths[target.stem] = target
+            with QSignalBlocker(self.template_combo):
+                index = self.template_combo.findText(target.stem)
+                if index < 0:
+                    self.template_combo.addItem(target.stem)
+                else:
+                    # 库文件已删除时，下拉框可能还保留着禁用的照片快照项。
+                    self.template_combo.model().item(index).setEnabled(True)
+        self._set_status(f"已保存模板：{target}")
 
     def _capture_overlay_scene(self,base,scene,crop,settings,raw_metadata,outer_pad):
         from birdstamp.export_stage import normalize_pipeline_stage_order

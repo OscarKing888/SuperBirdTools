@@ -391,6 +391,11 @@ def _normalize_template_payload(payload: dict[str, Any], fallback_name: str) -> 
         "custom_center_y": _clamp_float(payload.get("custom_center_y"), -100.0, 100.0, 0.5),
         "fields": fields,
     }
+    if "text_scale" in payload:
+        result["text_scale"] = normalize_text_scale(payload["text_scale"])
+    if "platform_safe_area" in payload:
+        # 保存稳定的组 ID，使用模板时再按本机的安全框配置解析。
+        result["platform_safe_area"] = str(payload["platform_safe_area"] or "off").strip() or "off"
 
     if "overlays" in payload:
         from birdstamp.overlays.model import with_document
@@ -1025,9 +1030,13 @@ def _legacy_has_pinyin_pair(fields):
 
 def render_template_overlay(image, *, raw_metadata, metadata_context, photo_info=None,
                             template_payload, auto_scale_font=True, draw_banner=True,
-                            draw_text=True, draw_images=True, text_scale=1.0, layout_size=None,
-                            scene_callback=None, platform_safe_area='off'):
+                            draw_text=True, draw_images=True, text_scale=None, layout_size=None,
+                            scene_callback=None, platform_safe_area=None):
     from birdstamp.overlays.safe_area import normalize_platform
+    if text_scale is None:
+        text_scale = template_payload.get("text_scale", 1.0)
+    if platform_safe_area is None:
+        platform_safe_area = template_payload.get("platform_safe_area")
     platform_safe_area = normalize_platform(platform_safe_area)
     if ('overlays' not in template_payload and scene_callback is None and platform_safe_area == 'off'
             and not (draw_text and _legacy_has_pinyin_pair(template_payload.get('fields') or []))):
@@ -1083,8 +1092,8 @@ def render_template_overlay_in_crop_region(
     draw_text: bool = True,
     draw_images: bool = True,
     scene_callback=None,
-    text_scale: float = 1.0,
-    platform_safe_area: str = 'off',
+    text_scale: float | None = None,
+    platform_safe_area: str | None = None,
     layout_size: tuple[int, int] | None = None,
 ) -> Image.Image:
     kw = dict(

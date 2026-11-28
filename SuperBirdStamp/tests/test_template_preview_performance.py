@@ -24,6 +24,7 @@ def wait_preview(dialog):
 @pytest.fixture
 def dialog(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'get_user_data_dir', lambda: tmp_path / 'user')
+    monkeypatch.setattr(templates, '_copy_missing_seed_templates', lambda folder: 0)
     monkeypatch.setattr(TemplateManagerDialog, '_load_preview_source', lambda self: None)
     monkeypatch.setattr(TemplateManagerDialog, '_preview_source_bird_box', lambda self: None)
     folder = tmp_path / 'templates'
