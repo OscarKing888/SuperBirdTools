@@ -4,7 +4,7 @@ from time import monotonic
 
 import pytest
 from PIL import Image
-from PyQt6.QtCore import QCoreApplication, QEvent
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
 
 from test_template_text_scale import _APP
@@ -28,13 +28,12 @@ def dialog(tmp_path, monkeypatch):
     monkeypatch.setattr(TemplateManagerDialog, '_preview_source_bird_box', lambda self: None)
     folder = tmp_path / 'templates'
     folder.mkdir()
-    for name in ('a', 'b'):
+    for name, ratio in (('a', 'no_crop'), ('b', 1.0)):
         templates.save_template_payload(folder / f'{name}.json', dict(
-            name=name, ratio='no_crop', fields=[], overlays=[new_item('text')]))
+            name=name, ratio=ratio, fields=[], overlays=[new_item('text')]))
     with Image.new('RGB', (800, 450), '#405060') as source:
         widget = TemplateManagerDialog(folder, source)
     widget.overlay_panel.select(widget.overlay_panel.doc['overlays'][0]['id'])
-    widget.overlay_edit_check.setChecked(True)
     try:
         yield widget
     finally:
@@ -42,6 +41,31 @@ def dialog(tmp_path, monkeypatch):
         widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         _APP.processEvents()
+
+
+def test_first_preview_allows_picking_layers_and_respects_manual_mode_changes(dialog):
+    dialog.show()
+    _APP.processEvents()
+    session = dialog.overlay_session
+    canvas = dialog.preview_label.canvas
+    assert dialog.overlay_edit_check.isChecked() and session.active()
+    assert not dialog.crop_edit_mode_check.isChecked()
+
+    layer = session.scene.layers[0]
+    dialog.overlay_panel.select('')
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=session.to_widget(layer.center).toPoint())
+    assert dialog.overlay_panel.selected_id == layer.item['id']
+    QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    assert dialog.isVisible() and not dialog.overlay_edit_check.isChecked()
+    dialog.template_list.setCurrentRow(1)
+    assert not session.active() and not dialog.overlay_edit_check.isChecked()
+
+    dialog.overlay_edit_check.click()
+    assert session.active()
+    dialog.crop_edit_mode_check.click()
+    assert canvas.crop_edit_mode() and not dialog.overlay_edit_check.isChecked()
+    dialog.overlay_edit_check.click()
+    assert session.active() and not canvas.crop_edit_mode()
 
 
 def test_slider_burst_saves_latest_and_renders_once_with_undo(dialog, monkeypatch):

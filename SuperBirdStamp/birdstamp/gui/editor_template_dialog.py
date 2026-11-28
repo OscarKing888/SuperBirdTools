@@ -659,6 +659,7 @@ class TemplateManagerDialog(QDialog):
         self.crop_edit_mode_check.setToolTip("拖动手柄即可显示分辨率参考线，靠近虚线框时吸附至配置的档位。")
         self.crop_edit_mode_check.toggled.connect(self._on_preview_overlay_toggled)
         self.overlay_edit_check = ToggleToolButton("编辑叠加层")
+        self.overlay_edit_check.setChecked(True)
         self.overlay_edit_check.setToolTip("拖动移动，角手柄缩放，顶部手柄旋转；Esc 退出")
         self.overlay_edit_check.toggled.connect(self._toggle_overlay_edit)
 
