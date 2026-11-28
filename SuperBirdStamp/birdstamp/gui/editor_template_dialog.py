@@ -9,6 +9,7 @@ Extracted classes:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 import math
 from pathlib import Path
@@ -418,6 +419,14 @@ class _GradientEditorWidget(QWidget):
 # TemplateManagerDialog
 # ---------------------------------------------------------------------------
 
+def _read_preview_metadata(source: Path) -> tuple[_template_context.EditorPhotoInfo, dict[str, str]]:
+    from app_common.exif_io import extract_metadata_with_xmp_priority
+
+    raw = extract_metadata_with_xmp_priority(source)
+    photo = _template_context.ensure_editor_photo_info(source, raw_metadata=raw)
+    return photo, _build_metadata_context(photo, raw)
+
+
 class TemplateManagerDialog(QDialog):
     def __init__(
         self,
@@ -446,7 +455,7 @@ class TemplateManagerDialog(QDialog):
         self.current_payload: dict[str, Any] | None = None
         self._updating = False
 
-        # 预览图源：优先使用 images/default.jpg 原图 + 真实 EXIF（与主界面一致）
+        # 模板预览使用示例原图及同名 XMP 合并后的元数据。
         self._preview_source_path: Path = Path(".")
         self._preview_source_image: "Image.Image | None" = None
         self._preview_photo_info: _template_context.PhotoInfo | None = None
@@ -482,32 +491,26 @@ class TemplateManagerDialog(QDialog):
         self.overlay_session.clear()
 
     def _load_preview_source(self) -> None:
-        """加载 images/default.jpg 原图及完整 EXIF 作为预览图源，与主界面保持一致。
-        优先使用 ExifTool（extract_many）获取完整字段（含 LensModel 等），
-        失败时降级为 Pillow EXIF。
-        """
-        from app_common.exif_io import extract_many, extract_pillow_metadata
+        """解码示例图的同时校验原图和侧车，首帧即使用本次读到的元数据。"""
+        from app_common.log import get_logger
         from birdstamp.decoders.image_decoder import decode_image as _decode_image
 
         src = _default_placeholder_path()
-        if src.exists():
+        if src.is_file():
             try:
+                with ThreadPoolExecutor(max_workers=1, thread_name_prefix="template-preview-metadata") as pool:
+                    metadata = pool.submit(_read_preview_metadata, src)
+                    image = _decode_image(src, decoder="auto")
+                    photo, context = metadata.result()
+            except Exception as exc:
+                get_logger("template_manager").warning("无法加载模板预览图及元数据 %s：%s", src, exc)
+            else:
                 self._preview_source_path = src
-                self._preview_source_image = _decode_image(src, decoder="auto")
-                resolved = src.resolve(strict=False)
-                try:
-                    raw_map = extract_many([resolved], mode="auto")
-                    raw_meta = raw_map.get(resolved) or extract_pillow_metadata(src)
-                except Exception:
-                    raw_meta = extract_pillow_metadata(src)
-                if not isinstance(raw_meta, dict):
-                    raw_meta = {}
-                self._preview_raw_metadata = raw_meta
-                self._preview_photo_info = _template_context.ensure_editor_photo_info(src, raw_metadata=raw_meta)
-                self._preview_metadata_context = _build_metadata_context(src, raw_meta)
+                self._preview_source_image = image
+                self._preview_photo_info = photo
+                self._preview_raw_metadata = photo.raw_metadata or {}
+                self._preview_metadata_context = context
                 return
-            except Exception:
-                pass
         # 回退：使用 placeholder PIL 图 + 空 metadata
         self._preview_source_image = self.placeholder.copy()
         self._preview_photo_info = _template_context.ensure_editor_photo_info(self._preview_source_path, raw_metadata={})

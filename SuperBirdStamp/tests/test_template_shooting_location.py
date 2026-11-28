@@ -1,4 +1,5 @@
 """拍摄地点须与 Viewer 的中文文本一致，不把清晰度或 GPS 当作地点。"""
+import os
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,65 @@ def test_clear_last_sidecar_field_does_not_restore_cached_location(tmp_path):
     write_shooting_location(str(source), "")
     assert context.build_template_context(info)["location"] == ""
     assert context.build_template_context_provider("auto", "location").get_text_content(info) == "N/A"
+
+
+def test_template_manager_revalidates_sample_xmp_before_rendering(tmp_path, monkeypatch):
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    from test_template_text_scale import _APP
+    from app_common.exif_io import extract_metadata_with_xmp_priority, reader
+    from birdstamp import config
+    from birdstamp.gui import editor_template_dialog as manager
+
+    monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "user")
+    monkeypatch.setattr(reader, "get_exiftool_executable_path", lambda: None)
+    source = tmp_path / "default.jpg"
+    exif = Image.Exif()
+    exif[0x0110] = "Camera from JPEG"
+    exif[0x013B] = "Artist from JPEG"
+    Image.new("RGB", (320, 200), "white").save(source, exif=exif)
+    sidecar = source.with_suffix(".xmp")
+    monkeypatch.setattr(manager, "_default_placeholder_path", lambda: source)
+    monkeypatch.setattr(manager.TemplateManagerDialog, "_preview_source_bird_box", lambda self: None)
+    # 模拟主窗口先看过这张图，随后在程序外新增或更改同名侧车。
+    assert not extract_metadata_with_xmp_priority(source).get(LOCATION_TAG)
+    folder = tmp_path / "templates"
+    folder.mkdir()
+    overlay = new_item("text", metadata=True)
+    overlay["text_source"] = {"type": "auto", "key": "location"}
+    editor_template.save_template_payload(folder / "地点.json", {
+        "name": "地点", "ratio": "no_crop", "overlays": [overlay],
+    })
+    drawn = []
+    render_text = editor_template.styled_text_layer
+
+    def capture(text, *args, **kwargs):
+        drawn.append(text)
+        return render_text(text, *args, **kwargs)
+
+    monkeypatch.setattr(editor_template, "styled_text_layer", capture)
+    for location, artist in [("上海东滩", "作者甲"), ("云南湿地", "作者乙"), ("", "")]:
+        if location:
+            previous = sidecar.stat() if sidecar.exists() else None
+            sidecar.write_text(f'''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
+ xmlns:superpicky="https://superbirdtools.local/xmp/superpicky/1.0/"
+ superpicky:shooting_location="{location}"><dc:creator><rdf:Seq><rdf:li>{artist}</rdf:li></rdf:Seq>
+</dc:creator></rdf:Description></rdf:RDF>''', encoding="utf-8")
+            if previous:
+                os.utime(sidecar, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        else:
+            sidecar.unlink()
+        drawn.clear()
+        dialog = manager.TemplateManagerDialog(folder, Image.new("RGB", (32, 20)), initial_template="地点")
+        try:
+            assert drawn and set(drawn) == {location or "N/A"}
+            assert dialog._preview_metadata_context["location"] == location
+            raw = dialog._preview_raw_metadata
+            assert raw.get(LOCATION_TAG, "") == location
+            assert dialog._preview_metadata_context["author"] == (artist or "Artist from JPEG")
+            assert raw["Model"] == "Camera from JPEG"
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            _APP.processEvents()
