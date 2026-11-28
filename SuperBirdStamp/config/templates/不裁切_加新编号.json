@@ -1,5 +1,5 @@
 {
-  "name": "default_不裁切_有编号",
+  "name": "不裁切_加新编号",
   "ratio": "no_crop",
   "center_mode": "custom",
   "auto_crop_by_bird": true,
@@ -21,7 +21,7 @@
       "banner_gradient_top_color": "#000000",
       "banner_gradient_top_opacity_pct": 0.0,
       "banner_gradient_bottom_color": "#000000",
-      "banner_gradient_bottom_opacity_pct": 83.0,
+      "banner_gradient_bottom_opacity_pct": 100.0,
       "id": "legacy-background",
       "type": "background",
       "name": "Banner 背景",
@@ -80,7 +80,8 @@
       "rotation": 0.0,
       "opacity": 100,
       "width": 0.3,
-      "height": 0.25
+      "height": 0.25,
+      "stroke_opacity": 100.0
     },
     {
       "name": "鸟种英文名",
@@ -122,7 +123,8 @@
       "rotation": 0.0,
       "opacity": 100,
       "width": 0.3,
-      "height": 0.25
+      "height": 0.25,
+      "stroke_opacity": 100.0
     },
     {
       "name": "文件:拍摄日期时间 (capture_text)",
@@ -164,7 +166,8 @@
       "rotation": 0.0,
       "opacity": 100,
       "width": 0.3,
-      "height": 0.25
+      "height": 0.25,
+      "stroke_opacity": 100.0
     },
     {
       "stroke_enabled": false,
@@ -206,14 +209,14 @@
     },
     {
       "stroke_enabled": true,
-      "stroke_color": "#353535",
+      "stroke_color": "#302C27",
       "stroke_width": 1.0,
       "shadow_enabled": true,
-      "shadow_color": "#000000",
-      "shadow_opacity": 70.0,
-      "shadow_offset_x": 3.0,
-      "shadow_offset_y": 3.0,
-      "shadow_blur": 1.0,
+      "shadow_color": "#302C27",
+      "shadow_opacity": 50.0,
+      "shadow_offset_x": 1.0,
+      "shadow_offset_y": 1.0,
+      "shadow_blur": 2.0,
       "id": "d9dda17dcd7643a28279cfbb2343fcad",
       "type": "text",
       "name": "拼音",
@@ -234,7 +237,7 @@
       "align_vertical": "bottom",
       "x_offset_pct": 1.5,
       "y_offset_pct": -14.0,
-      "color": "#D7D5CD",
+      "color": "#E6DDCC",
       "font_type": "auto",
       "style": "normal",
       "visible": true,
@@ -244,7 +247,9 @@
       "scale": 0.9963813958196264,
       "rotation": 0.0,
       "opacity": 100,
-      "height": 0.25
+      "height": 0.25,
+      "stroke_opacity": 100.0,
+      "align_pinyin_to_name": true
     },
     {
       "stroke_enabled": false,
@@ -286,14 +291,15 @@
       "style": "normal",
       "visible": true,
       "locked": false,
-      "x": 0.03330365093499555,
-      "y": 0.7250651709401709,
+      "x": 0.04042742653606411,
+      "y": 0.719065170940171,
       "scale": 1.0,
       "rotation": 0.0,
       "opacity": 100,
       "width": 0.3,
       "height": 0.25,
-      "badge_shape": "rounded_rect"
+      "badge_shape": "rounded_rect",
+      "stroke_opacity": 100.0
     },
     {
       "stroke_enabled": false,
@@ -335,7 +341,8 @@
       "scale": 1.003159500553093,
       "rotation": 0.0,
       "opacity": 100,
-      "height": 0.25
+      "height": 0.25,
+      "stroke_opacity": 100.0
     },
     {
       "stroke_enabled": false,
@@ -384,7 +391,58 @@
       "opacity": 92.0,
       "width": 0.3,
       "height": 0.25,
-      "badge_shape": "circle"
+      "badge_shape": "circle",
+      "stroke_opacity": 100.0
+    },
+    {
+      "stroke_enabled": false,
+      "stroke_color": "#000000",
+      "stroke_width": 2.0,
+      "shadow_enabled": false,
+      "shadow_color": "#000000",
+      "shadow_opacity": 70.0,
+      "shadow_offset_x": 3.0,
+      "shadow_offset_y": 3.0,
+      "shadow_blur": 3.0,
+      "badge_shape": "rounded_rect",
+      "badge_color_mode": "auto",
+      "badge_background": "#64748B",
+      "color": "#FFFFFF",
+      "badge_text_format": "auto",
+      "badge_padding_x": 0.5,
+      "badge_padding_y": 0.25,
+      "badge_radius": 0.35,
+      "id": "6a497bb9068642c2bf2aa95f73a5c42d",
+      "type": "badge",
+      "name": "Badge 徽章",
+      "text_mode": "metadata",
+      "text": "自定义徽章",
+      "text_source": {
+        "type": "auto",
+        "key": "iucn_category"
+      },
+      "font_size": 24,
+      "layout_mode": "manual",
+      "tag": "EXIF:Model",
+      "fallback": "",
+      "data_source": "auto",
+      "report_field": "",
+      "align_horizontal": "left",
+      "align_vertical": "top",
+      "x_offset_pct": 0.0,
+      "y_offset_pct": 5.0,
+      "font_type": "auto",
+      "style": "normal",
+      "visible": true,
+      "locked": false,
+      "x": 0.12458039370815568,
+      "y": 0.719065170940171,
+      "scale": 1.0,
+      "rotation": 0.0,
+      "opacity": 100,
+      "width": 0.3,
+      "height": 0.25,
+      "stroke_opacity": 100.0
     }
   ],
   "overlay_assets": {
@@ -414,7 +472,7 @@
       "id": "layout-a8b6c1de40a64fa9a56552720342d2b3",
       "direction": "down",
       "children": [
-        "280eca7291a044b88f9d24c32781ffc1",
+        "layout-6d8ec5a749184886a422bf6cbe7182bc",
         "d9dda17dcd7643a28279cfbb2343fcad",
         "legacy-text-0",
         "legacy-text-1",
@@ -425,6 +483,20 @@
       "align": "start",
       "x": 0.014069456812110418,
       "y": 0.9914529914529915,
+      "anchor_x": 0,
+      "anchor_y": 1
+    },
+    {
+      "id": "layout-6d8ec5a749184886a422bf6cbe7182bc",
+      "direction": "row",
+      "children": [
+        "280eca7291a044b88f9d24c32781ffc1",
+        "6a497bb9068642c2bf2aa95f73a5c42d"
+      ],
+      "gap": 0.006,
+      "align": "center",
+      "x": 0.014069456812110418,
+      "y": 0.7386965811965813,
       "anchor_x": 0,
       "anchor_y": 1
     }
