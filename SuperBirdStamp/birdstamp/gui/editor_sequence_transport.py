@@ -356,6 +356,11 @@ class SequenceTransport(QObject):
             elif self.editor.current_source_image is None or not getattr(self.editor, '_preview_is_quick', False):
                 self.editor._on_quick_preview_ready(
                     self.editor._preview_decode_token, path_text, image.copy(), tuple(full_size))
+        elif (self.editor.current_source_image is None
+              and self.editor._preview_decode_pending == (self.editor._preview_decode_token, Path(path_text))):
+            # 上一次解码可能尚未退出；列表刚流送到的当前小图可以先上屏。
+            self.editor._on_quick_preview_ready(
+                self.editor._preview_decode_token, path_text, image.copy(), tuple(full_size))
         self._update_source_preparation()
 
     def _on_source_failed(self, signature, path_text, message):

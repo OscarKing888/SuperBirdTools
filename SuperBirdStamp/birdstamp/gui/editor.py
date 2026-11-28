@@ -726,8 +726,14 @@ class BirdStampEditorWindow(
         self._bird_detect_shutdown = False
         self._preview_decode_worker = None
         self._preview_decode_pending: tuple[int, Path] | None = None
+        self._preview_upgrade_timer = QTimer(self)
+        self._preview_upgrade_timer.setSingleShot(True)
+        self._preview_upgrade_timer.setInterval(120)
+        self._preview_upgrade_timer.timeout.connect(self._resume_preview_upgrade)
         self._preview_decode_token = 0
+        self._analysis_failure_preview_token = None
         self._preview_decode_error = None
+        self._preview_is_quick = False
         self._preview_decode_shutdown = False
         self._preview_action_pool = BrowserWorkPool(4, metadata_workers=2, analysis_workers=1)
         self._preview_action_pool.set_thumbnail_mode(False)
@@ -2393,6 +2399,11 @@ class BirdStampEditorWindow(
 
     def _set_status(self, message: str) -> None:
         self.statusBar().showMessage(message)
+
+    def _set_preview_status(self, message: str) -> None:
+        # 分析失败会自动选中失败照片，异步小图和清晰图的进度均须让位于诊断。
+        if self._preview_decode_token != self._analysis_failure_preview_token or not self._dejitter_tab_active():
+            self._set_status(message)
 
     def _show_error(self, title: str, message: str) -> None:
         QMessageBox.critical(self, title, message)
@@ -5341,61 +5352,25 @@ class BirdStampEditorWindow(
             self.sequence_transport.shared_scope.ensure(path, self)
 
         self._preview_decode_error = None
-        self._preview_decode_token += 1
+        self._cancel_preview_decode()
         token = self._preview_decode_token
         self._cancel_async_bird_detect()
-        previous_worker = getattr(self, "_preview_decode_worker", None)
-        if previous_worker is not None:
-            previous_worker.requestInterruption()
-            self._preview_decode_pending = None
-        source_mode = self._b_preview_source_mode(path)
         self._begin_photo_selection(path, current,
                                     preserve_preview_view=quick_only or path == self.current_path)
         source_entry = transport.source_preview(path) if transport is not None else None
-        cached = None if quick_only or source_mode != 'default' else self._cached_preview_image(path)
-        if cached is None and not quick_only and source_mode == 'default':
-            from .editor_preview_policy import load_full_synchronously
-            if load_full_synchronously(path):
-                try:
-                    image = self._decode_image_for_preview(path)
-                except Exception:
-                    image = None  # 解码失败仍由后台 worker 报告具体错误。
-                if image is not None:
-                    if source_entry is not None:
-                        source_entry[0].close()
-                    self._apply_decoded_photo_selection(path, image, image.size)
-                    return
-        showing_quick = cached is None and source_entry is not None
-        if showing_quick:
-            cached = source_entry[0]
-        elif source_entry is not None:
-            source_entry[0].close()
-        if cached is not None:
-            signature = self._preview_image_cache_signature(path)
-            full_size = (source_entry[1] if showing_quick else
-                         self._preview_source_size_cache.get(signature, cached.size))
-            if quick_only:
-                cached.thumbnail((256, 256), Image.Resampling.BILINEAR)
-            worker = getattr(self, "_preview_decode_worker", None)
-            if worker is not None and worker.isRunning():
-                worker.requestInterruption()
-            self._preview_decode_pending = None
-            self._apply_decoded_photo_selection(path, cached, full_size, quick=showing_quick)
-            if quick_only or not showing_quick:
-                return
-
+        if source_entry is not None:
+            small, full_size = source_entry
+            self._apply_decoded_photo_selection(path, small, full_size, quick=True)
+            if not quick_only and small.size != full_size and self._b_preview_source_mode(path) == "default":
+                # 先让小图上屏。连续点选期间不复制、排版中途照片的原生大图。
+                self._preview_upgrade_timer.start()
         if quick_only:
-            if transport is not None:
+            if source_entry is None and transport is not None:
                 transport._request_source_frames()
             return
 
-        worker = getattr(self, "_preview_decode_worker", None)
-        if worker is not None:
-            worker.requestInterruption()
-            self._preview_decode_pending = (token, path)
-        else:
-            self._start_preview_decode_worker(token, path)
-        self._set_status(f"正在后台读取预览: {path.name}")
+        self._preview_decode_pending = (token, path)
+        self._resume_preview_upgrade()
 
     def _start_preview_decode_worker(self, token: int, path: Path, *, quick_only: bool = False) -> None:
         from birdstamp.gui.editor_preview_decode_worker import EditorPreviewDecodeWorker
@@ -5405,6 +5380,7 @@ class BirdStampEditorWindow(
             path,
             max_long_edge=self._preview_decode_max_long_edge(),
             quick_only=quick_only,
+            quick_shown=not quick_only and self._preview_is_quick,
             source_mode='default' if quick_only else self._b_preview_source_mode(path),
             pool=self._preview_action_pool,
             parent=self,
@@ -5475,7 +5451,7 @@ class BirdStampEditorWindow(
             image.close()
             return  # 已有可编辑画布时，拖动期间无需再显示中间缩略图。
         self._apply_decoded_photo_selection(path, image, full_size, quick=True)
-        self._set_status(f"已显示缓存预览，正在读取清晰预览: {path.name}")
+        self._set_preview_status(f"已显示缓存预览，正在读取清晰预览: {path.name}")
 
     def _on_preview_decode_failed(self, token: int, path_text: str, message: str) -> None:
         path = Path(path_text)
@@ -5494,16 +5470,21 @@ class BirdStampEditorWindow(
         if bool(getattr(self, "_preview_decode_shutdown", False)):
             self._preview_decode_pending = None
             return
-        pending = self._preview_decode_pending
-        self._preview_decode_pending = None
-        if pending is None:
+        self._resume_preview_upgrade()
+
+    def _resume_preview_upgrade(self) -> None:
+        if self._preview_upgrade_timer.isActive() or self._preview_decode_worker is not None:
             return
-        token, path = pending
+        if self._preview_decode_pending is None:
+            return
+        if self._crop_drag_active:
+            self._preview_upgrade_timer.start()
+            return
+        token, path = self._preview_decode_pending
+        self._preview_decode_pending = None
         if int(token) != self._preview_decode_token or not self._selected_item_matches_path(path):
             return
-        transport = getattr(self, "sequence_transport", None)
-        fast = bool(transport is not None and transport.mode in ("ordinary_keys", "source_play"))
-        cached = None if fast else self._cached_preview_image(path)
+        cached = self._cached_preview_image(path)
         if cached is not None:
             signature = self._preview_image_cache_signature(path)
             self._apply_decoded_photo_selection(
@@ -5513,19 +5494,20 @@ class BirdStampEditorWindow(
                 quick=False,
             )
             return
-        if not fast:
-            self._start_preview_decode_worker(token, path)
+        self._start_preview_decode_worker(token, path)
+        self._set_preview_status(f"正在后台读取预览: {path.name}")
 
     def _cancel_preview_decode(self, *, shutdown: bool = False) -> bool:
+        self._preview_upgrade_timer.stop()
         self._preview_decode_token += 1
         self._preview_decode_pending = None
         if shutdown:
             self._preview_decode_shutdown = True
         worker = getattr(self, "_preview_decode_worker", None)
-        if worker is None or not worker.isRunning():
+        if worker is None:
             return False
         worker.requestInterruption()
-        return True
+        return worker.isRunning()
 
     def _apply_decoded_photo_selection(
         self,

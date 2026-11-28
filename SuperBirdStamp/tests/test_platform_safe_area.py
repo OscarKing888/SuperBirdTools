@@ -23,6 +23,7 @@ from birdstamp.export_stage import core
 from birdstamp.workspace import read_workspace_json, write_workspace_json
 
 from birdstamp.overlays import safe_area_options
+from test_reference_tracking import wait_until
 
 PLATFORMS = tuple(editor_options.PLATFORM_SAFE_AREA['labels'])
 _APP = QApplication.instance() or QApplication([])
@@ -214,6 +215,7 @@ def test_instance_photo_switch_apply_all_workspace_and_reset(window, payload, tm
         window.photo_list.setCurrentItem(item)
         window.photo_list.blockSignals(False)
         window._on_photo_selected(item, None)
+        wait_until(lambda: window.current_source_image is not None)
     combo = window.platform_safe_area_combo
     assert [combo.itemData(i) for i in range(combo.count())] == list(PLATFORMS)
     assert window._pipeline_stage_option_groups['template_crop'].isAncestorOf(combo)
