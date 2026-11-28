@@ -7,7 +7,8 @@ from pathlib import Path
 import platform
 import tempfile
 
-APPS = ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater")
+SUITE_APPS = ("SuperViewer", "SuperBirdStamp")
+APPS = (*SUITE_APPS, "SuperBirdUpdater")
 WINDOWS_APP_DIR = "SuperBirdTools"
 INSTALLED_MANIFEST = "installed-update.json"
 CONFIG_NAME = "update_config.json"
@@ -31,10 +32,9 @@ def architecture() -> str:
     return {"amd64": "x86_64", "aarch64": "arm64"}.get(name, name)
 
 
-def component_names(target: str) -> tuple[str, ...]:
-    if target == "windows":
-        return WINDOWS_APP_DIR, "SuperBirdUpdater"
-    return tuple(f"{app}.app" if target == "macos" else app for app in APPS)
+def component_names(target: str, apps: tuple[str, ...] = APPS) -> tuple[str, ...]:
+    # Windows 两个主程序共享同一个目录，只收集一次。
+    return tuple(dict.fromkeys(executable(Path(), app, target).parts[0] for app in apps))
 
 
 def executable(root: Path, app: str, target: str | None = None) -> Path:
@@ -44,14 +44,14 @@ def executable(root: Path, app: str, target: str | None = None) -> Path:
     if target == "macos":
         return root / f"{app}.app" / "Contents" / "MacOS" / app
     if target == "windows":
-        directory = WINDOWS_APP_DIR if app in APPS[:2] else app
+        directory = WINDOWS_APP_DIR if app in SUITE_APPS else app
         return root / directory / f"{app}.exe"
     return root / app / app
 
 
 def installed_executable(root: Path, app: str) -> Path:
     program = executable(root, app)
-    if platform_id() == "windows" and app in APPS[:2] and not program.is_file():
+    if platform_id() == "windows" and app in SUITE_APPS and not program.is_file():
         legacy = root / app / f"{app}.exe"
         if legacy.is_file():
             return legacy

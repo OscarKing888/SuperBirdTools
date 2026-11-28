@@ -26,8 +26,6 @@ if /I "%~1"=="--check-only" goto check_only
 rem Separate CUDA outputs from the ordinary build, including its completed ZIP.
 if not defined SUPERBIRDTOOLS_DIST_ROOT set "SUPERBIRDTOOLS_DIST_ROOT=%ROOT_DIR%dist\cuda"
 if not defined SUPERBIRDTOOLS_BUILD_ROOT set "SUPERBIRDTOOLS_BUILD_ROOT=%ROOT_DIR%build\cuda"
-rem CUDA distributions may exceed GitHub's per-asset limit; local ZIP64 is valid.
-set "SUPERBIRDTOOLS_ALLOW_LARGE_PACKAGE=1"
 echo [INFO] Preparing CUDA PyTorch in: %PYTHON_EXE%
 "%PYTHON_EXE%" "%ROOT_DIR%build_tools\prepare_windows_cuda.py" --install
 if errorlevel 1 exit /b %ERRORLEVEL%

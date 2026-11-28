@@ -163,21 +163,20 @@ build_all_cuda.bat --check-only
 运行库，但会明确提示未验证 GPU 推理；有 GPU 时同时验证 CUDA 算子，失败则停止。
 运行 CUDA 加速仍需接收方具备兼容的 NVIDIA GPU 和驱动。
 
-CUDA 入口默认输出 `dist/cuda/SuperBirdTools`、
-`dist/cuda/SuperBirdUpdater` 和 `dist/cuda/updates`，缓存为 `build/cuda`；
+CUDA 入口默认输出 `dist/cuda/SuperBirdTools/` 和 `dist/cuda/SuperBirdTools.zip`，缓存为 `build/cuda`；
 可用 `SUPERBIRDTOOLS_DIST_ROOT` / `SUPERBIRDTOOLS_BUILD_ROOT` 覆盖。
 普通 `build_all.bat` 继续输出根目录 `dist/`，其 `--clean` 会清空整个 `dist/`，包括其中的 CUDA 产物。
-CUDA 入口为本地完整包启用 ZIP64 大包输出（`SUPERBIRDTOOLS_ALLOW_LARGE_PACKAGE=1`），
+本地完整包使用 ZIP64，
 允许超过 2 GiB；CI 的 `package_release.py` 和发布校验仍保留 GitHub 单附件大小限制。
 
-Windows 完整 ZIP 按 **成品中实际的 Torch DLL** 命名，与构建机是否有 GPU 无关：
+Windows 发布 ZIP 按 **成品中实际的 Torch DLL** 命名，与构建机是否有 GPU 无关：
 `SuperBirdTools-<版本>-windows-x86_64-cpu.zip` 或
-`SuperBirdTools-<版本>-windows-x86_64-cuda.zip`，ZIP 内顶层目录同名。
-普通构建入口使用 CUDA 环境时也会正确标为 `-cuda`；macOS 命名及更新分卷协议保持原样。
+`SuperBirdTools-<版本>-windows-x86_64-cuda.zip`，ZIP 内顶层目录使用相同的版本、平台和运行库后缀。
+本地 ZIP 采用同样的目录结构，文件名固定为 `SuperBirdTools.zip`。
 本地完整构建和 CI 的 `package_release.py` 共用这套规则，发布校验支持 Windows CPU/CUDA
 任一种或同时提供两种，且仍要求 macOS 包。
 
-本地只需验证应用时，可跳过更新清单、更新分卷和完整安装 ZIP：
+本地只需验证应用时，可跳过套件 ZIP：
 
 ```bash
 bash build_all.sh --apps-only
@@ -190,16 +189,13 @@ macOS 也可直接使用免 ZIP 入口，支持传入 `--clean` 等原有参数�
 bash build_all_no_zip.sh
 ```
 
-`build_all.sh` 和 Windows 的 `build_all.bat` 均支持 `--bundle-models yolo11l-seg.pt,sam2.1_b.pt` 指定额外模型，也可以用 `--bundle-all-models` 打包全部模型（如 `download_models.bat` 后 `build_all.bat --apps-only --bundle-all-models`）；GitHub 发布构建显式使用 `--bundle-models yolo11l-seg.pt,sam2.1_b.pt`，安装包和更新分卷均包含这两个模型以及基础 `yolo11n.pt` 与降噪模型；Windows 本地构建默认也带这两个额外模型，macOS 未传模型参数时仅包含基础模型。
+`build_all.sh` 和 Windows 的 `build_all.bat` 均支持 `--bundle-models yolo11l-seg.pt,sam2.1_b.pt` 指定额外模型，也可以用 `--bundle-all-models` 打包全部模型（如 `download_models.bat` 后 `build_all.bat --apps-only --bundle-all-models`）；GitHub 发布构建显式使用 `--bundle-models yolo11l-seg.pt,sam2.1_b.pt`，安装包包含这两个模型以及基础 `yolo11n.pt` 与降噪模型；Windows 本地构建默认也带这两个额外模型，macOS 未传模型参数时仅包含基础模型。
 
 ```bat
 build_all.bat --apps-only
 ```
 
-`--apps-only` 仍构建 Viewer、BirdStamp 和更新器，macOS 默认仍做 hardlink 去重；
-可与 `--clean` 组合。macOS 此模式也会关闭 `BIRDSTAMP_CREATE_ZIP` 的单应用 ZIP。
-已有发布制品和安装清单不会刷新，不能把它们当作本次应用构建的发布包。
-不加此参数时仍生成完整发布制品，CI 保持 `--clean` 全量发布流程。
+`--apps-only` 构建 SuperViewer 和 SuperBirdStamp，可与 `--clean` 组合。macOS 默认对两个应用做 hardlink 去重。默认构建随后生成 `dist/SuperBirdTools.zip`，两种模式均跳过更新器、更新清单和增量分卷。
 
 macOS 全量构建统一选择并向两个子脚本传递 Python 解释器；默认优先根目录 `.venv`，
 可通过 `PYTHON_BIN` 显式覆盖。BirdStamp 单独构建也优先根目录 `.venv`，仅在其不存在时
@@ -280,10 +276,9 @@ SuperBirdStamp\\build_win.bat
 - macOS 应用构建结果位于 `dist/`：
   - `SuperViewer.app`
   - `SuperBirdStamp.app`
-  - `SuperBirdUpdater.app`
-- 默认全量 build 另生成 `dist/updates/` 发布制品及安装清单；`--apps-only` 跳过此步骤
+- 默认全量 build 将两个应用打进 `dist/SuperBirdTools.zip`；`--apps-only` 跳过此步骤
 - Windows 单独 build 仍输出 `dist/SuperViewer/`、`dist/SuperBirdStamp/`
-- Windows 全量构建把 `SuperViewer.exe` 和 `SuperBirdStamp.exe` 放在 `dist/SuperBirdTools/`，两个 EXE 直接加载同级的 `_internal/`。独立更新器位于 `dist/SuperBirdUpdater/`。
+- Windows 全量构建把 `SuperViewer.exe` 和 `SuperBirdStamp.exe` 放在 `dist/SuperBirdTools/`，两个 EXE 直接加载同级的 `_internal/`。
 
 ## 应用名称、版本与 About 配置
 
@@ -313,11 +308,11 @@ Windows 使用 `.venv\Scripts\python.exe` 执行同一脚本。macOS `CFBundleSh
 
 ## GitHub Actions 自动构建
 
-`.github/workflows/build-release.yml` 在下载和校验上述四个模型后，每次都以 `--clean --apps-only --bundle-models yolo11l-seg.pt,sam2.1_b.pt` 构建 Windows x86_64 和 macOS arm64 三应用套件，入口如下：
+`.github/workflows/build-release.yml` 在下载和校验上述四个模型后，每次都以 `--clean --apps-only --bundle-models yolo11l-seg.pt,sam2.1_b.pt` 构建 Windows x86_64 和 macOS arm64 双应用套件，入口如下：
 
 - push 到 `main` 或向 `main` 提交 Pull Request 时自动构建（只改 Markdown、`docs/`、`ai_rules/`、`.cursor/` 时跳过）。版本前两段取 `app_metadata.json`，第三段取实际 HEAD 前 8 位（PR 为 GitHub 生成的合并提交），结果保留为 14 天的 Actions artifacts，不发布 Release。同一分支或 PR 的新提交会取消尚未完成的旧构建。
 - 在 GitHub Actions 页面手动运行时，可输入前两段版本号（例如 `1.2`），留空则取 `app_metadata.json`；第三段取所选 ref 的实际 HEAD 前 8 位，同样只生成 Actions artifacts。手动运行即使选择 Tag，也不发布 Release。
-- 推送 `v*` tag（例如 `v1.2.a1b2c3d4`）时，先测试并校验版本规则，再构建并生成更新清单、增量分卷、完整安装包和 `SHA256SUMS.txt`；附件校验及上传全部成功后发布 GitHub Release。Tag 构建不会被取消。`bump-version` 同时推送 `main` 和 Tag 时，`main` 那次运行发现 HEAD 已有 `v*` Tag 会跳过构建，只由 Tag 构建产出该提交。
+- 推送 `v*` tag（例如 `v1.2.a1b2c3d4`）时，先测试并校验版本规则，再构建并生成完整安装包和 `SHA256SUMS.txt`；附件校验及上传全部成功后发布 GitHub Release。Tag 构建不会被取消。`bump-version` 同时推送 `main` 和 Tag 时，`main` 那次运行发现 HEAD 已有 `v*` Tag 会跳过构建，只由 Tag 构建产出该提交。
 
 完成本轮提交并合入 `main` 后，在检出 `main` 的仓库根运行版本工具：
 
@@ -370,6 +365,4 @@ Release 已存在且本工作流的资产齐全时，会保留旧资产而不覆
 - 每个 app 新增 `entry.py` / `__main__.py`，解决 sibling `app_common` 的导入问题。
 ## 自动更新
 
-本地默认完整构建可生成独立 `SuperBirdUpdater`、短 commit 版本文件清单、并行 MD5/SHA-256 校验和文件级增量下载载荷。当前 CI/CD 暂停发布增量更新清单和分卷，新版本请下载完整 ZIP 安装；更新器代码与本地构建能力保留。
-
-首次安装需解压整个套件，两个主应用与更新器放在同一个可写目录；下载完成后安全关闭两应用，事务安装成功后重启。配置、发布方法、命令行及恢复流程见 [更新器文档](SuperBirdUpdater/README.md)。
+当前 macOS 和 Windows 套件只分发 SuperViewer 和 SuperBirdStamp。安装或升级时请解压完整 ZIP。独立更新器相关工具见 [更新器文档](SuperBirdUpdater/README.md)。

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from .common import (APPS, BLOCK_SIZE, CONFIG_NAME, INSTALLED_MANIFEST, WINDOWS_APP_DIR, UpdateError,
+from .common import (APPS, SUITE_APPS, BLOCK_SIZE, CONFIG_NAME, INSTALLED_MANIFEST, WINDOWS_APP_DIR, UpdateError,
                      atomic_json, component_names, hash_file)
 from .manifest import MAX_ASSET_SIZE, excluded_path, validate
 
@@ -33,9 +33,9 @@ def git_identity(repo: Path) -> dict:
             "app_common_commit": git("rev-parse", "HEAD", cwd=repo / "app_common")}
 
 
-def _entries(root: Path, target: str) -> list[dict]:
+def _entries(root: Path, target: str, apps: tuple[str, ...] = APPS) -> list[dict]:
     entries = []
-    for component in component_names(target):
+    for component in component_names(target, apps):
         top = root / component
         if not top.is_dir() or top.is_symlink():
             raise UpdateError(f"缺少独立打包组件: {top}")
@@ -181,14 +181,14 @@ def package_suite(root: Path, output: Path, manifest: dict, repo: Path, *,
 
 
 def package_full_suite(root: Path, output: Path, version: str, target: str, arch: str,
-                       repo: Path) -> Path:
+                       repo: Path, *, allow_large: bool = False) -> Path:
     """Package final applications without generating update manifests or volumes."""
     from app_identity import normalize_version
     from .common import executable
 
-    for app in APPS:
+    for app in SUITE_APPS:
         if not executable(root, app, target).is_file():
             raise UpdateError(f"Missing packaged executable: {app}")
     data = {"version": normalize_version(version), "platform": target, "arch": arch,
-            "files": _entries(root, target)}
-    return package_suite(root, output, data, repo, include_update_metadata=False)
+            "files": _entries(root, target, SUITE_APPS)}
+    return package_suite(root, output, data, repo, include_update_metadata=False, allow_large=allow_large)

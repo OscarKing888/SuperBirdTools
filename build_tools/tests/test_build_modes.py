@@ -42,10 +42,9 @@ for app in apps:
     executable.write_text("built", encoding="utf-8")
 if stage == "SuperBirdStamp" and os.environ.get("BIRDSTAMP_CREATE_ZIP") == "1":
     (dist / "SuperBirdStamp-mac.zip").write_text("zip", encoding="utf-8")
-if stage == "generate_update_manifest":
-    (dist / "updates").mkdir(exist_ok=True)
-    (dist / "updates" / "release.zip").write_text("new release", encoding="utf-8")
-    (dist / "installed-update.json").write_text("new manifest", encoding="utf-8")
+if stage == "package_release":
+    assert "--local" in args and Path(args[args.index("--dist") + 1]) == dist
+    (dist / "SuperBirdTools.zip").write_text("new release", encoding="utf-8")
 '''
 
 
@@ -57,7 +56,7 @@ def build_entry(tmp_path):
     script = repo / script_name
     shutil.copy2(REPO_ROOT / script_name, script)
     for name in ("set_build_version", "download_denoise_model", "download_models", "hardlink_dedupe",
-                 "generate_update_manifest", "stage_windows_exiftool", "build_stub"):
+                 "package_release", "stage_windows_exiftool", "build_stub"):
         stub = repo / "build_tools" / f"{name}.py"
         stub.parent.mkdir(exist_ok=True)
         stub.write_text(STUB, encoding="utf-8")
@@ -107,35 +106,36 @@ def test_build_modes_keep_apps_and_control_release_artifacts(build_entry, apps_o
     args = (["--apps-only"] if apps_only else []) + (["--clean"] if clean else [])
     result, calls = run(*args)
     assert result.returncode == 0, result.stdout + result.stderr
-    for app in ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater"):
-        directory = app if app == "SuperBirdUpdater" else "SuperBirdTools"
-        executable = (dist / directory / f"{app}.exe" if os.name == "nt" else
+    for app in ("SuperViewer", "SuperBirdStamp"):
+        executable = (dist / "SuperBirdTools" / f"{app}.exe" if os.name == "nt" else
                       dist / f"{app}.app" / "Contents" / "MacOS" / app)
         assert executable.read_text(encoding="utf-8") == "built"
     stages = [call["stage"] for call in calls]
-    assert ("generate_update_manifest" in stages) == (not apps_only)
+    assert "SuperBirdUpdater" not in stages
+    assert ("package_release" in stages) == (not apps_only)
+    assert (dist / "SuperBirdTools.zip").exists() == (not apps_only)
+    if not apps_only:
+        assert stages[-1] == "package_release"
     if os.name != "nt":
         assert "hardlink_dedupe" in stages
-        assert (dist / "SuperBirdStamp-mac.zip").exists() == (not apps_only)
+        assert not (dist / "SuperBirdStamp-mac.zip").exists()
     else:
-        assert stages.index("merged") < stages.index("stage_windows_exiftool") < stages.index("SuperBirdUpdater")
-    if apps_only and clean:
+        assert stages.index("merged") < stages.index("stage_windows_exiftool")
+    if clean:
         assert not (dist / "updates").exists()
         assert not (dist / "installed-update.json").exists()
     else:
-        prefix = "old" if apps_only else "new"
-        assert (dist / "updates" / "release.zip").read_text() == f"{prefix} release"
-        assert (dist / "installed-update.json").read_text() == f"{prefix} manifest"
+        assert (dist / "updates/release.zip").read_text() == "old release"
+        assert (dist / "installed-update.json").read_text() == "old manifest"
     summary = result.stdout.split("[OK] outputs:")[1]
-    assert (str(dist / "updates") in summary) == (not apps_only)
+    assert (str(dist / "SuperBirdTools.zip") in summary) == (not apps_only)
+    assert "SuperBirdUpdater" not in summary
 
 
 @pytest.mark.parametrize("apps_only", [False, True])
-@pytest.mark.parametrize("stage", ["primary", "SuperBirdUpdater"])
+@pytest.mark.parametrize("stage", ["merged"] if os.name == "nt" else ["SuperViewer", "SuperBirdStamp"])
 def test_build_failure_stops_before_release_and_success_message(build_entry, apps_only, stage):
     _, run = build_entry
-    if stage == "primary":
-        stage = "merged" if os.name == "nt" else "SuperViewer"
     result, calls = run(*(["--apps-only"] if apps_only else []), fail=stage)
     assert result.returncode != 0
     assert calls[-1]["stage"] == stage
@@ -144,9 +144,9 @@ def test_build_failure_stops_before_release_and_success_message(build_entry, app
 
 def test_release_generation_failure_is_not_reported_as_success(build_entry):
     _, run = build_entry
-    result, calls = run(fail="generate_update_manifest")
+    result, calls = run(fail="package_release")
     assert result.returncode != 0
-    assert calls[-1]["stage"] == "generate_update_manifest"
+    assert calls[-1]["stage"] == "package_release"
     assert "[OK] outputs:" not in result.stdout
 
 
@@ -208,7 +208,7 @@ def test_no_zip_entry_builds_apps_with_selected_models(build_entry):
     assert result.returncode == 0, result.stdout + result.stderr
     calls = [json.loads(line) for line in probe.read_text(encoding="utf-8").splitlines()]
     stages = [c["stage"] for c in calls]
-    assert "download_models" in stages and "generate_update_manifest" not in stages
+    assert "download_models" in stages and "package_release" not in stages
     assert next(c for c in calls if c["stage"] == "SuperViewer")["bundle"] == "yolo11l-seg.pt,sam2.1_b.pt"
     assert next(c for c in calls if c["stage"] == "download_models")["args"] == [
         "--check-only", "--no-denoise", "yolo11l-seg.pt,sam2.1_b.pt"]
@@ -276,7 +276,7 @@ def test_cuda_entry_checks_before_clean_and_propagates_failures(build_entry, mod
         assert next(c for c in calls if c["stage"] == "merged")["bundle"] == "yolo11l-seg.pt,sam2.1_b.pt"
         if mode == "build":
             assert (repo / "dist/SuperBirdTools/SuperViewer.exe").is_file()
-            assert "generate_update_manifest" not in [c["stage"] for c in calls]
+            assert "package_release" not in [c["stage"] for c in calls]
     assert (result.returncode == 0) == (mode in ("build", "check")), result.stdout + result.stderr
 
 
@@ -291,10 +291,10 @@ def test_cuda_entry_has_separate_default_outputs(build_entry):
     sentinel = repo / "dist/cpu.zip"
     sentinel.parent.mkdir()
     sentinel.write_text("CPU package")
-    result = subprocess.run(["cmd", "/d", "/c", "build_all_cuda.bat", "--apps-only"],
+    result = subprocess.run(["cmd", "/d", "/c", "build_all_cuda.bat"],
                             cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert sentinel.read_text() == "CPU package"
-    for app in ("SuperViewer", "SuperBirdStamp", "SuperBirdUpdater"):
-        directory = app if app == "SuperBirdUpdater" else "SuperBirdTools"
-        assert (repo / "dist/cuda" / directory / f"{app}.exe").is_file()
+    assert (repo / "dist/cuda/SuperBirdTools.zip").is_file()
+    for app in ("SuperViewer", "SuperBirdStamp"):
+        assert (repo / "dist/cuda/SuperBirdTools" / f"{app}.exe").is_file()

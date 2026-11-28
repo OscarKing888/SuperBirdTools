@@ -4,15 +4,15 @@ import zipfile
 
 import pytest
 
-from build_tools.package_release import RELEASE_TARGETS, validate_packages
-from SuperBirdUpdater.build import package_full_suite, package_name, package_suite
-from SuperBirdUpdater.common import APPS, UpdateError, executable
+from build_tools.package_release import RELEASE_TARGETS, package_local, validate_packages
+from SuperBirdUpdater.build import package_full_suite, package_name
+from SuperBirdUpdater.common import SUITE_APPS, UpdateError, executable
 
 VERSION = "1.0.12345678"
 
 
 def make_suite(root, target):
-    for app in APPS:
+    for app in SUITE_APPS:
         path = executable(root, app, target)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"application bytes")
@@ -27,6 +27,9 @@ def make_suite(root, target):
 def test_full_package_without_update_metadata(tmp_path, target, arch):
     root, output = tmp_path / "dist", tmp_path / "release"
     make_suite(root, target)
+    updater = executable(root, "SuperBirdUpdater", target)
+    updater.parent.mkdir(parents=True)
+    updater.write_bytes(b"stale updater")
     if target == "windows":
         # An incremental dist can also contain a previous stand-alone build.
         stale = root / "SuperBirdStamp/_internal/torch/lib/torch_cpu.dll"
@@ -47,8 +50,8 @@ def test_full_package_without_update_metadata(tmp_path, target, arch):
                 f"{package.stem}/SuperBirdTools/_internal/torch/lib/torch_cpu.dll"]
             assert f"{package.stem}/SuperBirdTools/SuperViewer.exe" in names
             assert f"{package.stem}/SuperBirdTools/SuperBirdStamp.exe" in names
-        assert not any("update" in name or "editor_export_state" in name for name in names)
-        for app in APPS:
+        assert not any("update" in name.lower() or "editor_export_state" in name for name in names)
+        for app in SUITE_APPS:
             name = executable(Path(package.stem), app, target).as_posix()
             assert archive.read(name) == b"application bytes"
         assert archive.read(f"{package.stem}/THIRD_PARTY_NOTICES.md") == b"license notices"
@@ -133,14 +136,14 @@ def test_windows_missing_torch_does_not_silently_get_cpu_label(tmp_path):
 
 def test_local_large_cuda_zip_does_not_disable_release_size_limit(tmp_path, monkeypatch):
     from SuperBirdUpdater import build
-    root, output = tmp_path / "dist", tmp_path / "release"
+    root = tmp_path / "dist"
     make_suite(root, "windows")
     (root / "SuperBirdTools/_internal/torch/lib/torch_cuda.dll").write_bytes(b"CUDA runtime")
-    manifest = {"version": VERSION, "platform": "windows", "arch": "x86_64",
-                "files": build._entries(root, "windows")}
     monkeypatch.setattr(build, "MAX_ASSET_SIZE", 1)
-    local = package_suite(root, output, manifest, tmp_path,
-                          include_update_metadata=False, allow_large=True)
-    assert local.is_file()
+    local = package_local(root, VERSION, "windows", "x86_64", tmp_path)
+    assert local == root / "SuperBirdTools.zip"
+    with zipfile.ZipFile(local) as archive:
+        assert archive.testzip() is None
+        assert all(name.startswith(f"SuperBirdTools-{VERSION}-windows-x86_64-cuda/") for name in archive.namelist())
     with pytest.raises(UpdateError, match="完整安装包超过"):
         package_full_suite(root, tmp_path / "ci-release", VERSION, "windows", "x86_64", tmp_path)
