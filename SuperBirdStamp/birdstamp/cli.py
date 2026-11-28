@@ -9,7 +9,7 @@ from pathlib import Path
 import typer
 
 from birdstamp.config import load_config, write_default_config
-from birdstamp.constants import SUPPORTED_EXTENSIONS
+from birdstamp.constants import DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME, SUPPORTED_EXTENSIONS
 from birdstamp.decoders.image_decoder import decode_image
 from birdstamp.discover import discover_inputs
 from app_common.exif_io import (
@@ -241,9 +241,14 @@ def _find_template_path(template_arg: str | None) -> Path | None:
         from birdstamp.gui.editor_template import ensure_template_repository, template_directory
         cfg_dir = template_directory()
         ensure_template_repository(cfg_dir)
-        cfg_path = cfg_dir / f"{template_arg}.json"
+        filename = template_arg if candidate.suffix.lower() == ".json" else f"{template_arg}.json"
+        cfg_path = cfg_dir / filename
         if cfg_path.exists():
             return cfg_path
+        if filename == f"{LEGACY_DEFAULT_TEMPLATE_NAME}.json":
+            renamed = cfg_dir / f"{DEFAULT_TEMPLATE_NAME}.json"
+            if renamed.is_file():
+                return renamed
     except Exception:
         pass
     return None
@@ -321,7 +326,7 @@ def render(
             typer.secho(f"Template load failed: {exc}", err=True, fg=typer.colors.RED)
             raise typer.Exit(1)
     else:
-        template_payload = default_template_payload(name=template or "default")
+        template_payload = default_template_payload(name=template or DEFAULT_TEMPLATE_NAME)
         LOGGER.info("Template: built-in default")
 
     # Resolved template name used in output filename {template} placeholder

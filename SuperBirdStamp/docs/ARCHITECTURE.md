@@ -355,6 +355,8 @@ GIF 的 `_prepare_gif_palette_frames` 按源路径去重，在有界线程池中
 
 [config.py](../birdstamp/config.py) 区分只读资源与可写状态：`resolve_bundled_path` 定位内置资源；`get_user_data_dir` 在源码版和打包版均返回同一平台用户目录；`get_config_path` 返回其 `Config/config.yaml`。macOS 配置目录为 `~/Library/Application Support/BirdStamp/Config`，Windows 为 `%APPDATA%/BirdStamp/Config`（缺失时依次回退 `%LOCALAPPDATA%`、`~/AppData/Roaming`），Linux 使用 `$XDG_CONFIG_HOME/BirdStamp/Config` 或 `~/.config/BirdStamp/Config`。模板经 [template_directory](../birdstamp/gui/editor_template.py) 进入同级 `templates`，运行状态和 `editor_autosave.birdstamp-workspace.json` 也位于配置目录；各版本直接复用已有用户配置，不自动合并或覆盖旧源码目录的运行状态。内置模板通过资源路径补缺，已有用户模板不覆盖。默认编辑选项来自只读的 [editor_options.json](../config/editor_options.json)。自动保存、导出状态和用户路径不应打包为发行默认值。
 
+新工作区和 CLI 的内置默认模板为 [默认.json](../config/templates/默认.json)。旧工作区仍按保存的名称查找 `default.json`。若旧文件缺失，优先使用工作区内嵌的布局，仅保存旧名称的引用则使用「默认」。
+
 ## 7. 按功能定位入口与回归
 
 「拼图」位于处理设置的「去抖动」之后，使用独立画布及 Overlay 文档。成图默认 3:4 竖版 1080 × 1440 px，比例/分辨率可选或自定义，宽高按所选比例联动。单元格自动计算：4/6/9/16 宫格和自定义宫格均分扣除间距与外边距后的画布，自定义分别设置横向列数、纵向行数（每边 1–64，总计最多 64 格），按从左到右、从上到下填图；舍入余数分配到相邻格；纵向按照片高宽比、横向按宽高比分配长度。所有排版支持完整显示或居中裁满，照片不拉伸，少图留空、多图报错；间距占满画布时明确报错。素材来自主列表所选/全部照片或文件选择器，顺序可独立调整；使用源照片，不隐式套用逐图模板和去抖动结果。PNG 透明素材保留透明通道后合成到指定背景。`CollageOptions` / `plan_collage` / `render_collage` 统一计算逻辑尺寸，预览最长边 1600，导出逐张解码原图。单张最多 64 张素材、6400 万像素、单边 32768 px，超过限制在分配画布前报错。

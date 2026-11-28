@@ -686,7 +686,7 @@ class BirdStampEditorWindow(
         _ensure_template_repository(self.template_dir)
 
         self.template_paths: dict[str, Path] = {}
-        self.current_template_payload: dict[str, Any] = _default_template_payload(name="default")
+        self.current_template_payload: dict[str, Any] = _default_template_payload()
 
         # ReportDB 相关：多库列表 + 带 root scope 的原始行缓存。
         self._report_db_entries: list[Path] = []
@@ -827,7 +827,7 @@ class BirdStampEditorWindow(
         self.export_action_bar.sync_shortcuts()
         self._setup_menu_bar()
         self._apply_system_adaptive_style()
-        self._reload_template_combo(preferred="default")
+        self._reload_template_combo(preferred=None)
         self._apply_template_output_defaults()
         self._last_global_export_settings = self._current_global_export_settings()
         self._set_status("就绪。请添加照片并选择模板。")
@@ -3477,11 +3477,10 @@ class BirdStampEditorWindow(
         with QSignalBlocker(self.template_combo):
             self.template_combo.clear()
             self.template_combo.addItems(names)
-            if preferred in self.template_paths:
-                self.template_combo.setCurrentText(preferred)
+            self.template_combo.setCurrentText(editor_template.preferred_template_name(names, preferred))
 
         if not names:
-            self.current_template_payload = _default_template_payload(name="default")
+            self.current_template_payload = _default_template_payload()
             return
 
         self._load_selected_template(self.template_combo.currentText())
@@ -3494,7 +3493,7 @@ class BirdStampEditorWindow(
             self.current_template_payload = _load_template_payload(path)
         except Exception as exc:
             self._show_error("模板错误", str(exc))
-            self.current_template_payload = _default_template_payload(name="default")
+            self.current_template_payload = _default_template_payload()
 
     def _apply_template_output_defaults(self) -> None:
         """仅在初始化和显式重置时将模板默认值写入当前输出设置。"""
@@ -3571,9 +3570,7 @@ class BirdStampEditorWindow(
             if preferred not in self.template_paths:
                 # 已移除的模板仍可通过实例快照显示，不能将当前照片误存为列表中的第一个模板。
                 with QSignalBlocker(self.template_combo):
-                    self.template_combo.addItem(preferred)
-                    self.template_combo.setCurrentText(preferred)
-                    self.template_combo.model().item(self.template_combo.count() - 1).setEnabled(False)
+                    self._select_instance_template(preferred)
                 self.current_template_payload = photo_settings["template_payload"]
             # 旧工作区可能只在 PhotoInfo 中保存裁剪框。
             if (self._crop_box_override is None

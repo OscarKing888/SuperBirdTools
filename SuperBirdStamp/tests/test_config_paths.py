@@ -70,11 +70,11 @@ def test_source_seeds_templates_from_resources_without_overwriting_user_files(tm
     app_dir = tmp_path / "source"
     monkeypatch.setattr(config, "get_app_dir", lambda: app_dir)
     seeds = app_dir / "config" / "templates"
-    _write_json(seeds / "default.json")
+    _write_json(seeds / "默认.json")
     _write_json(seeds / "中文模板.json")
     target = editor_template.template_directory()
     target.mkdir(parents=True)
-    existing = target / "default.json"
+    existing = target / "默认.json"
     existing.write_text('{"name": "我的模板"}', encoding="utf-8")
     original = existing.read_bytes()
 
@@ -83,6 +83,57 @@ def test_source_seeds_templates_from_resources_without_overwriting_user_files(tm
     assert (target / "中文模板.json").read_bytes() == (seeds / "中文模板.json").read_bytes()
     assert existing.read_bytes() == original
     assert editor_template._copy_missing_seed_templates(target) == 0
+
+
+def test_renamed_default_is_seeded_alongside_user_legacy_template(tmp_path, monkeypatch):
+    from birdstamp.cli import _find_template_path
+    from birdstamp.gui import editor_template
+
+    monkeypatch.setattr(config, "get_user_data_dir", lambda: tmp_path / "user")
+    target = editor_template.template_directory()
+    old = target / "default.json"
+    _write_json(old)
+    original = old.read_bytes()
+    editor_template.ensure_template_repository(target)
+
+    renamed = target / "默认.json"
+    bundled = config.resolve_bundled_path("config", "templates", "默认.json")
+    assert renamed.read_bytes() == bundled.read_bytes()
+    assert old.read_bytes() == original
+    assert editor_template.default_template_payload() == editor_template.load_template_payload(renamed)
+    assert config.load_config()["template"] == "默认"
+    assert _find_template_path("默认") == _find_template_path("默认.json") == renamed
+    assert _find_template_path("default") == old
+    old.unlink()
+    assert _find_template_path("default") == _find_template_path("default.json") == renamed
+    assert not old.exists()
+
+
+@pytest.mark.parametrize(("filenames", "expected_edge"), [
+    ({"默认.json": 800, "default.json": 400}, 800),
+    ({"default.json": 400}, 400),
+])
+def test_builtin_default_in_macos_bundle(tmp_path, monkeypatch, filenames, expected_edge):
+    from birdstamp.gui import editor_template
+
+    contents = tmp_path / "BirdStamp.app" / "Contents"
+    resources = contents / "Resources"
+    templates = resources / "config" / "templates"
+    templates.mkdir(parents=True)
+    for filename, edge in filenames.items():
+        (templates / filename).write_text(f'{{"max_long_edge": {edge}, "fields": []}}', encoding="utf-8")
+    (contents / "MacOS").mkdir()
+    monkeypatch.setattr(config.sys, "platform", "darwin")
+    monkeypatch.setattr(config.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(config.sys, "_MEIPASS", str(contents / "Frameworks"), raising=False)
+    monkeypatch.setattr(config.sys, "executable", str(contents / "MacOS" / "BirdStamp"))
+    monkeypatch.setattr(editor_template, "_load_builtin_default_template_raw",
+                        editor_template._load_builtin_default_template_raw.__wrapped__)
+
+    assert config.get_app_resource_dir() == resources
+    payload = editor_template.default_template_payload()
+    assert payload["name"] == "默认"
+    assert payload["max_long_edge"] == expected_edge
 
 
 def test_resolve_bundled_path_prefers_existing_internal_resource_over_empty_meipass(
@@ -94,9 +145,8 @@ def test_resolve_bundled_path_prefers_existing_internal_resource_over_empty_meip
 
     executable_dir = tmp_path / "dist" / "SuperBirdStamp"
     internal_dir = executable_dir / "_internal"
-    default_template = internal_dir / "config" / "templates" / "default.json"
+    default_template = internal_dir / "config" / "templates" / "默认.json"
     _write_json(default_template)
-    _write_json(internal_dir / "config" / "editor_options.json")
 
     monkeypatch.setattr(config.sys, "frozen", True, raising=False)
     monkeypatch.setattr(config.sys, "_MEIPASS", str(meipass_dir), raising=False)
@@ -104,7 +154,7 @@ def test_resolve_bundled_path_prefers_existing_internal_resource_over_empty_meip
     monkeypatch.setattr(config.sys, "platform", "win32", raising=False)
 
     assert config.get_app_resource_dir() == internal_dir.resolve(strict=False)
-    assert config.resolve_bundled_path("config", "templates", "default.json") == default_template.resolve(
+    assert config.resolve_bundled_path("config", "templates", "默认.json") == default_template.resolve(
         strict=False
     )
 
@@ -135,7 +185,7 @@ def test_windows_suite_prefers_stamp_resources_and_reuses_shared_assets(tmp_path
     suite = tmp_path / "SuperBirdTools"
     runtime = suite / "_internal"
     private = runtime / "SuperBirdStamp"
-    for path in (runtime / "about.cfg", private / "about.cfg", private / "config/templates/default.json",
+    for path in (runtime / "about.cfg", private / "about.cfg", private / "config/templates/默认.json",
                  runtime / "models/yolo11n.pt", runtime / "imageio_ffmpeg/binaries/ffmpeg-test.exe"):
         _write_json(path)
     monkeypatch.setattr(config.sys, "platform", "win32")
@@ -144,6 +194,7 @@ def test_windows_suite_prefers_stamp_resources_and_reuses_shared_assets(tmp_path
     monkeypatch.setattr(config.sys, "executable", str(suite / "SuperBirdStamp.exe"))
     monkeypatch.setattr(core, "get_user_data_dir", lambda: tmp_path / "user")
     monkeypatch.delenv(core.FFMPEG_ENV_VAR, raising=False)
+    monkeypatch.setattr(core.shutil, "which", lambda command: None)
 
     assert config.get_app_resource_dir() == private
     assert config.resolve_bundled_path("about.cfg") == private / "about.cfg"

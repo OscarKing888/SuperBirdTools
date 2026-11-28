@@ -53,7 +53,7 @@ CLI 模块位于 `SuperBirdStamp/`。Windows PowerShell 从仓库根执行：
 
 ```powershell
 Set-Location SuperBirdStamp
-..\.venv\Scripts\python.exe -m birdstamp render .\photos --recursive --out .\output --template default
+..\.venv\Scripts\python.exe -m birdstamp render .\photos --recursive --out .\output --template 默认
 ```
 
 Print parsed metadata:

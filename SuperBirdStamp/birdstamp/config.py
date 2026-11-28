@@ -9,11 +9,12 @@ from typing import Any
 
 import yaml
 
-from birdstamp.constants import DEFAULT_SHOW_FIELDS
+from birdstamp.constants import DEFAULT_SHOW_FIELDS, DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME
 
 _RESOURCE_ROOT_SENTINELS: tuple[tuple[str, ...], ...] = (
     ("config", "editor_options.json"),
-    ("config", "templates", "default.json"),
+    ("config", "templates", f"{DEFAULT_TEMPLATE_NAME}.json"),
+    ("config", "templates", f"{LEGACY_DEFAULT_TEMPLATE_NAME}.json"),
     ("config", "template_context_routes.json"),
     ("images", "default.jpg"),
     ("scripts_dev", "install_ffmpeg_tool.py"),
@@ -26,7 +27,7 @@ def default_jobs() -> int:
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "template": "default",
+    "template": DEFAULT_TEMPLATE_NAME,
     "theme": "gray",
     "banner_height": 260,
     "lang": "zh",

@@ -161,8 +161,10 @@ def window(tmp_path, monkeypatch):
 
 
 def test_slider_per_photo_switch_batch_and_workspace_roundtrip(window, payload, tmp_path, monkeypatch):
+    template.save_template_payload(window.template_dir / "scale-test.json", payload)
+    window._reload_template_combo(preferred="scale-test")
     settings = window._build_current_render_settings()
-    settings.update(template_name="scale-test", template_payload=payload, ratio="no_crop")
+    settings["ratio"] = "no_crop"
     paths = [tmp_path / "first.png", tmp_path / "second.png"]
     for path in paths:
         image = Image.new("RGB", (800, 450))
@@ -198,7 +200,8 @@ def test_slider_per_photo_switch_batch_and_workspace_roundtrip(window, payload, 
     write_workspace_json(workspace, saved)
     assert sorted(p["render_settings"]["text_scale"] for p in saved["photos"]) == [0.6, 1.75]
     monkeypatch.setattr(window, "_schedule_workspace_photo_selection", lambda *args, **kwargs: None)
-    window._restore_workspace_payload(read_workspace_json(workspace), workspace, autosave_after_restore=False)
+    window._restore_workspace_payload(read_workspace_json(workspace), workspace,
+                                      mark_as_current_workspace=False, autosave_after_restore=False)
     while window._workspace_restore_in_progress():
         window._process_workspace_restore_photo_batch()
     select(paths[1])

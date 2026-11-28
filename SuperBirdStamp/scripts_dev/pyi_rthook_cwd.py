@@ -1,6 +1,6 @@
 """PyInstaller runtime hook: set working directory to the bundled resource directory.
 
-This ensures that relative paths like ``config/templates/default.json``
+This ensures that relative paths like ``config/templates/默认.json``
 resolve correctly when the app is launched from a desktop shortcut or macOS
 Finder (where the default CWD is often / or the user home).
 """

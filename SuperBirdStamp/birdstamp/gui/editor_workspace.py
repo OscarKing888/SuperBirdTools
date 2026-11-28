@@ -1009,7 +1009,7 @@ class _BirdStampWorkspaceMixin:
         self._cancel_workspace_restore_in_progress()
 
         with self._workspace_autosave_suspended():
-            self._reload_template_combo(preferred=str(self.template_combo.currentText() or "default"))
+            self._reload_template_combo(preferred=self.template_combo.currentText())
             self._clear_report_dbs_state(status_message=None)
             self._clear_photos_state(status_message=None, show_placeholder=False)
 

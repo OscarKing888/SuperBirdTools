@@ -28,6 +28,7 @@ from birdstamp.overlays.safe_area import normalize_platform, guide_box
 from birdstamp.overlays.model import clone_override, effective_payload
 from birdstamp import perf as birdstamp_perf
 from birdstamp.crop_resolution import CropPixelContext
+from birdstamp.constants import DEFAULT_TEMPLATE_NAME
 from birdstamp.gui import editor_core, editor_options, editor_template, editor_utils, template_context as _template_context
 from birdstamp.gui.edit_modes import EDIT_MODE_CROP_ADJUST, EDIT_MODE_NONE, EDIT_MODE_REFERENCE_REGION
 from birdstamp.gui.editor_preview_canvas import EditorPreviewOverlayOptions, EditorPreviewOverlayState
@@ -703,7 +704,7 @@ class _BirdStampRendererMixin:
         if self.current_path is None:
             return ""
         base = self._source_signature(self.current_path)
-        template_name = str(self.template_combo.currentText() or "default").strip() or "default"
+        template_name = self.template_combo.currentText().strip() or DEFAULT_TEMPLATE_NAME
         draw_overlay = f"{self.draw_banner_check.isChecked()}|{self.draw_text_check.isChecked()}|{self.draw_focus_check.isChecked()}"
         r = self._selected_ratio()
         cm = self._selected_center_mode()
@@ -1019,7 +1020,7 @@ class _BirdStampRendererMixin:
         return normalize_platform(combo.currentData() if combo is not None else None)
 
     def _build_current_render_settings(self) -> dict[str, Any]:
-        template_name = str(self.template_combo.currentText() or "default").strip() or "default"
+        template_name = self.template_combo.currentText().strip() or DEFAULT_TEMPLATE_NAME
         template_payload = _normalize_template_payload(self.current_template_payload, fallback_name=template_name)
         center_mode = self._selected_center_mode()
         custom_center = getattr(self, "_custom_center", None)
@@ -1129,7 +1130,7 @@ class _BirdStampRendererMixin:
         return normalized
 
     def _clone_render_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
-        template_name = str(settings.get("template_name") or "default").strip() or "default"
+        template_name = editor_template.render_template_name(settings, getattr(self, "template_paths", None))
         template_payload_raw = settings.get("template_payload")
         if isinstance(template_payload_raw, dict):
             template_payload = _normalize_template_payload(template_payload_raw, fallback_name=template_name)
@@ -1203,7 +1204,9 @@ class _BirdStampRendererMixin:
         if not isinstance(raw, dict):
             return settings
 
-        template_name = str(raw.get("template_name") or settings["template_name"]).strip() or settings["template_name"]
+        template_name = editor_template.render_template_name(
+            raw, getattr(self, "template_paths", None), fallback=settings["template_name"],
+        )
         settings["template_name"] = template_name
         payload_raw = raw.get("template_payload")
         if isinstance(payload_raw, dict):
@@ -1318,6 +1321,15 @@ class _BirdStampRendererMixin:
         self.max_edge_combo.addItem(label, edge)
         return self.max_edge_combo.findData(edge)
 
+    def _select_instance_template(self, name: str) -> None:
+        index = self.template_combo.findText(name)
+        if index < 0:
+            # 模板文件已移除时仍显示工作区快照的原名，防止下次保存时错误关联其他模板。
+            self.template_combo.addItem(name)
+            index = self.template_combo.count() - 1
+            self.template_combo.model().item(index).setEnabled(False)
+        self.template_combo.setCurrentIndex(index)
+
     def _apply_render_settings_to_ui(self, settings: dict[str, Any]) -> None:
         normalized = self._clone_render_settings(settings)
         template_name = str(normalized["template_name"])
@@ -1343,9 +1355,7 @@ class _BirdStampRendererMixin:
         for w in widgets_to_block:
             w.blockSignals(True)
         try:
-            template_idx = self.template_combo.findText(template_name)
-            if template_idx >= 0:
-                self.template_combo.setCurrentIndex(template_idx)
+            self._select_instance_template(template_name)
 
             ratio_idx = self._ratio_combo_index_for_value(normalized["ratio"])
             if ratio_idx >= 0:
@@ -1466,7 +1476,7 @@ class _BirdStampRendererMixin:
         return merged
 
     def _resolve_base_template_payload(self, settings: dict[str, Any]) -> dict[str, Any]:
-        template_name = str(settings.get("template_name") or "default").strip() or "default"
+        template_name = editor_template.render_template_name(settings, self.template_paths)
         payload_raw = settings.get("template_payload")
         if isinstance(payload_raw, dict):
             payload = _normalize_template_payload(payload_raw, fallback_name=template_name)

@@ -59,6 +59,30 @@ def _close_video_jobs(jobs: list[VideoFrameJob]) -> None:
             job.source_image.close()
 
 
+def test_default_alias_cache_tracks_the_template_used_for_render(tmp_path):
+    from birdstamp.export_stage import core
+
+    path = tmp_path / '默认.json'
+    paths = {'默认': path}
+    job = VideoFrameJob(tmp_path / 'photo.jpg', {'template_name': 'default'}, {}, {})
+    path.write_text('{"max_long_edge": 320, "fields":[]}', encoding='utf-8')
+    state = build_template_signature_state([job], paths)
+    assert list(state) == ['默认']
+    before = source_frame_signature_for_job(job, template_paths=paths)
+    assert source_frame_signature_for_job(job, template_signature_state=state) == before
+    assert core._resolve_template_payload_for_render(job.settings, paths)['max_long_edge'] == 320
+    path.write_text('{"max_long_edge": 640, "fields":[]}', encoding='utf-8')
+    assert source_frame_signature_for_job(job, template_paths=paths) != before
+    snapshot = VideoFrameJob(job.path, {'template_name': 'default', 'template_payload': {
+        'name': 'default', 'max_long_edge': 160, 'fields': [],
+    }}, {}, {})
+    assert core._resolve_template_payload_for_render(snapshot.settings, paths)['max_long_edge'] == 160
+    mixed_state = build_template_signature_state([snapshot, job], paths)
+    for frame in (snapshot, job):
+        assert (source_frame_signature_for_job(frame, template_paths=paths)
+                == source_frame_signature_for_job(frame, template_signature_state=mixed_state))
+
+
 def test_global_export_settings_include_resize_limit_for_cache_key() -> None:
     base = {
         "draw_banner": False,

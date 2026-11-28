@@ -1017,7 +1017,7 @@ class TemplateManagerDialog(QDialog):
             self._refresh_preview()
             return
 
-        target = preferred if preferred in self.template_paths else names[0]
+        target = editor_template.preferred_template_name(names, preferred)
         for idx in range(self.template_list.count()):
             item = self.template_list.item(idx)
             if item and item.text() == target:

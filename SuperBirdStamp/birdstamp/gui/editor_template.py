@@ -6,6 +6,7 @@ from copy import deepcopy
 import shutil
 import sys
 from collections import defaultdict
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 from PIL import Image, ImageColor, ImageDraw
 
 from birdstamp.config import get_config_path, resolve_bundled_path
+from birdstamp.constants import DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME
 from birdstamp.render.text_scale import normalize_text_scale
 from birdstamp.render.text_effects import normalize_text_effects, effect_geometry, styled_text_layer
 from birdstamp.render.typography import load_font
@@ -191,7 +193,11 @@ def _copy_missing_seed_templates(template_dir: Path) -> int:
 
 @lru_cache(maxsize=1)
 def _load_builtin_default_template_raw() -> dict[str, Any]:
-    default_file = resolve_bundled_path("config", "templates", "default.json")
+    default_file = resolve_bundled_path("config", "templates", f"{DEFAULT_TEMPLATE_NAME}.json")
+    if not default_file.is_file():
+        legacy_file = resolve_bundled_path("config", "templates", f"{LEGACY_DEFAULT_TEMPLATE_NAME}.json")
+        if legacy_file.is_file():
+            default_file = legacy_file
     try:
         text = default_file.read_text(encoding="utf-8")
         raw = json.loads(text)
@@ -392,9 +398,20 @@ def _normalize_template_payload(payload: dict[str, Any], fallback_name: str) -> 
     return result
 
 
-def _default_template_payload(name: str = "default") -> dict[str, Any]:
+def render_template_name(
+    settings: Mapping[str, Any], available: Collection[str] | None = None, *, fallback: str = DEFAULT_TEMPLATE_NAME,
+) -> str:
+    name = str(settings.get("template_name") or "").strip()
+    # 旧工作区若携带自己的模板快照，必须保留其身份和布局。
+    if (name == LEGACY_DEFAULT_TEMPLATE_NAME and available and name not in available
+            and DEFAULT_TEMPLATE_NAME in available and not isinstance(settings.get("template_payload"), dict)):
+        return DEFAULT_TEMPLATE_NAME
+    return name or fallback
+
+
+def _default_template_payload(name: str = DEFAULT_TEMPLATE_NAME) -> dict[str, Any]:
     raw = _deep_copy_payload(_load_builtin_default_template_raw())
-    raw["name"] = name or str(raw.get("name") or "default")
+    raw["name"] = name or str(raw.get("name") or DEFAULT_TEMPLATE_NAME)
     return _normalize_template_payload(raw, fallback_name=str(raw["name"]))
 
 
@@ -446,8 +463,7 @@ def ensure_template_repository(template_dir: Path) -> None:
     has_json = any(path.suffix.lower() == ".json" for path in template_dir.iterdir() if path.is_file())
     if has_json:
         return
-    default_path = template_dir / "default.json"
-    save_template_payload(default_path, _default_template_payload(name="default"))
+    save_template_payload(template_dir / f"{DEFAULT_TEMPLATE_NAME}.json", _default_template_payload())
 
 
 def list_template_names(template_dir: Path) -> list[str]:
@@ -456,6 +472,16 @@ def list_template_names(template_dir: Path) -> list[str]:
         if path.is_file():
             names.append(path.stem)
     return names
+
+
+def preferred_template_name(names: list[str], preferred: str | None) -> str:
+    if preferred and preferred in names:
+        return preferred
+    if not preferred or preferred in (DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME):
+        for name in (DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME):
+            if name in names:
+                return name
+    return names[0] if names else ""
 
 
 def _format_with_context(text: str, context: dict[str, str]) -> str:
@@ -1025,7 +1051,7 @@ def render_template_overlay(image, *, raw_metadata, metadata_context, photo_info
             scene.close()
 
 
-def default_template_payload(name: str = "default") -> dict[str, Any]:
+def default_template_payload(name: str = DEFAULT_TEMPLATE_NAME) -> dict[str, Any]:
     """Public wrapper for _default_template_payload."""
     return _default_template_payload(name=name)
 

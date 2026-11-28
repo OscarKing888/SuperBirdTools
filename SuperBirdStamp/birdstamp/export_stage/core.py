@@ -5,6 +5,7 @@ from birdstamp.image_dejitter.recognition import SubjectSettings
 from birdstamp.image_dejitter.matching_options import normalize_matching_settings
 from birdstamp.image_dejitter.rigid_alignment import ALIGNMENT_MODE_KEY, normalize_alignment_mode
 
+from collections.abc import Collection
 from concurrent.futures import as_completed
 from contextlib import nullcontext
 import hashlib
@@ -502,13 +503,13 @@ def _photo_info_signature_payload(job: VideoFrameJob) -> dict[str, Any]:
 
 
 def _template_signature_payload(
-    job: VideoFrameJob,
+    render_settings: Mapping[str, Any],
     template_paths: Mapping[str, Path] | None,
     template_signature_state: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    if isinstance(job.settings.get("overlay_override"), dict):
+    if isinstance(render_settings.get("overlay_override"), dict):
         return {"overlay_snapshot": True}
-    template_name = str(job.settings.get("template_name") or "default").strip() or "default"
+    template_name = render_settings["template_name"]
     if isinstance(template_signature_state, Mapping):
         precomputed = template_signature_state.get(template_name)
         if isinstance(precomputed, Mapping):
@@ -531,9 +532,9 @@ def build_template_signature_state(
     jobs: list[VideoFrameJob],
     template_paths: Mapping[str, Path] | None,
 ) -> dict[str, dict[str, Any]]:
-    """Hash each active template at most once for one cache-planning pass."""
+    """Hash each referenced library file once. A snapshot-only name has no file entry."""
     template_names = {
-        str(job.settings.get("template_name") or "default").strip() or "default"
+        editor_template.render_template_name(job.settings, template_paths)
         for job in jobs
     }
     state: dict[str, dict[str, Any]] = {}
@@ -547,7 +548,7 @@ def build_template_signature_state(
                 payload["content_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
             except Exception:
                 pass
-        state[template_name] = payload
+            state[template_name] = payload
     return state
 
 
@@ -561,7 +562,7 @@ def source_frame_signature_for_job(
     from app_common.exif_io.metadata_sqlite import sidecar_stamp
     from app_common.exif_io.metadata_store import get_store
 
-    render_settings = _clone_render_settings(job.settings)
+    render_settings = _clone_render_settings(job.settings, template_paths or template_signature_state)
     if job.export_metadata is not None:
         render_settings['_export_xmp_signature'] = job.export_metadata.xmp_digest
         render_settings['_export_metadata_revision'] = job.export_metadata.revision
@@ -591,7 +592,7 @@ def source_frame_signature_for_job(
         metadata_context=dict(job.metadata_context or {}),
         photo_info=_photo_info_signature_payload(job),
         template_signature=_template_signature_payload(
-            job,
+            render_settings,
             template_paths,
             template_signature_state,
         ),
@@ -709,8 +710,10 @@ def _extract_region_patch(image: Image.Image, box: tuple[float, float, float, fl
     return extract_region_patch(image, box, patch_size)
 
 
-def _clone_render_settings(settings: dict[str, Any]) -> dict[str, Any]:
-    template_name = str(settings.get("template_name") or "default").strip() or "default"
+def _clone_render_settings(
+    settings: dict[str, Any], available_templates: Collection[str] | None = None,
+) -> dict[str, Any]:
+    template_name = editor_template.render_template_name(settings, available_templates)
     template_payload_raw = settings.get("template_payload")
     if isinstance(template_payload_raw, dict):
         template_payload = _normalize_template_payload(template_payload_raw, fallback_name=template_name)
@@ -843,7 +846,7 @@ def _resolve_template_payload_for_render(
     settings: dict[str, Any],
     template_paths: dict[str, Path] | None,
 ) -> dict[str, Any]:
-    template_name = str(settings.get("template_name") or "default").strip() or "default"
+    template_name = editor_template.render_template_name(settings, template_paths)
     payload_raw = settings.get("template_payload")
     if isinstance(payload_raw, dict):
         payload = _normalize_template_payload(payload_raw, fallback_name=template_name)
@@ -1290,7 +1293,7 @@ def render_video_frame_context(
 ) -> ImageProcContext:
     """与导出完全相同的处理入口，同时提供成片辅助框所需的源尺寸/裁切几何。"""
     cache = bird_box_cache if isinstance(bird_box_cache, dict) else {}
-    settings = _clone_render_settings(job.settings)
+    settings = _clone_render_settings(job.settings, template_paths)
     raw_metadata = dict(job.raw_metadata or {})
 
     if job.source_image is not None:

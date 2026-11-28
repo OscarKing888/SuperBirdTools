@@ -17,6 +17,40 @@ def _assert_settings_preserved(before, after, *changed_keys):
         assert after[key] == before[key], key
 
 
+@pytest.mark.parametrize(('legacy_file', 'snapshot', 'expected_name', 'expected_edge'), [
+    (True, True, 'default', 800),
+    (False, True, 'default', 400),
+    (False, False, '默认', 1200),
+])
+def test_default_template_on_startup_and_legacy_workspace_restore(
+    window, tmp_path, legacy_file, snapshot, expected_name, expected_edge,
+):
+    assert window.template_combo.currentText() == window.current_template_payload['name'] == '默认'
+    editor_template.save_template_payload(window.template_dir / '默认.json', dict(
+        name='默认', max_long_edge=1200, fields=[]))
+    if legacy_file:
+        editor_template.save_template_payload(window.template_dir / 'default.json', dict(
+            name='default', max_long_edge=800, fields=[]))
+    window._reload_template_combo(preferred=None)
+    assert window.template_combo.currentText() == '默认'
+
+    path = tmp_path / '旧工作区.birdstamp-workspace.json'
+    workspace = window._collect_workspace_payload(path)
+    settings = workspace['editor_state']['current_render_settings']
+    settings.update(template_name='default', crop_box=[.1, .2, .8, .9])
+    if snapshot:
+        settings['template_payload'] = dict(name='default', max_long_edge=400, fields=[])
+    else:
+        settings.pop('template_payload')
+    workspace['editor_state']['global_export_settings']['max_long_edge'] = 640
+    window._restore_workspace_payload(workspace, path, mark_as_current_workspace=False, autosave_after_restore=False)
+
+    saved = window._build_current_render_settings()
+    assert window.template_combo.currentText() == saved['template_name'] == expected_name
+    assert saved['max_long_edge'] == 640 and saved['crop_box'] == pytest.approx((.1, .2, .8, .9))
+    assert window._resolve_template_payload_for_render(saved)['max_long_edge'] == expected_edge
+
+
 @pytest.mark.parametrize(('name', 'last_viewed'), [
     ('01-模板', '01-模板'), ('02-模板', '02-模板'), ('01-模板', '02-模板'),
 ])
@@ -201,8 +235,8 @@ def test_removed_template_keeps_instance_snapshot_until_another_template_is_chos
     window.reset_override_btn.click()
     assert window._selected_ratio() == 'free' and window._crop_box_override is None
     window._on_canvas_crop_box_changed(box)
-    window.template_combo.setCurrentText('default')
-    assert window.photo_render_overrides[path_key(photo)]['template_name'] == 'default'
+    window.template_combo.setCurrentText('默认')
+    assert window.photo_render_overrides[path_key(photo)]['template_name'] == '默认'
     assert window._crop_box_override == before['crop_box']
     window.reset_override_btn.click()
     assert window._crop_box_override == window.current_template_payload.get('crop_box')
@@ -216,7 +250,7 @@ def test_template_switch_keeps_instance_settings_until_explicit_reset(window, tm
                     crop_padding_left=9, crop_padding_right=10, crop_padding_fill='#335577',
                     max_long_edge=1024, overlays=[dict(type='text', id='caption', text='新模板文字')])
     editor_template.save_template_payload(window.template_dir / f'{name}.json', template)
-    window._reload_template_combo(preferred='default')
+    window._reload_template_combo(preferred='默认')
     window.max_edge_combo.setCurrentIndex(window._ensure_max_edge_option(max_edge))
     window.draw_banner_check.setChecked(False)
     initial = window._build_current_render_settings()

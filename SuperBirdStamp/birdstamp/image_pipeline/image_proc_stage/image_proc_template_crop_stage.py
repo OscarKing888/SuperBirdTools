@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from birdstamp.constants import DEFAULT_TEMPLATE_NAME
 from ..image_proc_context import ImageProcContext
 from ..image_proc_option_choice import ImageProcOptionChoice
 from ..image_proc_option_spec import ImageProcOptionSpec
@@ -30,7 +31,7 @@ class ImageProcTemplateCropStage(ImageProcStage):
                 key="template_name",
                 label="模板",
                 value_type="template",
-                default="default",
+                default=DEFAULT_TEMPLATE_NAME,
                 description="用于裁切参数、模板字段和照片级重载的当前模板。",
             ),
             ImageProcOptionSpec(
