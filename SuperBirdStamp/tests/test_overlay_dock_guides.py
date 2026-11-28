@@ -8,6 +8,7 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from birdstamp.gui import overlay_drag_guides
 from birdstamp.gui.overlay_drag_guides import dock_handles, nearby_handles
 from birdstamp.overlays.layout import LayoutTarget, ancestors, bounds
 from birdstamp.overlays.model import new_item
@@ -75,9 +76,9 @@ def two_rows(panel):
     panel.select('c')
 
 
-def start_grip(panel, session, canvas):
-    outline, grip, label = session.group_control(session.selected_layer())
-    assert label == '移动整排' and session.viewport().contains(grip) and not grip.intersects(outline)
+def start_grip(panel, session, canvas, label='移动整排'):
+    outline, grip, actual_label = session.group_control(session.selected_layer())
+    assert actual_label == label and session.viewport().contains(grip) and not grip.intersects(outline)
     start = grip.center()
     send(canvas, QEvent.Type.MouseMove, start)
     assert canvas.cursor().shape() == Qt.CursorShape.OpenHandCursor
@@ -163,6 +164,152 @@ def test_matching_a_row_edge_persists_the_anchor_for_long_text(edit_session, ind
     assert ancestors(panel.doc, 'c')[0]['anchor_x'] == index/2
     panel.edit('text', '镜头')
     assert anchor(screen_box(session, ['c', 'd'])) == pytest.approx(anchor(ref))
+
+
+def vertical_anchor(rect, index):
+    return (rect.top(), rect.center().y(), rect.bottom())[index]
+
+
+def separate_groups(panel, index, direction):
+    reference = dict(group('reference', ['a', 'b'], 'down'), x=.13, y=.53, anchor_y=index/2)
+    moving = dict(group('moving', ['c', 'd'], direction), x=.70, y=.24, anchor_y=.5)
+    panel.commit(dict(overlays=[text('a', '白鹭'), text('b', '池鹭'), text('c', '拍摄'), text('d', '记录\n地点')],
+                      overlay_layouts=[reference, moving]))
+    panel.select('c')
+
+
+@pytest.mark.parametrize('index,direction', [(0, 'down'), (1, 'row'), (2, 'up')])
+def test_group_vertical_snap_holds_then_saves_the_edge_when_content_grows(edit_session, index, direction):
+    panel, session, canvas = edit_session
+    separate_groups(panel, index, direction)
+    initial = deepcopy(panel.doc)
+    start = start_grip(panel, session, canvas, '移动整排' if direction == 'row' else '移动整组')
+    ref = screen_box(session, ['a', 'b'])
+    moving = screen_box(session, ['c', 'd'])
+    fixed = vertical_anchor(ref, index)
+    aligned = start + QPointF(0, fixed - vertical_anchor(moving, index))
+    for error in (4, 11):
+        send(canvas, QEvent.Type.MouseMove, aligned+QPointF(0, error))
+        guide, = [g for g in session.guides if g.axis == 1]
+        assert (guide.key, guide.moving_anchor, guide.target_anchor) == ('reference', index, index)
+        assert vertical_anchor(screen_box(session, ['c', 'd'], preview=True), index) == pytest.approx(fixed)
+        assert session.drag['snap'] is None
+    assert colored_pixels(canvas.grab(), (255, 155, 230)) > 70
+    assert colored_pixels(canvas.render_source_pixmap_with_overlays(), (255, 155, 230)) == 0
+    QTest.keyPress(canvas, Qt.Key.Key_Alt)
+    assert not session.guides
+    assert vertical_anchor(screen_box(session, ['c', 'd'], preview=True), index) == pytest.approx(fixed+11)
+    QTest.keyRelease(canvas, Qt.Key.Key_Alt)
+    send(canvas, QEvent.Type.MouseMove, aligned+QPointF(0, 20))
+    assert vertical_anchor(screen_box(session, ['c', 'd'], preview=True), index) != pytest.approx(fixed)
+    send(canvas, QEvent.Type.MouseMove, aligned+QPointF(0, 80))
+    assert panel.doc == initial
+    send(canvas, QEvent.Type.MouseButtonRelease, aligned+QPointF(0, 3))
+    node, = ancestors(panel.doc, 'c')
+    assert node['anchor_y'] == index/2
+    assert len(panel.doc['overlay_layouts']) == 2
+    assert vertical_anchor(screen_box(session, ['c', 'd']), index) == pytest.approx(fixed)
+    panel.edit('text', '拍摄\n时间\n地点')
+    grown = screen_box(session, ['c', 'd'])
+    assert grown.height() > moving.height()
+    assert vertical_anchor(grown, index) == pytest.approx(fixed)
+    panel.undo()
+    panel.undo()
+    assert panel.doc == initial
+
+
+@pytest.mark.parametrize('to_photo', [True, False], ids=['photo', 'equal-height-layer'])
+@pytest.mark.parametrize('index', [0, 1, 2])
+def test_single_layer_snaps_to_top_middle_and_bottom(edit_session, index, to_photo):
+    panel, session, canvas = edit_session
+    items = [text('source', '白鹭', x=.28, y=.36)]
+    if not to_photo:
+        items.append(text('target', '白鹭', x=.72, y=(.22, .58, .80)[index]))
+    panel.commit(dict(overlays=items))
+    panel.select('source')
+    source = screen_box(session, ['source'])
+    target = session.target() if to_photo else screen_box(session, ['target'])
+    end = source.center() + QPointF(0, vertical_anchor(target, index)-vertical_anchor(source, index)+4)
+    send(canvas, QEvent.Type.MouseButtonPress, source.center())
+    send(canvas, QEvent.Type.MouseMove, end)
+    guide, = [g for g in session.guides if g.axis == 1]
+    assert (guide.key, guide.moving_anchor, guide.target_anchor) == (None if to_photo else 'target', index, index)
+    send(canvas, QEvent.Type.MouseButtonRelease, end)
+    assert vertical_anchor(screen_box(session, ['source']), index) == pytest.approx(vertical_anchor(target, index))
+
+
+@pytest.mark.parametrize('index,side', [(0, 'right'), (2, 'left')])
+def test_side_dock_preserves_target_columns_fixed_vertical_edge(edit_session, index, side):
+    panel, session, canvas = edit_session
+    separate_groups(panel, index, 'up')
+    ref = screen_box(session, ['a', 'b'])
+    start_grip(panel, session, canvas, '移动整组')
+    send(canvas, QEvent.Type.MouseMove, ref.center())
+    dock = session.drag['dock']
+    assert dock.key == 'reference'
+    end = dock.buttons[side].center()
+    send(canvas, QEvent.Type.MouseMove, end)
+    preview = screen_box(session, ['c', 'd'], preview=True)
+    send(canvas, QEvent.Type.MouseButtonRelease, end)
+    _, row = ancestors(panel.doc, 'c')
+    assert (row['direction'], row['align'], row['anchor_y']) == ('row', 'start' if index == 0 else 'end', index/2)
+    assert screen_box(session, ['a', 'b']).getRect() == pytest.approx(ref.getRect())
+    assert screen_box(session, ['c', 'd']).getRect() == pytest.approx(preview.getRect())
+    assert vertical_anchor(preview, index) == pytest.approx(vertical_anchor(ref, index))
+
+
+def test_moving_along_common_top_keeps_manual_bottom_anchor(edit_session):
+    panel, session, canvas = edit_session
+    separate_groups(panel, 0, 'down')
+    doc = deepcopy(panel.doc)
+    ref = screen_box(session, ['a', 'b'])
+    moving = screen_box(session, ['c', 'd'])
+    doc['overlay_layouts'][1].update(y=(ref.top()+moving.height()-session.target().top())/session.target().height(),
+                                     anchor_y=1)
+    panel.commit(doc)
+    panel.select('c')
+    start = start_grip(panel, session, canvas, '移动整组')
+    end = start + QPointF(-40, 0)
+    send(canvas, QEvent.Type.MouseMove, end)
+    guide, = [g for g in session.guides if g.axis == 1]
+    assert (guide.moving_anchor, guide.target_anchor) == (0, 0)
+    send(canvas, QEvent.Type.MouseButtonRelease, end)
+    assert ancestors(panel.doc, 'c')[0]['anchor_y'] == 1
+
+
+def test_both_center_labels_stay_readable_on_a_small_zoomed_canvas(edit_session, monkeypatch):
+    panel, session, canvas = edit_session
+    canvas.resize(510, 340)
+    canvas.setFont(QFont(canvas.font().family(), 20))
+    canvas.set_display_scale_percent(48)
+    panel.commit(dict(overlays=[text('source', '白鹭', x=.25, y=.3)]))
+    panel.select('source')
+    send(canvas, QEvent.Type.MouseButtonPress, screen_box(session, ['source']).center())
+    send(canvas, QEvent.Type.MouseMove, session.target().center()+QPointF(3, 3))
+    labels = {}
+    paint = overlay_drag_guides._badge
+    def capture(painter, text, rect, color):
+        labels[text] = QRectF(rect)
+        paint(painter, text, rect, color)
+    monkeypatch.setattr(overlay_drag_guides, '_badge', capture)
+    assert colored_pixels(canvas.grab(), (255, 155, 230)) > 100
+    assert set(labels) == {'水平居中', '垂直居中'}
+    assert all(session.viewport().contains(rect) for rect in labels.values())
+    assert not labels['水平居中'].intersects(labels['垂直居中'])
+
+
+def test_neighbor_edges_win_near_photo_edges_and_stop_snapping_when_zoomed_out_of_view():
+    frame = QRectF(0, 0, 1000, 600)
+    reference = QRectF(720, 350, 274, 244)
+    moving = QRectF(850, 520, 149, 79)
+    targets = {'neighbor': LayoutTarget('neighbor', reference.getCoords(), reference.center().y(), 'down', None, False)}
+    boxes = {'neighbor': reference}
+    offset, guides = overlay_drag_guides.align_drag(moving, frame, targets, boxes, True, 8, [], viewport=frame)
+    assert offset == QPointF(-5, -5)
+    assert [(g.axis, g.key, g.moving_anchor) for g in guides] == [(0, 'neighbor', 2), (1, 'neighbor', 2)]
+    viewport = QRectF(100, 90, 850, 480)
+    offset, guides = overlay_drag_guides.align_drag(moving, frame, targets, boxes, True, 8, guides, viewport=viewport)
+    assert offset.isNull() and not guides
 
 
 @pytest.mark.parametrize('side', ['left', 'bottom'])

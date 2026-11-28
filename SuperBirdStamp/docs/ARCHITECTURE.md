@@ -127,7 +127,7 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 [overlay_panel.py](../birdstamp/gui/overlay_panel.py) 的共用列表、内容/位置/效果属性页及有界撤销历史同时用于模板管理和主窗口；[overlay_edit.py](../birdstamp/gui/overlay_edit.py) 通过既有 `EditModeController` 注册 `overlay` 模式，处理旋转几何命中、吸附和一次性手势提交。拖动使用缓存底图和局部图层，不读取元数据、解码源照片或写配置；切图清理场景，关闭/失焦取消未提交手势。A/B 编辑目标为 B，独立去抖动结果保持原行为。预览按叠加阶段逻辑成片尺寸映射，手柄仅为 UI；导出和 CLI 使用同一合成函数。`draw_images` 与已有 `draw_text` / `draw_banner` 分别控制输出类别，参与工作区和源帧缓存签名。回归见 [test_overlay_layers.py](../tests/test_overlay_layers.py) 与 [test_overlay_editor.py](../tests/test_overlay_editor.py)。
 
-画布用拖动开始时的目标几何定位四边停靠手柄，并用整排外框对齐不同宽度的横排。视口中的手柄、对齐线及命中检测集中在 [overlay_drag_guides.py](../birdstamp/gui/overlay_drag_guides.py)，嵌套组合与停靠后的排版由 [layout.py](../birdstamp/overlays/layout.py) 处理。照片、模板和拼图共用该手势。四个方向、边角命中与右对齐回归见 [test_overlay_dock_guides.py](../tests/test_overlay_dock_guides.py)。
+画布用拖动开始时的目标几何定位四边停靠手柄，按成片、独立图层及组合的外框分别吸附水平和垂直方向。整组移动后在现有 `anchor_x`、`anchor_y` 中记录吸附的边或中线，内容尺寸改变时继续沿该点排版。手柄、对齐线、双轴标签避让与命中检测集中在 [overlay_drag_guides.py](../birdstamp/gui/overlay_drag_guides.py)，嵌套组合与停靠后的排版由 [layout.py](../birdstamp/overlays/layout.py) 处理。照片、模板和拼图共用该手势。四个方向、边角命中与独立行列对齐回归见 [test_overlay_dock_guides.py](../tests/test_overlay_dock_guides.py)。
 
 [TemplateDockWorkspace](../birdstamp/gui/template_dock_workspace.py) 在模板列表旁嵌入原生停靠区，默认中央预览、右侧编辑。预览画布及属性控件各创建一次，换位、调宽、浮动或叠成页签均复用这些实例。主窗口以 `template_manager_layout` 将停靠状态和列表宽度保存在本机视图偏好中。关闭模板管理器会收起浮窗。回归见 [test_template_panel_layout.py](../tests/test_template_panel_layout.py)。
 

@@ -21,6 +21,7 @@ from .percent_editor import PercentEditor
 from .editor_utils import get_template_context_field_options
 from .editor_workspace_style import option_form
 from .font_picker import FontPicker
+from .overlay_drag_guides import ALIGN_NAMES
 
 
 class _ImportSignals(QObject):
@@ -238,7 +239,7 @@ class OverlayPanel(QWidget):
         for key,label in [('banner_gradient_top_opacity_pct','顶部不透明度 %'),
                           ('banner_gradient_bottom_opacity_pct','底部不透明度 %'),('banner_gradient_height_pct','自动背景高度 %')]:
             self._percent(key,label,10 if key=='banner_gradient_height_pct' else 0,100,kinds=('background',))
-        hint=QLabel('拖近元素，指向四边箭头停靠。\n拖「移动整排」对齐两排，粉色线标出共同边。\n'
+        hint=QLabel('拖近元素，指向四边箭头停靠。\n拖动元素或整组，对准粉色参考线即可吸附到边缘或中线。\n'
                     '⌘/Ctrl 拖动整组 · Alt 自由拖动 · Esc 取消\n角手柄缩放 · Shift 旋转吸附 · 空格平移')
         hint.setWordWrap(True); layout.addWidget(hint)
         self._organize_properties()
@@ -300,13 +301,13 @@ class OverlayPanel(QWidget):
         self.layout_gap.valueChanged.connect(lambda value: self._edit_layout('gap', value/100))
         form.addRow('元素间距', self.layout_gap)
         self.layout_align = QComboBox()
-        for label, key in [('起始边', 'start'), ('居中', 'center'), ('末尾边', 'end')]:
+        for label, key in zip(ALIGN_NAMES[1], ('start', 'center', 'end')):
             self.layout_align.addItem(label, key)
         self.layout_align.activated.connect(lambda _: self._edit_layout('align', self.layout_align.currentData()))
         self.layout_align.setToolTip('行可按顶部、可见图文的垂直中心或底部对齐。列可按左侧、中心或右侧对齐。')
         form.addRow('交叉方向对齐', self.layout_align)
         self.layout_anchor = QComboBox()
-        self.layout_anchor.setToolTip('横向移动整排时，按整排中心选择水平固定点。左右各 30% 固定对应边，其余固定中心。')
+        self.layout_anchor.setToolTip('整组吸附后固定对应的边或中线。自由竖移时，上下各 30% 固定顶边或底边，其余固定中心。横排左右移动同理。')
         for y, vertical in ((0, '上'), (.5, '中'), (1, '下')):
             for x, horizontal in ((0, '左'), (.5, '中'), (1, '右')):
                 self.layout_anchor.addItem(vertical+horizontal, (x, y))
@@ -338,6 +339,8 @@ class OverlayPanel(QWidget):
             widget.setEnabled(not locked)
         self.layout_anchor.setEnabled(not locked and node['id'] not in parents)
         self.layout_direction.setCurrentIndex(self.layout_direction.findData(node['direction']))
+        for index, label in enumerate(ALIGN_NAMES[1 if node['direction'] == 'row' else 0]):
+            self.layout_align.setItemText(index, label)
         self.layout_align.setCurrentIndex(self.layout_align.findData(node['align']))
         self.layout_gap.blockSignals(True); self.layout_gap.setValue(node['gap']*100); self.layout_gap.blockSignals(False)
         anchor = (node['anchor_x'], node['anchor_y'])

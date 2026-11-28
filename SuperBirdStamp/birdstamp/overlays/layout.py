@@ -87,12 +87,12 @@ def bounds(layers, *, content=False):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
-def row_anchor_x(left, right, canvas_width):
-    """用整排在成片中的中心选固定边，换照片或文字变长时沿用已选的边。"""
-    center = (left + right) / 2
-    if center <= canvas_width * .30:
+def region_anchor(start, end, extent):
+    """按组合中心所在的成片区域选择固定点，两侧各占 30%。"""
+    center = (start + end) / 2
+    if center <= extent * .30:
         return 0.
-    if center >= canvas_width * .70:
+    if center >= extent * .70:
         return 1.
     return .5
 
@@ -340,7 +340,8 @@ def join(doc, moving_id, snap, scene, gap=.006):
         owner['children'].insert(position+int(after), moving_id)
     else:
         l, t, r, b = snap.rect
-        ay = 0 if (t+b)/2 < scene.size[1]/3 else 1 if (t+b)/2 > scene.size[1]*2/3 else .5
+        ay = None
+        alignments = {'center': .5, 'start': 0., 'end': 1.}
         ids = set(members(doc, moving_id))
         moving_layers = [v for v in scene.layers if v.item['id'] in ids]
         left, top, right, bottom = bounds(moving_layers)
@@ -352,20 +353,26 @@ def join(doc, moving_id, snap, scene, gap=.006):
                 l -= extra
             else:
                 r += extra
-            ax = row_anchor_x(l, r, scene.size[0])
+            ax = region_anchor(l, r, scene.size[0])
             alignment = 'center'
-            target_ids = set(members(doc, target))
-            _, target_top, _, target_bottom = bounds((v for v in scene.layers if v.item['id'] in target_ids), content=True)
-            _, ink_top, _, ink_bottom = bounds(moving_layers, content=True)
-            shift = (target_top+target_bottom-ink_top-ink_bottom)/2
+            # 两列并排时沿目标列的固定边生长；普通图文仍按可见内容居中。
+            if target in groups and moving_id in groups and groups[moving_id]['direction'] != 'row':
+                ay = groups[target]['anchor_y']
+                alignment = min(alignments, key=lambda name: abs(alignments[name]-ay))
+            if alignment == 'center':
+                target_ids = set(members(doc, target))
+                _, target_top, _, target_bottom = bounds((v for v in scene.layers if v.item['id'] in target_ids), content=True)
+                _, ink_top, _, ink_bottom = bounds(moving_layers, content=True)
+                shift = (target_top+target_bottom-ink_top-ink_bottom)/2
+            else:
+                shift = t-top if alignment == 'start' else b-bottom
             t, b = min(t, top+shift), max(b, bottom+shift)
         else:
-            alignments = {'center': .5, 'start': 0., 'end': 1.}
             target_row = groups.get(target, {}).get('direction') == 'row'
             moving_row = groups.get(moving_id, {}).get('direction') == 'row'
             if snap.from_handle or (target_row and moving_row):
                 # 明确指向上下箭头时，以目标的固定边对齐，与从哪里抓起元素无关。
-                ax = groups[target]['anchor_x'] if target_row else row_anchor_x(l, r, scene.size[0])
+                ax = groups[target]['anchor_x'] if target_row else region_anchor(l, r, scene.size[0])
                 alignment = min(alignments, key=lambda name: abs(alignments[name]-ax))
             else:
                 ax = 0 if (l+r)/2 < scene.size[0]/3 else 1 if (l+r)/2 > scene.size[0]*2/3 else .5
@@ -379,6 +386,8 @@ def join(doc, moving_id, snap, scene, gap=.006):
                 t -= bottom-top+gap_px
             else:
                 b += bottom-top+gap_px
+        if ay is None:
+            ay = region_anchor(t, b, scene.size[1])
         node = dict(id='layout-'+uuid.uuid4().hex, direction=snap.direction,
                     children=[moving_id, target] if snap.before else [target, moving_id],
                     gap=gap, align=alignment, x=(l+(r-l)*ax)/scene.size[0],
@@ -390,30 +399,35 @@ def join(doc, moving_id, snap, scene, gap=.006):
     return result
 
 
-def move_group(doc, key, scene, dx, dy, *, row_anchor=None):
-    """整排吸附到另一行时可指定共同固定边，自由横移时按落点区域选择。"""
+def move_group(doc, key, scene, dx, dy, *, row_anchor=None, vertical_anchor=None):
+    """按吸附线固定组合边。自由拖动按实际落点判区，保留未移动轴上的固定点。"""
+    from .safe_area import clamp_start
     result = deepcopy(doc)
     groups, _ = indexes(result)
     node = groups[key]
-    width, height = scene.size
-    node['x'] += dx / width
-    node['y'] += dy / height
-    if (dx or row_anchor is not None) and node['direction'] == 'row':
-        ids = set(members(doc, key))
-        visible = [layer for layer in scene.layers if layer.item['id'] in ids]
-        if visible:
-            left, _, right, _ = bounds(visible)
-            row_width = right - left
-            left += dx
-            if scene.layout_rect:
-                from .safe_area import clamp_start
-                # 安全区会限制落点，按画面里实际能到达的位置判区。
-                clamped = clamp_start(left, row_width, scene.layout_rect[0], scene.layout_rect[2])
-                if abs(clamped-left) > 1e-6:
-                    row_anchor = None
-                left = clamped
-            ax = row_anchor if row_anchor is not None else row_anchor_x(left, left + row_width, width)
-            node.update(anchor_x=ax, x=(left + row_width*ax) / width)
+    ids = set(members(doc, key))
+    visible = [layer for layer in scene.layers if layer.item['id'] in ids]
+    box = bounds(visible)
+    for axis, (coord, delta, snap) in enumerate((('x', dx, row_anchor), ('y', dy, vertical_anchor))):
+        if abs(delta) < 1e-6 and snap is None:
+            continue
+        canvas_extent = scene.size[axis]
+        if not visible or (axis == 0 and node['direction'] != 'row' and snap is None):
+            node[coord] += delta / canvas_extent
+            continue
+        start = box[axis] + delta
+        extent = box[axis+2] - box[axis]
+        if scene.layout_rect:
+            low, high = scene.layout_rect[axis], scene.layout_rect[axis+2]
+            clamped = clamp_start(start, extent, low, high, snap if snap is not None else node['anchor_'+coord])
+            if abs(clamped-start) > 1e-6:
+                snap = None
+            start = clamped
+        anchor = snap if snap is not None else region_anchor(start, start+extent, canvas_extent)
+        if scene.layout_rect and extent > high-low:
+            start = clamp_start(start, extent, low, high, anchor)
+        node['anchor_'+coord] = anchor
+        node[coord] = (start+extent*anchor) / canvas_extent
     return result
 
 
@@ -429,7 +443,7 @@ def anchor_group(doc, key, anchor, scene):
     l, t, r, b = bounds(visible)
     ax, ay = anchor
     if ax is None:
-        ax = row_anchor_x(l, r, scene.size[0])
+        ax = region_anchor(l, r, scene.size[0])
     node.update(anchor_x=ax, anchor_y=ay, x=(l+(r-l)*ax)/scene.size[0], y=(t+(b-t)*ay)/scene.size[1])
     return result
 

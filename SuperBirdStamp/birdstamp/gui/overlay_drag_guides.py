@@ -7,14 +7,14 @@ import math
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPen, QPolygonF
 
-from birdstamp.overlays.layout import row_anchor_x
+from birdstamp.overlays.layout import region_anchor
 
 
 _HANDLE_SIZE = 30
 _REVEAL_DISTANCE = 44
 _DIRECTIONS = {'left': (-1, 0), 'right': (1, 0), 'top': (0, -1), 'bottom': (0, 1)}
 _SIDE_NAMES = {'left': '左侧', 'right': '右侧', 'top': '上方', 'bottom': '下方'}
-_ALIGN_NAMES = (('左边对齐', '水平居中', '右边对齐'), ('顶边对齐', '垂直居中', '底边对齐'))
+ALIGN_NAMES = (('左边对齐', '水平居中', '右边对齐'), ('顶边对齐', '垂直居中', '底边对齐'))
 _DOCK = QColor('#50E8C4')
 _GUIDE = QColor('#FF9BE6')
 _DARK = QColor('#142832')
@@ -125,8 +125,25 @@ def _anchors(rect, axis):
     return rect.top(), rect.center().y(), rect.bottom()
 
 
-def align_drag(moving, frame, targets, boxes, whole_group, distance, previous):
-    """返回视口平移量及可见参考。独立横排优先同边吸附，脱离距离略大于进入距离。"""
+def _nearest_anchor(moving, reference, whole_group, preferred, held, distance, visible):
+    best = None
+    for src, value in enumerate(moving):
+        for dest in ((src,) if whole_group else range(3)):
+            if not visible[0] <= reference[dest] <= visible[1]:
+                continue
+            delta = reference[dest] - value
+            keeping = (src, dest) == held
+            if abs(delta) > distance * (1.75 if keeping else 1.):
+                continue
+            # 同一参照先取最近的同类边。等高或等宽时，按画面区域决定提示哪条线。
+            rank = (not keeping, src != dest, round(abs(delta), 4), src != preferred)
+            if best is None or rank < best[0]:
+                best = rank, src, dest, delta
+    return best
+
+
+def align_drag(moving, frame, targets, boxes, whole_group, distance, previous, *, viewport):
+    """在两个轴上分别选择参照，吸附后允许指针在稍大的范围内抖动。"""
     offset = [0., 0.]
     guides = []
     if distance <= 0:
@@ -134,29 +151,31 @@ def align_drag(moving, frame, targets, boxes, whole_group, distance, previous):
     references = [(None, frame, False)]
     for key, rect in boxes.items():
         target = targets[key]
-        if not whole_group or target.direction == 'row' or target.parent is None:
-            references.append((key, rect, target.direction == 'row'))
-    preferred = int(2*row_anchor_x(moving.left()-frame.left(), moving.right()-frame.left(), frame.width()))
+        if not whole_group or target.direction or target.parent is None:
+            references.append((key, rect, bool(target.direction)))
     for axis in (0, 1):
         best = None
         prior = next((g for g in previous if g.axis == axis), None)
         moving_anchors = _anchors(moving, axis)
+        first, _, last = _anchors(frame, axis)
+        low, _, high = _anchors(viewport, axis)
+        # 贴着视口边缘时仍可吸附到成片外沿；放大后跳过完全不可见的参照。
+        visible = low-distance, high+distance
+        preferred = 2*region_anchor(moving_anchors[0]-first, moving_anchors[2]-first, last-first)
         moving_cross_center = _anchors(moving, 1-axis)[1]
-        for key, rect, row in references:
+        for key, rect, group in references:
             anchors = _anchors(rect, axis)
+            held = (prior.moving_anchor, prior.target_anchor) if prior is not None and key == prior.key else None
+            match = _nearest_anchor(moving_anchors, anchors, whole_group, preferred, held, distance, visible)
+            if match is None:
+                continue
+            (not_held, crossed, separation, off_region), src, dest, delta = match
             across = abs(moving_cross_center - _anchors(rect, 1-axis)[1])
-            for src, value in enumerate(moving_anchors):
-                for dest in ((src,) if whole_group else range(3)):
-                    delta = anchors[dest] - value
-                    held = prior is not None and (key, src, dest) == (prior.key, prior.moving_anchor, prior.target_anchor)
-                    if abs(delta) > distance * (1.75 if held else 1.):
-                        continue
-                    # 靠右拖整排时，另一排的右边优先于近旁的画框和排内元素。
-                    preferred_edge = axis == 0 and whole_group and row and src == preferred
-                    rank = (not preferred_edge, not held, abs(delta), src != dest, across)
-                    if best is None or rank < best[0]:
-                        guide = AlignmentGuide(axis, key, src, dest, anchors[dest], rect)
-                        best = rank, delta, guide
+            # 靠近画框时，仍可像两排右对齐一样，优先对齐邻组的同侧边。
+            preferred_group = whole_group and group and not off_region
+            rank = (not_held, crossed, not preferred_group, separation, across)
+            if best is None or rank < best[0]:
+                best = rank, delta, AlignmentGuide(axis, key, src, dest, anchors[dest], rect)
         if best:
             _, offset[axis], guide = best
             guides.append(guide)
@@ -204,9 +223,7 @@ def paint_grip(painter, rect, text):
     painter.drawText(rect.adjusted(15, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, text)
 
 
-def _badge(painter, text, x, y, viewport, color):
-    w, h = _label_size(painter.fontMetrics(), text)
-    rect = _fit(QRectF(x, y, w, h), viewport)
+def _badge(painter, text, rect, color):
     painter.setPen(_pen(color, 1))
     painter.setBrush(_DARK)
     painter.drawRoundedRect(rect, 4, 4)
@@ -232,7 +249,7 @@ def paint_dock(painter, handles, side, target_rect, viewport):
         text = '松开停靠到'+_SIDE_NAMES[side]
         w, h = _label_size(painter.fontMetrics(), text)
         y = top-h-4 if top-h-4 >= viewport.top() else bottom+4
-        _badge(painter, text, outline.center().x()-w/2, y, viewport, _DOCK)
+        _badge(painter, text, _fit(QRectF(outline.center().x()-w/2, y, w, h), viewport), _DOCK)
     for name, hit in handles.buttons.items():
         active = name == side
         chip = hit.adjusted(2, 2, -2, -2)
@@ -249,9 +266,10 @@ def paint_dock(painter, handles, side, target_rect, viewport):
         painter.drawPolyline(QPolygonF([tip-unit*5+normal*5, tip, tip-unit*5-normal*5]))
 
 
-def paint_alignment(painter, guide, moving, viewport):
+def _paint_guide_line(painter, guide, moving, viewport):
     axis = guide.axis
-    pos = guide.position
+    start, _, end = _anchors(viewport, axis)
+    pos = _clamp(guide.position, start, end)
     bounds = moving.united(guide.reference).intersected(viewport)
     if bounds.isEmpty():
         return
@@ -269,8 +287,28 @@ def paint_alignment(painter, guide, moving, viewport):
                 inward = 7 if anchor == 0 else -7
                 for tick in (first, last):
                     painter.drawLine(point(tick), point(tick, inward))
-    if guide.moving_anchor == guide.target_anchor:
-        text = _ALIGN_NAMES[axis][guide.moving_anchor]
-        w, h = _label_size(painter.fontMetrics(), text)
-        x, y = (pos-w-7, mid-h/2) if axis == 0 else (mid-w/2, pos-h-7)
-        _badge(painter, text, x, y, viewport, _GUIDE)
+    return mid
+
+
+def _alignment_badge_rect(axis, pos, mid, width, height, viewport, occupied):
+    gap = 7
+    if axis == 0:
+        origins = ((x, y) for x in (pos-width-gap, pos+gap) for y in (mid-height/2, mid+gap, mid-height-gap))
+    else:
+        origins = ((x, y) for y in (pos-height-gap, pos+gap) for x in (mid-width/2, mid+gap, mid-width-gap))
+    candidates = [QRectF(x, y, width, height) for x, y in origins]
+    choices = [r for r in candidates if viewport.contains(r)] + [_fit(r, viewport) for r in candidates]
+    return next((r for r in choices if not any(r.adjusted(-3, -3, 3, 3).intersects(o) for o in occupied)), choices[0])
+
+
+def paint_alignments(painter, guides, moving, viewport):
+    # 先画完两个轴的线，再排标签，交点处的线和标签不会盖住另一方向的文字。
+    labels = {}
+    for guide in guides:
+        mid = _paint_guide_line(painter, guide, moving, viewport)
+        if mid is not None and guide.moving_anchor == guide.target_anchor:
+            text = ALIGN_NAMES[guide.axis][guide.moving_anchor]
+            w, h = _label_size(painter.fontMetrics(), text)
+            labels[text] = _alignment_badge_rect(guide.axis, guide.position, mid, w, h, viewport, labels.values())
+    for text, rect in labels.items():
+        _badge(painter, text, rect, _GUIDE)

@@ -42,7 +42,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L3 有标题分组 | [`CollapsibleSection`](../app_common/collapsible_section.py) | 替代应用自建 `QGroupBox`；内容放 `body` 或 `set_content_widget`；默认展开 |
 | L3 无标题布局容器 | `QWidget` + 布局 | 不为了边框再套一层折叠组，不给每个字段单独建组 |
 | L3 浮窗 | `QDialog`；已有模板/叠加窗口 | 模态与非模态按用户任务决定，复用已有保存/关闭流程 |
-| L4/L5 BirdStamp 画布停靠与对齐 | [OverlaySession](../SuperBirdStamp/birdstamp/gui/overlay_edit.py)、[画布手柄和参考线](../SuperBirdStamp/birdstamp/gui/overlay_drag_guides.py)，复用现有预览画布与 QPainter | 选中组合显示可拖动的「移动整排／整组」。拖近目标时在其上下左右各显示一个方向手柄，命中后高亮插入边并预览。整排吸附以两排外框为准，对齐线连接参照边并标注方向。手柄使用视口逻辑像素并收在可见区域内。手势临时状态归画布，松手一次提交。 |
+| L4/L5 BirdStamp 画布停靠与对齐 | [OverlaySession](../SuperBirdStamp/birdstamp/gui/overlay_edit.py)、[画布手柄和参考线](../SuperBirdStamp/birdstamp/gui/overlay_drag_guides.py)，复用现有预览画布与 QPainter | 选中组合显示可拖动的「移动整排／整组」。拖近目标时在其四边显示方向手柄，命中后高亮插入边并预览。拖动元素或整组可沿左右、上下的边和中线吸附。粉色参考线连接双方，双轴标签互相避让。手柄使用视口逻辑像素并收在可见区域内。松手一次提交组合位置与固定边。 |
 | L4 表单 | `QFormLayout` / `QGridLayout` | 同级字段共享标签/控件列。BirdStamp 的[选项表单](../SuperBirdStamp/birdstamp/gui/editor_workspace_style.py)将左侧字段标题右对齐并垂直居中。窄宽度换行或滚动，不裁掉编辑控件 |
 | L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox`，候选项由 BirdStamp 字样委托绘制 | 文字和徽章的“内容 → 字体”直接展开搜索。每行保留系统界面字体的名称，下方用候选字体显示字样。后台准备目录和可见行字样，列表负责滚动，名称与字样跟随 Qt 调色板。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
 | L4 导出选项行 | BirdStamp [`ExportChoiceRow`](../SuperBirdStamp/birdstamp/gui/editor_export_choices.py) 与 `QFormLayout` | GIF 缩放选项和视频的同组选项共用按内容换行的布局。浮层读取当前表单的首选宽度，长表单在底栏上方纵向滚动。 |

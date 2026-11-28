@@ -225,30 +225,37 @@ def test_new_row_anchors_its_full_span_and_keeps_drop_position(before, center, a
 
 
 @pytest.mark.parametrize('center, anchor', [(.15, 0), (.5, .5), (.85, 1)])
-def test_saved_row_keeps_its_alignment_across_photos_in_preview_and_export(tmp_path, center, anchor):
+@pytest.mark.parametrize('direction,axis', [('row', 0), ('down', 1)])
+def test_saved_group_keeps_its_alignment_across_photos_in_preview_and_export(tmp_path, center, anchor, direction, axis):
     path = tmp_path / '标记.png'
     with Image.new('RGBA', (20, 20), 'red') as marker:
         marker.save(path)
     key, asset = import_image(path)
     cap = dict(new_item('image'), asset_id=key, width=.02)
     name = dict(new_item('text', metadata=True), id='name', font_size=52, color='#00FF00')
-    doc = document(dict(overlays=[dict(cap, id='left'), name, dict(cap, id='right')],
-                        overlay_assets={key: asset}, overlay_layouts=[group('row', ['left', 'name', 'right'])]))
-    photos = [PhotoInfo(tmp_path / f'{bird}.png', raw_metadata={'XMP-superpicky:bird_species_cn': bird},
-                        metadata_is_snapshot=True, report_row_is_snapshot=True) for bird in ('白鹭', '黑脸琵鹭')]
+    if direction == 'down':
+        name['text_source'] = {'type': 'exif', 'key': 'XMP-dc:Description'}
+    doc = document(dict(overlays=[dict(cap, id='first'), name, dict(cap, id='last')], overlay_assets={key: asset},
+                        overlay_layouts=[group('group', ['first', 'name', 'last'], direction)]))
+    metadata = [{'XMP-superpicky:bird_species_cn': '白鹭', 'XMP-dc:Description': 'Ardea alba'},
+                {'XMP-superpicky:bird_species_cn': '黑脸琵鹭', 'XMP-dc:Description': 'Épervier d’Europe'}]
+    photos = [PhotoInfo(tmp_path / f'{i}.png', raw_metadata=raw, metadata_is_snapshot=True,
+                        report_row_is_snapshot=True) for i, raw in enumerate(metadata)]
     size = (1000, 600)
     scene = build_scene(doc, size, photo_info=photos[0])
     try:
-        l, _, r, _ = bounds(scene.layers)
-        dx = center*size[0] - (l+r)/2
-        moved = move_group(doc, 'row', scene, dx, 0)
-        fixed = l + dx + (r-l)*anchor
+        box = bounds(scene.layers)
+        start, end = box[axis], box[axis+2]
+        delta = [0., 0.]
+        delta[axis] = center*size[axis] - (start+end)/2
+        moved = move_group(doc, 'group', scene, *delta)
+        fixed = start + delta[axis] + (end-start)*anchor
     finally:
         scene.close()
-    template_path = tmp_path / '横排.json'
+    template_path = tmp_path / '模板.json'
     template.save_template_payload(template_path, moved)
     saved = template.load_template_payload(template_path)
-    widths = []
+    extents = []
     with Image.new('RGB', size) as source, Image.new('RGB', (500, 300)) as small:
         for info in photos:
             job = VideoFrameJob(info.path, dict(ratio='no_crop', overlay_override=saved),
@@ -259,11 +266,12 @@ def test_saved_row_keeps_its_alignment_across_photos_in_preview_and_export(tmp_p
                 for image in (exported, preview):
                     # 直接取成图两端实心红色标记的位置，与编辑时的固定点比较。
                     with image.getchannel('R') as red, red.point(lambda p: 255 if p >= 128 else 0) as mask:
-                        l, _, r, _ = mask.getbbox()
-                    assert l + (r-l)*anchor == pytest.approx(fixed * image.width/size[0], abs=1)
+                        box = mask.getbbox()
+                    start, end = box[axis], box[axis+2]
+                    assert start + (end-start)*anchor == pytest.approx(fixed * image.size[axis]/size[axis], abs=1)
                     if image is exported:
-                        widths.append(r-l)
-    assert widths[1] > widths[0]
+                        extents.append(end-start)
+    assert extents[1] > extents[0]
 
 
 @pytest.mark.parametrize('before', [True, False])

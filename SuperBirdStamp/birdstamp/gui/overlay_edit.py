@@ -262,17 +262,16 @@ class OverlaySession(QObject):
             self.guides = []
         else:
             offset, self.guides = drag_ui.align_drag(moving_box, frame, targets, boxes, whole,
-                                                    editor_options.OVERLAY_SNAP_DISTANCE, self.guides)
+                                                    editor_options.OVERLAY_SNAP_DISTANCE, self.guides, viewport=viewport)
             delta += offset
         dx = delta.x()*scene.size[0]/max(1., frame.width())
         dy = delta.y()*scene.size[1]/max(1., frame.height())
         preview = replace(original, center=(original.center[0]+dx, original.center[1]+dy))
         if whole:
-            row_anchor = None
-            if d['by_grip']:
-                row_anchor = next((g.moving_anchor/2 for g in self.guides
-                                   if g.axis == 0 and g.key and targets[g.key].direction == 'row'), None)
-            result = flow.move_group(doc, moving_id, scene, dx, dy, row_anchor=row_anchor)
+            # 沿一条原本就重合的线平移时，保留另一轴上手工指定的固定边。
+            fixed = {g.axis: g.moving_anchor/2 for g in self.guides if abs((dx, dy)[g.axis]) > 1e-6}
+            result = flow.move_group(doc, moving_id, scene, dx, dy, row_anchor=fixed.get(0),
+                                     vertical_anchor=fixed.get(1))
             layers = [replace(v, center=(v.center[0]+dx, v.center[1]+dy)) if v.item['id'] in d['members'] else v
                       for v in scene.layers]
             l, t, r, b = d['bounds']
@@ -388,8 +387,8 @@ class OverlaySession(QObject):
             painter.drawRect(outline)
             drag_ui.paint_grip(painter, grip, text)
         if self.drag:
-            for guide in self.guides:
-                drag_ui.paint_alignment(painter, guide, self.drag['moving_box'], viewport)
+            if self.guides:
+                drag_ui.paint_alignments(painter, self.guides, self.drag['moving_box'], viewport)
             dock, snap = self.drag['dock'], self.drag['snap']
             if dock:
                 drag_ui.paint_dock(painter, dock, snap.side if snap else None,
