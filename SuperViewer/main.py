@@ -571,12 +571,14 @@ class MainWindow(QMainWindow):
         # ── 面板 4：可扩展元信息 Tab ──
         self.image_info_tabs = ImageInfoTabWidget(self)
         self.image_info_tabs.setMinimumWidth(300)
+        from app_common.file_browser._metadata_commit import get_metadata_commit_bridge
         self.image_info_panel = ImageInfoTabPanel_ImageInfo(
             self._file_list.available_photo_tags,
             self._file_list.photo_tags_for_path,
             self._file_list.set_photo_tag_for_paths,
             self._rename_photo_from_info_panel,
             metadata_provider=self._file_list.cached_photo_metadata_for_path,
+            run_metadata_task=get_metadata_commit_bridge(self._file_list).execute,
             comment_save_callback=self._save_photo_comment_from_info_panel,
             location_save_callback=self._shooting_location.save_one,
             rarity_edit_callback=self._rarity_edit.show_for_path,

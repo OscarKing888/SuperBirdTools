@@ -123,3 +123,59 @@ def test_part_scores_refresh_in_place_and_clear_stale_values_without_losing_draf
     finally:
         panel.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("record, label", [
+    ({"SubIFD:SonyRawFileType": 3, "Sony:Quality": "1 0"}, "无损 L"),
+    ({"SubIFD:SonyRawFileType": 4, "Sony:Quality": "3 2"}, "无损 M"),
+    ({"Sony:RAWFileType": 2, "Sony:Quality": "2 0"}, "无损 S"),
+    ({"Sony:RAWFileType": 2, "Sony:Quality": 0}, "无损"),
+    ({"SubIFD:SonyRawFileType": 2, "Sony:Quality": "1 2"}, "有损"),
+    ({"SubIFD:SonyRawFileType": 6, "Sony:Quality": "5 0"}, "有损"),
+    ({"Sony:RAWFileType": 0}, "有损"),
+    ({"SubIFD:Compression": 32767}, "有损"),
+    ({"IFD0:Compression": 32767}, "有损"),
+    ({"SubIFD:SonyRawFileType": 0}, "未压缩"),
+    ({"Sony:RAWFileType": 1}, "未压缩"),
+    ({"IFD1:Compression": 1, "Sony:Quality": "3 0"}, "压缩未知"),
+])
+def test_sony_arw_compression_uses_raw_ifd_and_recording_quality(record, label):
+    from SuperViewer.superviewer.sony_arw_compression import compression_label
+    assert compression_label(record) == label
+
+
+def test_arw_badge_follows_selection_and_preserves_edits(tmp_path):
+    from concurrent.futures import Future
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    requests = []
+
+    def submit(_read, done, failed):
+        future = Future()
+        future.set_running_or_notify_cancel()
+        requests.append((done, failed))
+        return future
+
+    panel = ImageInfoTabPanel_ImageInfo(lambda: [], lambda _p: set(), lambda *_: None,
+                                       lambda path, _name: path, run_metadata_task=submit)
+    try:
+        for name in ("a.ARW", "b.arw", "c.NEF"):
+            (tmp_path / name).touch()
+        panel.on_photo_selected(str(tmp_path / "a.ARW"))
+        assert panel.basic_rows["格式"].text() == "RAW（ARW）"
+        panel.on_photo_selected(str(tmp_path / "b.arw"))
+        requests[0][0]("有损")
+        assert panel.compression_badge.isHidden()
+        panel.comment_edit.setPlainText("尚未保存")
+        requests[1][0]("无损 S")
+        assert not panel.compression_badge.isHidden()
+        assert panel.compression_badge.text() == "无损 S"
+        assert panel.comment_edit.toPlainText() == "尚未保存"
+        panel.on_photo_selected(str(tmp_path / "c.NEF"))
+        assert panel.basic_rows["格式"].text() == "NEF"
+        assert panel.compression_badge.isHidden()
+        assert len(requests) == 2
+    finally:
+        panel.close()
+        app.processEvents()

@@ -615,6 +615,8 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 `MetadataLoader._parse_rec` 携带等级与来源，支持重新打开目录。照片信息的 [`MetadataBadge`、`RarityBadge`、`ConservationBadge`](../superviewer/rarity_badge.py) 只读缓存，稀有度和保护等级均显示紧凑彩色徽章；初始化及主题更新保留徽章样式，不启动元数据读取。
 
+图片信息页的“格式”行使用同一圆角徽章显示 Sony ARW 压缩方式。选中 ARW 时，共享元数据工作池调用 [read_arw_compression](../superviewer/sony_arw_compression.py) 读取原图，按路径、大小和修改时间复用结果。RAW 类型决定有损、无损或未压缩，Sony 双值 Quality 的 RAW 档位决定 L/M/S。切图后忽略旧结果。
+
 [用户选项](../superviewer/super_viewer_user_options_dialog.py)与 BirdStamp 共用 [SettingsDialog / SettingsPage](../../app_common/settings_dialog.py)：公共对话框提供可拖动缩放的窗口、固定底部的确定/取消按钮，以及 `add_page(content, title, icon)` 页面注册接口；每页统一滚动、边距和左上对齐，表单按所需尺寸显示，放大不拉散控件，小窗口可滚动访问全部选项。底层 [SidebarTabWidget](../../app_common/sidebar_tabs.py) 负责顶部对齐的左侧 Tab、横排图标和文字，避免 macOS 原生竖向 Tab 的旋转错位（回归见 [test_settings_dialog.py](../../app_common/tests/test_settings_dialog.py)、[test_sidebar_tabs.py](../../app_common/tests/test_sidebar_tabs.py) 和[双应用布局测试](../../tests/test_shared_settings_dialog.py)）。浏览与性能、批量降噪、珍禽入册、两个徽章页和鸟清晰度统一通过公共页面接口接入；配置收集和保存仍由应用负责，无新增 CLI 参数。
 
 `MetadataBadgesForm` 共享名称、背景/文字颜色、即时预览与恢复默认，提供“稀有度徽章”和“保护等级徽章”两页。每行“显示文本”支持直接输入，也提供明确的“编辑”按钮：`_edit_text()` 打开 Qt 输入对话框，支持最多 32 个字符（如“传奇”改为“SSR”），应用后更新表单与预览，留空恢复该等级默认文本；弹窗取消保留原草稿。设置页底部“确定”才通过共享 `superviewer_user_options` 保存到 `SuperViewerUser.cfg`，设置页取消不写入；保存后当前信息面板局部刷新并保留备注草稿。扩展映射只需向共享注册表添加定义；打包沿用现有 `collect_submodules("app_common")`。回归见 `app_common/tests/test_metadata_badges.py`、`test_rarity_badge.py`、`test_badge_text_editor.py` 和 BirdStamp `test_overlay_badge.py`。

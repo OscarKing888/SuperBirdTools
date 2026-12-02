@@ -27,7 +27,8 @@ from app_common.file_browser._browser_core import (
 from app_common.bird_pinyin import bird_name, stored_pinyin
 from app_common.shooting_location import shooting_location
 from app_common.bird_rarity import rarity_metadata, IUCN_LABELS
-from .rarity_badge import RarityBadge, ConservationBadge, MetadataBadge
+from .rarity_badge import RarityBadge, ConservationBadge, MetadataBadge, InfoBadge
+from .sony_arw_compression import read_arw_compression
 from app_common.bird_sharpness_fields import bird_sharpness_from_meta
 from app_common.log import get_logger
 from app_common.perf_probe import perf_log
@@ -269,7 +270,10 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         pinyin_update_callback: Callable[[str], None] | None = None,
         location_save_callback: Callable[[str, str], bool] | None = None,
         rarity_edit_callback: Callable | None = None,
+        run_metadata_task: Callable | None = None,
     ) -> None:
+        self._run_metadata_task = run_metadata_task
+        self._compression_future = None
         self._rarity_edit_callback = rarity_edit_callback
         self._location_save_callback = location_save_callback
         self._current_location = ""
@@ -497,6 +501,7 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         basic_t0 = _time.perf_counter()
         info = self._load_basic_info(path if has_file else "", metadata=metadata)
         self._set_basic_info(info)
+        self._refresh_compression(path if has_file else "")
         self.individual_birds.set_metadata(path if has_file else "", metadata)
         basic_ms = (_time.perf_counter() - basic_t0) * 1000.0
         perf_log(
@@ -512,6 +517,29 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
             (_time.perf_counter() - t0) * 1000.0,
         )
         return info
+
+    def _refresh_compression(self, path: str) -> None:
+        if self._compression_future is not None:
+            self._compression_future.cancel()
+            self._compression_future = None
+        self.compression_badge.hide()
+        if Path(path).suffix.lower() != ".arw" or not self._run_metadata_task:
+            return
+
+        def show(label):
+            if self._compression_future is not future or path != self.current_photo_path():
+                return
+            self._compression_future = None
+            background = {
+                "无损 L": "#146044", "无损 M": "#176270", "无损 S": "#324F87",
+                "无损": "#24674C", "有损": "#89501F", "未压缩": "#57477C",
+            }.get(label, "#555D66")
+            self.compression_badge.set_badge(label, background, "#FFFFFF")
+            self.compression_badge.show()
+
+        future = self._run_metadata_task(lambda: read_arw_compression(path), show,
+                                         lambda _exc: show("压缩未知"))
+        self._compression_future = future
 
     def refresh_photo_tags(self) -> None:
         """Apply asynchronous tag results without resetting editable drafts."""
@@ -584,6 +612,13 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
             self.rarity_edit_button.setToolTip("一键选择稀有度档位，或输入 0–100 分")
             self.rarity_edit_button.clicked.connect(self._edit_rarity)
             row.addWidget(self.rarity_edit_button)
+        elif label_text == "格式":
+            row.addWidget(value)
+            self.compression_badge = InfoBadge(self)
+            self.compression_badge.setAccessibleName("RAW 压缩级别")
+            self.compression_badge.hide()
+            row.addWidget(self.compression_badge)
+            row.addStretch(1)
         elif badge_class:
             row.addWidget(value)
             row.addStretch(1)
@@ -875,7 +910,7 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
             "评分": _rating_text(metadata.get("rating")),
             "尺寸": f"{width} × {height}" if width and height else "-",
             "文件大小": _format_file_size(stat.st_size if stat is not None else None),
-            "格式": (p.suffix[1:] or "-").upper(),
+            "格式": "RAW（ARW）" if p.suffix.lower() == ".arw" else (p.suffix[1:] or "-").upper(),
             "拍摄时间": _metadata_capture_time_text(metadata) or "-",
             "快门": _metadata_shutter_text(metadata) or "-",
             "光圈": _metadata_aperture_text(metadata) or "-",

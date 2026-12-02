@@ -25,17 +25,28 @@ def rarity_badge_tooltip(score):
             f"GBIF 稀有度：{score:g}/100，越高越稀有。\n档位分界：8、25、50、75；与 IUCN 保护等级独立。")
 
 
-class MetadataBadge(QLabel):
-    def __init__(self, parent=None, *, kind="rarity"):
+class InfoBadge(QLabel):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.kind = kind
-        self._value = None
         self.setTextFormat(getattr(Qt, "TextFormat", Qt).PlainText)
         self.setWordWrap(False)
         self.setMinimumWidth(60)
         self.setAlignment(getattr(Qt, "AlignmentFlag", Qt).AlignCenter)
         policy = getattr(QSizePolicy, "Policy", QSizePolicy)
         self.setSizePolicy(policy.Maximum, policy.Preferred)
+
+    def set_badge(self, text, background, foreground):
+        self.setText(text)
+        self.setStyleSheet(f"QLabel {{ background-color: {background}; "
+                           f"color: {foreground}; border-radius: 6px; "
+                           "padding: 3px 9px; font-size: 13px; font-weight: 600; }")
+
+
+class MetadataBadge(InfoBadge):
+    def __init__(self, parent=None, *, kind="rarity"):
+        super().__init__(parent)
+        self.kind = kind
+        self._value = None
         self.refresh_style()
 
     def set_value(self, value):
@@ -47,10 +58,7 @@ class MetadataBadge(QLabel):
     def refresh_style(self, options=None, *, level=None):
         text, background, foreground = metadata_badge_style(
             self.kind, self._value, get_runtime_user_options() if options is None else options, level=level)
-        self.setText(text)
-        self.setStyleSheet(f"QLabel {{ background-color: {background}; "
-                           f"color: {foreground}; border-radius: 6px; "
-                           "padding: 3px 9px; font-size: 13px; font-weight: 600; }")
+        self.set_badge(text, background, foreground)
 
 
 class RarityBadge(MetadataBadge):
