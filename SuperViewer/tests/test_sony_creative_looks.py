@@ -239,3 +239,13 @@ def test_acr_reads_xmp_curves_blend_crop_and_capture(tmp_path):
     ET.ElementTree(root).write(xmp,encoding="utf-8")
     with pytest.raises(ValueError, match="另一张原片"):
         adobe.read_cache(raw)
+
+
+def test_shadow_check_catches_local_color_corruption_below_global_tolerance():
+    reference = np.full((90, 120, 3), 120, np.uint16)
+    actual = reference.copy()
+    actual[24:31, 44:51, 2] = 14500
+    assert np.abs(actual.astype(float)-reference).mean()/16383 < .05
+    assert worker._shadow_mismatch(reference, actual)
+    reference[24:31, 44:51, 2] = 14500
+    assert not worker._shadow_mismatch(reference, actual)

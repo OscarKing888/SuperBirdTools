@@ -65,6 +65,18 @@ def _denoise_linear(linear):
     return linear
 
 
+def _shadow_mismatch(reference, actual):
+    import cv2
+    # 空间锐化可以影响边缘；只在周围同样暗的平坦区域核对独立、逐点的外观表结果。
+    peak = reference.max(axis=2)
+    dark = cv2.dilate(peak, np.ones((3, 3), np.uint8)) < 1150
+    outlier = dark & (actual.max(axis=2) > 3300) & (actual.max(axis=2) > peak.astype(np.int32)+2500)
+    if not np.any(outlier):
+        return False
+    density = cv2.boxFilter(outlier.astype(np.float32), -1, (7, 7), borderType=cv2.BORDER_CONSTANT)
+    return float(density.max()) >= .20
+
+
 def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
     import sony_arw_decoder as sony
     import sony_render
@@ -96,19 +108,35 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
             super().__init__(name, tables, **options)
 
         def render(self, linear, **options):
+            # ITP/DRO 正码值最大为 32766。镜头边缘双线性外插偶尔把负值存成
+            # uint16 的 65535/65534；在送入显示域模型和外观表之前恢复物理黑位。
+            signed = linear.view(np.int16)
+            np.maximum(signed, 0, out=signed)
+            step = 16
+            samples = np.ascontiguousarray(linear[::step, ::step])
+            reference = super().render(samples, pointwise=True, strip=0, output_bits=14)
             if denoise:
                 linear = _denoise_linear(linear)
-            return super().render(linear, **options)
+            image = super().render(linear, **options)
+            if _shadow_mismatch(reference, image[::step, ::step]):
+                # 复用同一套 Sony 表重算颜色和空间阶段，再次核对通过才可导出。
+                self._use_rust = False
+                image = super().render(linear, **options)
+                if _shadow_mismatch(reference, image[::step, ::step]):
+                    raise ValueError("深阴影出现与 RAW 外观表不符的颜色，无法生成可靠成片")
+            return image
 
     # 上游 0.1.0 通过模块符号构造 Look。此工作进程独占解码器，退出前复位。
     sony_render.Look = CameraLook
     develop_settings.effective_settings = settings_for_look
     try:
-        image = sony.decode(str(raw), look=look, output="srgb", output_bits=16, raw=mosaic, nr=False, rust=True, metal=False)
+        image = sony.decode(str(raw), look=look, output="srgb", output_bits=14, raw=mosaic, nr=False, rust=True, metal=False)
     finally:
         develop_settings.effective_settings = original_settings
         sony_render.Look = original
-    return orient_pixels(image, info["orientation"])
+    # 先在有符号域饱和再扩展至 16 位，负的黑位修正不能在左移时回绕成亮色。
+    codes = np.clip(image.view(np.int16), 0, 16383).astype(np.uint16)
+    return orient_pixels(np.left_shift(codes, 2, out=codes), info["orientation"])
 
 
 def fingerprint(paths):
