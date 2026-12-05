@@ -23,9 +23,12 @@ def render_for_viewer(snapshot,**kwargs):
 
 
 class PhotoEditPreviewBridge(QObject):
-    def __init__(self,owner,controller,ab,panels):
+    def __init__(self,owner,controller,ab,camera_panel,color_panel):
         super().__init__(owner)
-        self.controller,self.ab,self.panels = controller,ab,panels
+        self.controller,self.ab,self.panels = controller,ab,(camera_panel,color_panel)
+        self.sony_section = camera_panel.sony_looks
+        self.sony_section.applied.connect(self._show_sony_look)
+        self._sony_looks = {}
         self._requests = {}
         self._descriptions = {}
         self._previews = (ab.a_panel.preview,ab.b_panel.preview)
@@ -36,13 +39,38 @@ class PhotoEditPreviewBridge(QObject):
         controller.state_changed.connect(self._state_changed)
         controller.render_ready.connect(self._ready)
         controller.render_failed.connect(self._failed)
-        for panel in panels:
+        for panel in self.panels:
             panel.editing_started.connect(self.activate_editing)
+            panel.undo_button.clicked.connect(self._resume_recipe_history)
+            panel.redo_button.clicked.connect(self._resume_recipe_history)
+
+    def _resume_recipe_history(self):
+        preview = self.ab.active_panel()
+        if preview in self._sony_looks:
+            self.activate_editing(preview.source_identity_path())
+        else:
+            self.sony_section.cancel_pending_preview()
 
     def activate_editing(self,source):
         preview = self.ab.active_panel()
         if source_key(source)==source_key(preview.source_identity_path()):
+            if self._sony_looks.pop(preview, None) is not None:
+                preview.refresh_edited_preview()
+            self.sony_section.cancel_pending_preview()
             # 用户执行编辑动作后必须看到结果，即使上一次停留在“调整前”。
+            preview.set_edit_before(False)
+            preview.set_preview_source_mode("edited")
+
+    def _show_sony_look(self, source, label, image):
+        preview = self.ab.active_panel()
+        if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
+            return
+        self.controller.cancel_render(preview)
+        self._requests.pop(preview, None)
+        self._sony_looks[preview] = (source_key(source), label, image)
+        if preview.preview_source_mode() == "edited" and not preview.edit_before():
+            preview.refresh_edited_preview()
+        else:
             preview.set_edit_before(False)
             preview.set_preview_source_mode("edited")
 
@@ -52,17 +80,24 @@ class PhotoEditPreviewBridge(QObject):
         name = self.ab.active_viewport().name if self.ab.enabled.isChecked() else ""
         for panel in self.panels:
             panel.set_target_name(name)
+        self.sony_section.set_target(source, name)
         # Hidden tabs do not cause XMP reads; edited viewports can load independently.
         self.controller.current_source = source if source and not is_video(source) else ""
 
     def set_suspended(self,value):
         self._suspended = bool(value)
+        self.sony_section.set_suspended(value)
         self.controller.set_suspended(value)
         if value:
             self._requests.clear()
             self._descriptions.clear()
 
     def _source_changed(self,preview):
+        if preview is self.ab.active_panel():
+            self.sony_section.cancel_pending_preview()
+        look = self._sony_looks.get(preview)
+        if look is not None and look[0] != source_key(preview.source_identity_path()):
+            del self._sony_looks[preview]
         if (preview.preview_source_mode()!="edited" or preview.edit_before()
                 or not preview.source_identity_path() or is_video(preview.source_identity_path())):
             self.controller.cancel_render(preview)
@@ -80,7 +115,7 @@ class PhotoEditPreviewBridge(QObject):
         if self._suspended:
             return
         for preview in self._previews:
-            if (preview.preview_source_mode()=="edited" and not preview.edit_before()
+            if (preview not in self._sony_looks and preview.preview_source_mode()=="edited" and not preview.edit_before()
                     and source_key(preview.source_identity_path())==source_key(source)):
                 description = self._description(preview)
                 if description!=self._descriptions.get(preview):
@@ -89,6 +124,10 @@ class PhotoEditPreviewBridge(QObject):
 
     def _request(self,preview,token,path):
         if self._suspended or is_video(path) or preview.preview_source_mode()!="edited" or preview.edit_before():
+            return
+        look = self._sony_looks.get(preview)
+        if look is not None and look[0] == source_key(path):
+            preview.apply_edited_preview(token, path, look[2], full=True, label=f"索尼外观 {look[1]}")
             return
         # 画布始终接收原尺寸像素；去抖、取消和串行后台渲染由控制器负责。
         request_id = self.controller.request_render(path,preview,full=True)

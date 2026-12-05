@@ -661,13 +661,14 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ## 索尼 RAW 创意外观
 
-Camera RAW 页的「索尼创意外观…」打开 [SonyLookDialog](../superviewer/sony_look_dialog.py)。
-选 ARW 时，从该文件读取可用外观并标记拍摄设置。选 PNG、TIFF 或 DNG 时，窗口保留这张成片，
-另选同一曝光的 ARW 配对。切换预览的普通导航路径不会加载索尼解码器。
-显影与导出通过 [独立工作进程](../superviewer/sony_look_worker.py) 执行。预览图和导出的
-16 位 PNG/TIFF 或 8 位 JPEG 取自同一份全分辨率结果，输出配套同名 XMP 并记录外观。
+Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 提供外观与像素来源选择、应用和导出。
+[后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。
+PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目录都可在分组内编辑。导出按钮支持先应用或直接显影保存，
+复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。
+[PhotoEditPreviewBridge](../superviewer/photo_edit_preview.py) 让 A/B 两侧独立保留所应用的外观和调整前对照。
+切图和长按导航丢弃过期响应。折叠保留任务，关闭窗口时协作取消正在发布的导出。
 
-- RAW 直接显影使用原片的索尼外观表、光源混合权重与拍摄参数，关闭解码器自带的 RawNR 和 Marble 色噪处理，保留清晰度。切换外观时采用目标外观的默认褪色和清晰度。内置降噪在外观之前对线性 RGB
+- [RAW 直接显影](../superviewer/sony_look_worker.py)使用原片的索尼外观表、光源混合权重与拍摄参数，关闭解码器自带的 RawNR 和 Marble 色噪处理，保留清晰度。切换外观时采用目标外观的默认褪色和清晰度。内置降噪在外观之前对线性 RGB
   使用项目的 NAFNet，再把局部噪声修正传回线性像素。以同一外观表独立核对深阴影；局部异常先用 NumPy 颜色路径重算，复核通过才发布。
 - [外部成片](../superviewer/sony_look_transfer.py)在原始画幅上与同一曝光配对，从配对图像估计
   三维颜色映射，逐像素应用到外部图像。仅接受画面对齐，且全图和独立留出区域相对同张 RAW

@@ -64,7 +64,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         self.preview_note.setWordWrap(True)
         body.addWidget(self.preview_note)
         self.create_editor(body)
-        scroll.setWidget(self.content)
+        scroll.setWidget(self.scroll_page())
         layout.addWidget(scroll,1)
         actions = QHBoxLayout()
         self.undo_button = QPushButton("撤销",self)
@@ -91,6 +91,9 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         menu.addAction("清理编辑预览缓存",self.controller.clear_cache)
         self.more.setMenu(menu)
         layout.addWidget(self.more)
+
+    def scroll_page(self):
+        return self.content
 
     def create_editor(self,body):
         raise NotImplementedError

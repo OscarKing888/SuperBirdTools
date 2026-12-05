@@ -626,7 +626,7 @@ class MainWindow(QMainWindow):
         self.image_info_tabs.add_info_panel(self.camera_raw_panel)
         self.image_info_tabs.add_info_panel(self.color_adjust_panel)
         self._photo_edit_preview = PhotoEditPreviewBridge(self,self._photo_edit,self.ab_preview,
-                                                        (self.camera_raw_panel,self.color_adjust_panel))
+                                                        self.camera_raw_panel,self.color_adjust_panel)
         self._file_list.playback_state_changed.connect(self._photo_edit_preview.set_suspended)
         self._file_list.photo_tags_cache_updated.connect(self._on_photo_tags_cache_updated)
         self._file_list.photo_selection_changed.connect(self.tags_info_panel.schedule_refresh)

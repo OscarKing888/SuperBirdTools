@@ -84,28 +84,6 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert doc.find(".//{*}ImageWidth").text == "200"
 
 
-def test_dialog_invalidates_preview_on_source_change(tmp_path):
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtGui import QPixmap
-    from SuperViewer.superviewer.sony_look_dialog import SonyLookDialog
-    app = QApplication.instance() or QApplication([])
-    dialog = SonyLookDialog(tmp_path/"外部.png")
-    dialog.show()
-    app.processEvents()
-    assert dialog.external_pick.isVisible() and not dialog.save_button.isEnabled()
-    dialog.raw = tmp_path/"原片.ARW"
-    dialog.look.addItem("FL", "FL")
-    dialog._preview = QPixmap(32, 32)
-    dialog._result = True
-    dialog._controls()
-    assert dialog.save_button.isEnabled()
-    dialog.mode.setCurrentIndex(dialog.mode.findData("raw"))
-    assert not dialog.external_pick.isVisible() and not dialog.save_button.isEnabled()
-    assert dialog.preview_button.isEnabled()
-    dialog.reject()
-    assert not dialog.folder.exists()
-
-
 def test_capture_identity_uses_timestamp_even_with_identical_composition(monkeypatch):
     import app_common.exif_io as exif
     from app_common.exif_io import exiftool_runner

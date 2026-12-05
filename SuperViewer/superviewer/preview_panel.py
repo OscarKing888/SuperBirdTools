@@ -720,7 +720,7 @@ class PreviewPanel(QWidget):
             camera_crop = None
         return self.apply_edited_preview(token, path, qimg, full=True, camera_crop=camera_crop)
 
-    def apply_edited_preview(self, token, path, qimg, *, full=False, camera_crop=None):
+    def apply_edited_preview(self, token, path, qimg, *, full=False, camera_crop=None, label="编辑效果"):
         """Accept owned editing results using the same source/generation guard."""
         if (self._shutdown_requested or self._navigation_playback_active or self._fast_preview_only
                 or self._preview_source_mode != "edited" or token != self._preview_request_token
@@ -735,7 +735,7 @@ class PreviewPanel(QWidget):
         else:
             self._apply_individual_numbers()
             self._canvas.set_source_pixmap(pix,preserve_view=True,preserve_scale=True)
-        self._preview_note = ("调整前 · 原图" if self._edit_before else "编辑效果")+ (" · 完整分辨率" if full else " · 交互预览")
+        self._preview_note = ("调整前 · 原图" if self._edit_before else label)+ (" · 完整分辨率" if full else " · 交互预览")
         self._set_preview_status_text(pix.width(),pix.height())
         self._full_preview_loaded = bool(full)
         if full:

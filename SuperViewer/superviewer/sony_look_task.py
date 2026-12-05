@@ -1,0 +1,122 @@
+"""在后台读取 Sony 外观、生成主画布图像，并发布预览所用的同一份成片。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+
+try:
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QImage
+except ImportError:
+    from PyQt5.QtCore import QUrl
+    from PyQt5.QtGui import QImage
+
+from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
+from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
+from app_common.image_processing_types import check_cancelled
+
+EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
+
+
+def _run(action, folder, args, cancelled):
+    check_cancelled(cancelled)
+    prefix = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        prefix.append(str(Path(__file__).resolve().parents[1] / "entry.py"))
+    error = folder / "error.txt"
+    error.unlink(missing_ok=True)
+    marker = folder / "cancel"
+    marker.unlink(missing_ok=True)
+    command = [*prefix, "--sony-look", action, "--folder", str(folder), *map(str, args)]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, **hidden_subprocess_kwargs()) as process:
+        while process.poll() is None:
+            if cancelled():
+                if action == "export":
+                    # 发布图像与 XMP 的过程中只协作取消，交由原子发布流程清理。
+                    marker.touch(exist_ok=True)
+                else:
+                    process.kill()
+            try:
+                process.wait(timeout=.1)
+            except subprocess.TimeoutExpired:
+                continue
+        if process.returncode:
+            check_cancelled(cancelled)
+            message = error.read_text(encoding="utf-8") if error.is_file() else f"显影进程退出（{process.returncode}）"
+            raise ValueError(message)
+
+
+def _sibling(photo, suffixes):
+    for suffix in suffixes:
+        for extension in (suffix.upper(), suffix):
+            path = photo.with_suffix(extension)
+            if path.is_file():
+                return path
+    return None
+
+
+def input_path(value, photo):
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        text = text[1:-1]
+    if text.lower().startswith("file:"):
+        url = QUrl(text)
+        if url.isLocalFile():
+            text = url.toLocalFile()
+    path = Path(text).expanduser()
+    return path if path.is_absolute() else photo.parent / path
+
+
+def read_choices(photo, raw_hint, folder, cancelled):
+    if photo.suffix.lower() == ".arw":
+        raw, external = photo, _sibling(photo, EXTERNAL_SUFFIXES)
+    else:
+        raw = input_path(raw_hint, photo) if raw_hint else _sibling(photo, (".arw",))
+        external = photo
+    if raw is None or raw.suffix.lower() != ".arw" or not raw.is_file():
+        hint = "未找到指定的 ARW 原片。" if raw_hint else "未找到同名 ARW。"
+        return {"raw": None, "external": external, "looks": {}, "hint": hint}
+    _run("catalogue", folder, ["--raw", raw], cancelled)
+    info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
+    return dict(info, raw=raw, external=external)
+
+
+def render_look(raw, look, mode, external, folder, cancelled):
+    args = ["--raw", raw, "--look", look, "--mode", mode]
+    if mode == "external":
+        args.extend(["--external", external])
+    _run("render", folder, args, cancelled)
+    check_cancelled(cancelled)
+    record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    pixels = np.load(folder / "pixels.npy", mmap_mode="r", allow_pickle=False)
+    h, w, channels = pixels.shape
+    if channels != 3 or pixels.dtype != np.uint16 or (w, h) != (record["width"], record["height"]):
+        raise ValueError("外观预览与显影尺寸不符")
+    # 直接写入 Qt 自有的完整尺寸缓冲区，画布缩放到 100% 时仍来自导出母片。
+    image = QImage(w, h, getattr(QImage, "Format", QImage).Format_RGB32)
+    if image.isNull():
+        raise MemoryError("内存不足，无法生成全分辨率外观预览")
+    data = image.bits()
+    data.setsize(h * image.bytesPerLine())
+    bgra = np.frombuffer(data, np.uint8).reshape(h, w, 4)
+    for y in range(0, h, 256):
+        check_cancelled(cancelled)
+        band = slice(y, y + 256)
+        np.right_shift(pixels[band, :, ::-1], 8, out=bgra[band, :, :3], casting="unsafe")
+        bgra[band, :, 3] = 255
+    return image, record["detail"]
+
+
+def export_look(raw, label, mode, fmt, directory, folder, cancelled):
+    options = ImageOutputOptions(output_mode="fixed" if directory else "source_dir",
+                                 output_directory=str(input_path(directory, raw)) if directory else "",
+                                 format=fmt)
+    suffix = label if mode == "raw" else f"{label}_{mode}"
+    destination, = allocate_outputs([raw], options, suffix=suffix)
+    _run("export", folder, ["--destination", destination], cancelled)
+    return Path(destination)
