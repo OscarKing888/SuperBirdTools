@@ -39,3 +39,9 @@ The following components remain subject to their own upstream licenses and notic
 - The inference architecture in `image_denoise/architecture.py` is adapted from the official [NAFNet](https://github.com/megvii-research/NAFNet) implementation; it retains the upstream MIT notice and the applicable BasicSR Apache 2.0 notice.
 - The pinned NAFNet-SIDD width64 weights are downloaded separately and are not committed to Git. Their revision, SHA-256 and source are recorded in `image_denoise/models.py`.
 - See [the denoising provenance notice](image_denoise/NOTICE.txt) and [upstream license texts](image_denoise/THIRD_PARTY_LICENSE.txt). Both notices are included with packaged SuperViewer resources.
+
+## Sony ARW Creative Look decoder
+
+SuperViewer uses [sony-arw-decoder v0.1.0](https://github.com/751K/sony-arw-decoder/releases/tag/v0.1.0)
+under the MIT license. The platform wheel's distribution metadata, including its LICENSE, is collected
+with the decoder. Creative Look parameters are read from the selected photographer's ARW.

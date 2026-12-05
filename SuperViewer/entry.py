@@ -17,6 +17,9 @@ def _bootstrap_repo_root() -> Path:
 
 def main() -> None:
     _bootstrap_repo_root()
+    if len(sys.argv) > 1 and sys.argv[1] == "--sony-look":
+        from superviewer.sony_look_worker import main as sony_look
+        raise SystemExit(sony_look(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--check-exiftool":
         from functools import partial
         from exiftool_diagnostics import main as check_exiftool, check_viewer_export

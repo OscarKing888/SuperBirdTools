@@ -21,3 +21,7 @@ ultralytics>=8.3,<9.0
 torchvision>=0.25,<0.26
 opencv-python>=4.6,<5.0
 lap>=0.5.12
+
+# Sony still-photo Creative Look tables and native CPU decoder (MIT).
+sony-arw-decoder @ https://github.com/751K/sony-arw-decoder/releases/download/v0.1.0/sony_arw_decoder-0.1.0-py3-none-macosx_13_0_arm64.whl#sha256=ae4703504feaa43e90fb6258a70c019936c00dc1957b4cbcc8c2a1136acc0f09 ; sys_platform == "darwin" and platform_machine == "arm64"
+sony-arw-decoder @ https://github.com/751K/sony-arw-decoder/releases/download/v0.1.0/sony_arw_decoder-0.1.0-py3-none-win_amd64.whl#sha256=d4748ffe5c2f3a5ca6a14b2a9aa8c00b3df5d9f37b03465d29e2d8af50d1b77c ; sys_platform == "win32" and platform_machine == "AMD64"

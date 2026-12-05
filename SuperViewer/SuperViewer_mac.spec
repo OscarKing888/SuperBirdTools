@@ -84,7 +84,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=edit_imports + collect_submodules("app_common")
     + collect_submodules("superviewer") + video_hiddenimports + denoise_hiddenimports + bird_hiddenimports,
-    hookspath=[],
+    hookspath=[str(REPO_ROOT / "build_tools" / "viewer_hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=["IPython", "notebook", "nbformat", "matplotlib", "tkinter", "__main__"],
@@ -125,6 +125,6 @@ app = BUNDLE(
         "CFBundleShortVersionString": APP_INFO.bundle_version,
         "CFBundleVersion": APP_INFO.build_number,
         "CFBundleDisplayName": APP_INFO.product_name,
-        "NSAppleEventsUsageDescription": "将拖放的照片及 XMP 交给 Finder 移动或复制，并由系统处理文件冲突。",
+        "NSAppleEventsUsageDescription": "将拖放的照片及 XMP 交给 Finder，并在选择 Adobe 降噪时让 Photoshop 显影照片副本。",
     },
 )

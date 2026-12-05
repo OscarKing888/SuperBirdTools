@@ -659,6 +659,22 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 [SuperViewerUserOptionsDialog](../superviewer/super_viewer_user_options_dialog.py) 使用共享 [CollapsibleSection](../../app_common/collapsible_section.py)：浏览与性能拆成加载与缓存/浏览行为/诊断，降噪拆成输出文件/降噪处理，归档与两类徽章复用原表单；鸟清晰度分为并行处理、清晰度参数和可收起说明。并行处理的原生 `QSpinBox` 提供「同时检测照片数」，范围 0–64，0 显示当前自动值；旁注说明内存影响、下次新检测生效，有有效环境变量时显示覆盖提示。`option_groups` 保存视图容器，`selected_options()` 在确认时统一保存控件草稿，包括独立的 `bird_sharpness_workers` 执行设置；取消不写配置。共享外部应用设置也采用同一分组。主浏览器、导航与视口保持原有职责。组件可独立使用，Qt5/Qt6 导入与枚举回退保留；样式由组件负责，设计先查根 [UI 规范](../../docs/ui-style.md) 与 [skill](../../.agents/skills/superbird-ui-design/SKILL.md)。
 
 
+## 索尼 RAW 创意外观
+
+Camera RAW 页的「索尼创意外观…」打开 [SonyLookDialog](../superviewer/sony_look_dialog.py)。
+选 ARW 时，从该文件读取可用外观并标记拍摄设置。选 PNG、TIFF 或 DNG 时，窗口保留这张成片，
+另选同一曝光的 ARW 配对。切换预览的普通导航路径不会加载索尼解码器。
+显影与导出通过 [独立工作进程](../superviewer/sony_look_worker.py) 执行。预览图和导出的
+16 位 PNG/TIFF 或 8 位 JPEG 取自同一份全分辨率结果，输出配套同名 XMP 并记录外观。
+
+- RAW 直接显影使用原片的索尼外观表、光源混合权重与拍摄参数。内置降噪在外观之前对线性 RGB
+  使用项目的 NAFNet，再把局部噪声修正传回线性像素。
+- [外部成片](../superviewer/sony_look_transfer.py)在原始画幅上与同一曝光配对，从配对图像估计
+  三维颜色映射，逐像素应用到外部图像。仅接受画面对齐，且全图和独立留出区域相对同张 RAW
+  目标显影的 32×32 块平均 RGB 误差均不超过满量程 5% 的结果。
+- [Adobe 降噪](../superviewer/sony_look_adobe.py)需要本机 Photoshop 和 Camera Raw。临时复制
+  原片与同名 XMP、配套 ACR，分别显影降噪和对照图；仅在像素验证通过后使用 Adobe 成片。
+
 ## Camera RAW 与调色
 
 两个 `ImageInfoTabPanel` 子类位于 `image_info_tab_camera_raw.py`、`image_info_tab_color_adjust.py`，

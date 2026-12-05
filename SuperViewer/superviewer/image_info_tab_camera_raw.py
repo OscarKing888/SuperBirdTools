@@ -1,10 +1,10 @@
 """Camera RAW: seven groups, with pixel work delegated to the shared controller."""
 try:
     from PyQt6.QtCore import QSignalBlocker
-    from PyQt6.QtWidgets import QCheckBox
+    from PyQt6.QtWidgets import QCheckBox, QPushButton
 except ImportError:
     from PyQt5.QtCore import QSignalBlocker
-    from PyQt5.QtWidgets import QCheckBox
+    from PyQt5.QtWidgets import QCheckBox, QPushButton
 
 from app_common.photo_edit.catalog import camera_defaults
 from .image_info_tab_photo_edit import ImageInfoTabPanel_PhotoEdit
@@ -13,6 +13,24 @@ from .photo_edit_forms import CameraRawForm
 
 class ImageInfoTabPanel_CameraRaw(ImageInfoTabPanel_PhotoEdit):
     tab_title = "Camera RAW"
+
+    def create_ui(self):
+        super().create_ui()
+        self.sony_button = QPushButton("索尼创意外观…", self)
+        self.sony_button.clicked.connect(self._open_sony_looks)
+        self.layout().insertWidget(self.layout().indexOf(self.target) + 1, self.sony_button)
+
+    def _update_state(self):
+        from pathlib import Path
+        from .sony_look_dialog import EXTERNAL_SUFFIXES
+        super()._update_state()
+        self.sony_button.setVisible(Path(self.current_photo_path()).suffix.lower() in EXTERNAL_SUFFIXES | {".arw"})
+
+    def _open_sony_looks(self):
+        from .sony_look_dialog import SonyLookDialog
+        dialog = SonyLookDialog(self.current_photo_path(), self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def create_editor(self,body):
         self.enabled = QCheckBox("启用 Camera RAW 调整",self)

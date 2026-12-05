@@ -118,7 +118,7 @@ superviewer_a = Analysis(
     datas=superviewer_datas,
     hiddenimports=edit_imports + collect_submodules("app_common")
     + collect_submodules("superviewer") + video_hiddenimports + denoise_hiddenimports + bird_hiddenimports,
-    hookspath=[],
+    hookspath=[str(REPO_ROOT / "build_tools" / "viewer_hooks")],
     hooksconfig={},
     runtime_hooks=[str(REPO_ROOT / "build_tools" / "pyinstaller_bootstrap" / "sitecustomize.py")],
     # platform falls back to local APIs when its optional WMI backend is absent.
