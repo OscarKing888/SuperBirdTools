@@ -164,7 +164,8 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
             samples = np.ascontiguousarray(linear[::step, ::step])
             reference = super().render(samples, pointwise=True, strip=0, output_bits=14)
             if denoise:
-                signature = [stage_inputs, use_metal]
+                # FP32 计算图与旧内核有微小舍入差异，持久缓存按降噪实现版本隔离。
+                signature = ["nafnet-fp32-v2", stage_inputs, use_metal]
                 linear = _cached_stage(stage_cache, "nafnet", signature, partial(_denoise_linear, linear))
             # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
             options["reuse_input"] = False

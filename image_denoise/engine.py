@@ -13,10 +13,13 @@ import threading
 
 import numpy as np
 
+from .mps_graph import MPSGraphRunner, library_path
 from .types import check_cancelled
 
 _LOG = logging.getLogger(__name__)
 _TILE_SIZES = (512, 256, 128)
+_TILE_OVERLAP = 128
+_MIN_GRAPH_TILES = 16
 
 
 class _DeviceUnavailable(RuntimeError):
@@ -85,6 +88,8 @@ class DenoiseEngine:
         self._state = threading.Condition(threading.RLock())
         self._load_lock = threading.Lock()
         self._gpu_lock = threading.Lock()
+        self._mps_graph = None
+        self._graph_disabled = False
         self._active = 0
         self._closed = False
 
@@ -203,6 +208,8 @@ class DenoiseEngine:
             with self._state:
                 if device in self._disabled_devices:
                     raise _DeviceUnavailable(f"{device} 已因前一张照片的推理错误停用")
+            if isinstance(model, MPSGraphRunner):
+                return model.predict(tile)
             with self._torch.inference_mode():
                 # 设备上只存在一块输入与其激活；整张累积图始终位于 CPU。
                 tensor = self._torch.from_numpy(np.ascontiguousarray(tile.transpose(2, 0, 1)))
@@ -217,9 +224,49 @@ class DenoiseEngine:
         with _acquire(self._gpu_lock, cancelled):
             return infer()
 
+    def _graph_for(self, model, cancelled):
+        with _acquire(self._gpu_lock, cancelled):
+            if self._graph_disabled:
+                return None
+            if self._mps_graph is None:
+                path = library_path()
+                if path is None or not path.is_file():
+                    self._graph_disabled = True
+                    return None
+                try:
+                    self._mps_graph = MPSGraphRunner(path, model, _TILE_SIZES[0])
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+                    self._graph_disabled = True
+                    _LOG.warning("NAFNet 无法创建 MPSGraph，使用 PyTorch MPS：%s", exc)
+                else:
+                    _LOG.info("NAFNet 使用 Apple MPSGraph，FP32，分块 %s", _TILE_SIZES[0])
+            return self._mps_graph
+
+    def _process_image(self, rgb, model, device, tile_size, cancelled, progress):
+        # 两个方向都能取满 512 时才复用固定尺寸图。小图沿用原路径，省去首次编译的开销。
+        height, width = rgb.shape[:2]
+        graph = None
+        if device == "mps" and tile_size == _TILE_SIZES[0] and min(height, width) >= tile_size:
+            rows = len(_tile_starts(height, tile_size, _TILE_OVERLAP))
+            cols = len(_tile_starts(width, tile_size, _TILE_OVERLAP))
+            if rows * cols >= _MIN_GRAPH_TILES:
+                graph = self._graph_for(model, cancelled)
+        if graph is not None:
+            try:
+                return self._run_tiled(rgb, graph, device, tile_size, cancelled, progress)
+            except _DeviceUnavailable:
+                raise
+            except RuntimeError as exc:
+                _LOG.warning("NAFNet MPSGraph 推理失败，按相同分块从头使用 PyTorch MPS：%s", exc)
+            with _acquire(self._gpu_lock, cancelled):
+                self._graph_disabled = True
+                graph.close()
+                self._mps_graph = None
+        return self._run_tiled(rgb, model, device, tile_size, cancelled, progress)
+
     def _run_tiled(self, rgb, model, device, tile_size, cancelled, progress):
         height, width = rgb.shape[:2]
-        overlap = min(128, tile_size // 2)
+        overlap = min(_TILE_OVERLAP, tile_size // 2)
         ys = _tile_starts(height, tile_size, overlap)
         xs = _tile_starts(width, tile_size, overlap)
         accumulated = np.zeros_like(rgb, dtype=np.float32)
@@ -277,7 +324,7 @@ class DenoiseEngine:
                     preferred = self._preferred_tiles.get(device, _TILE_SIZES[0])
                 for tile_size in (size for size in _TILE_SIZES if size <= preferred):
                     try:
-                        result = self._run_tiled(rgb, model, device, tile_size, cancelled, progress)
+                        result = self._process_image(rgb, model, device, tile_size, cancelled, progress)
                     except RuntimeError as exc:
                         oom = _is_oom(exc)
                         if device == "cpu" and (not oom or tile_size == _TILE_SIZES[-1]):
@@ -316,6 +363,9 @@ class DenoiseEngine:
                 self._state.wait(timeout=0.05)
             devices = tuple(self._models)
             self._models.clear()
+            if self._mps_graph:
+                self._mps_graph.close()
+                self._mps_graph = None
         gc.collect()
         for device in devices:
             self._empty_cache(device)

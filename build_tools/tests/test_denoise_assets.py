@@ -125,7 +125,8 @@ def test_frozen_model_uses_resource_root_and_explicit_override(tmp_path, monkeyp
         models.resolve_model_path()
 
 
-def test_spec_requires_pinned_model_and_distributes_license(tmp_path, monkeypatch, payload):
+@pytest.mark.parametrize("with_graph", [False, True])
+def test_spec_requires_pinned_model_and_distributes_license(tmp_path, monkeypatch, payload, with_graph):
     model = models.development_model_path(tmp_path)
     model.parent.mkdir(parents=True)
     model.write_bytes(payload)
@@ -134,9 +135,13 @@ def test_spec_requires_pinned_model_and_distributes_license(tmp_path, monkeypatc
     for name in ("THIRD_PARTY_LICENSE.txt", "NOTICE.txt"):
         (notices / name).write_text("upstream notice", encoding="utf-8")
     monkeypatch.setattr(viewer_denoise.importlib.util, "find_spec", lambda module: SimpleNamespace())
+    graph = (tmp_path / "libsuperbird_nafnet.dylib", tmp_path / "nafnet_graph.json")
+    monkeypatch.setattr(viewer_denoise, "prepare_mps_graph", lambda root: graph if with_graph else None)
     import PyInstaller.utils.hooks
     monkeypatch.setattr(PyInstaller.utils.hooks, "collect_all", lambda module: ([("codec-data", "imagecodecs")], [("native-codec", "imagecodecs")], ["imagecodecs._cms"]))
     datas, binaries, imports = viewer_denoise.collect_viewer_denoise(tmp_path)
+    assert ((str(graph[0]), "image_denoise") in binaries) == with_graph
+    assert ((str(graph[1]), "image_denoise") in datas) == with_graph
     assert (str(model), "models/denoise") in datas
     assert (str(notices / "THIRD_PARTY_LICENSE.txt"), "licenses/NAFNet") in datas
     assert ("native-codec", "imagecodecs") in binaries

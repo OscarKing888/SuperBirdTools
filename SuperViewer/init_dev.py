@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -79,6 +80,9 @@ def main() -> None:
     requirements_path = app_root / "requirements.txt"
     _run([str(target_python), "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"], cwd=app_root, dry_run=args.dry_run)
     _run([str(target_python), "-m", "pip", "install", "-r", str(requirements_path)], cwd=app_root, dry_run=args.dry_run)
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        _run([str(target_python), str(_repo_root(app_root) / "build_tools" / "denoise_mpsgraph.py"), "--optional"],
+             cwd=app_root, dry_run=args.dry_run)
     if not args.skip_assets:
         _run([str(target_python), str(_repo_root(app_root) / "build_tools" / "download_denoise_model.py")],
              cwd=app_root, dry_run=args.dry_run)

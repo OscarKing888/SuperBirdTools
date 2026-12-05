@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from build_tools.denoise_mpsgraph import prepare as prepare_mps_graph
 from image_denoise.models import development_model_path, verify_model
 
 
@@ -21,4 +22,9 @@ def collect_viewer_denoise(repo_root: Path):
     codec_datas, codec_binaries, codec_imports = collect_all("imagecodecs")
     datas = [(str(model), "models/denoise"), *((str(path), "licenses/NAFNet") for path in notices)]
     imports = ["torch", "tifffile", "psutil", "image_denoise.engine", "image_denoise.architecture"]
+    graph = prepare_mps_graph(repo_root)
+    if graph is not None:
+        binary, plan = graph
+        codec_binaries = [*codec_binaries, (str(binary), "image_denoise")]
+        datas.append((str(plan), "image_denoise"))
     return datas + codec_datas, codec_binaries, imports + codec_imports

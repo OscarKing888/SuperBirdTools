@@ -478,7 +478,7 @@ CLI 与 GUI 共用核心：在仓库根使用共享 `.venv` 执行 `python -m Su
 
 [`image_denoise.batch.run_batch()`](../../image_denoise/batch.py) 负责输入快照、Unicode/大小写无关输出命名、内存预算和有界提交；GUI 使用现有 `BrowserWorkPool` 的 `WorkKind.ANALYSIS` 与需求租约，CLI 使用自己拥有的有界 executor。单图 [`DenoiseAction`](../../image_denoise/actions.py) 调用无 Qt 的 [`denoise_file()`](../../image_denoise/pipeline.py)，完成高位深 sRGB 解码、可取消分块推理、元数据及 TIFF/JPEG/XMP 发布。此链路独立于受保护的预览缓存与 RAW 显示开关。
 
-模型只在后台首次使用时加载；运行时不下载。固定模型清单/查找在 `image_denoise.models`，下载器与三个 spec 的资源门禁在 `build_tools`。算法、默认设置、资源和 CLI 详见 [批量降噪](../../docs/image_denoise.md)，回归位于 `image_denoise/tests` 和 Viewer 的 `test_denoise_controller.py`。
+模型只在后台首次使用时加载。固定模型清单及查找在 `image_denoise.models`。Apple 芯片上的大图通过 [MPSGraphRunner](../../image_denoise/mps_graph.py) 执行同一套 FP32 权重，[构建工具](../../build_tools/denoise_mpsgraph.py) 从 NAFNet 的前向实现生成计算图并编译系统框架桥接库。原生推理失败时，`DenoiseEngine` 丢弃整张中间结果并用 PyTorch MPS 重试。算法、默认设置、资源和 CLI 详见 [批量降噪](../../docs/image_denoise.md)，回归位于 `image_denoise/tests` 和 Viewer 的 `test_denoise_controller.py`。
 
 ## SuperPicky 识鸟
 

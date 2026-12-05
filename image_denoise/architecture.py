@@ -94,9 +94,8 @@ class NAFNet(nn.Module):
         height, width = x.shape[-2:]
         return F.pad(x, (0, (-width) % self.padder_size, 0, (-height) % self.padder_size))
 
-    def forward(self, inp):
-        height, width = inp.shape[-2:]
-        padded = self.check_image_size(inp)
+    def forward_padded(self, padded):
+        """固定尺寸的 GPU 图与普通推理共用同一组编码器、跳连和解码器。"""
         x = self.intro(padded)
         skips = []
         for encoder, down in zip(self.encoders, self.downs):
@@ -106,4 +105,8 @@ class NAFNet(nn.Module):
         x = self.middle_blks(x)
         for decoder, up, skip in zip(self.decoders, self.ups, reversed(skips)):
             x = decoder(up(x) + skip)
-        return (self.ending(x) + padded)[:, :, :height, :width]
+        return self.ending(x) + padded
+
+    def forward(self, inp):
+        height, width = inp.shape[-2:]
+        return self.forward_padded(self.check_image_size(inp))[:, :, :height, :width]
