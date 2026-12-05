@@ -86,8 +86,10 @@ def read_choices(photo, raw_hint, folder, cancelled):
     return dict(info, raw=raw, external=external)
 
 
-def render_look(raw, look, mode, external, folder, cancelled):
-    args = ["--raw", raw, "--look", look, "--mode", mode]
+def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None):
+    args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
+    if stage_cache is not None:
+        args.extend(["--stage-cache", stage_cache])
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
@@ -110,6 +112,16 @@ def render_look(raw, look, mode, external, folder, cancelled):
         np.right_shift(pixels[band, :, ::-1], 8, out=bgra[band, :, :3], casting="unsafe")
         bgra[band, :, 3] = 255
     return image, record["detail"]
+
+
+def result_is_current(folder):
+    from .sony_look_worker import verify_inputs
+    try:
+        record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        verify_inputs(record["inputs"])
+        return (folder / "pixels.npy").is_file()
+    except (KeyError, OSError, ValueError):
+        return False
 
 
 def export_look(raw, label, mode, fmt, directory, folder, cancelled):

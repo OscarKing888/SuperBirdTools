@@ -252,3 +252,38 @@ def test_shadow_check_catches_local_color_corruption_below_global_tolerance():
     assert worker._shadow_mismatch(reference, actual)
     reference[24:31, 44:51, 2] = 14500
     assert not worker._shadow_mismatch(reference, actual)
+
+
+def test_denoised_stage_reuses_only_matching_inputs_without_mutating_saved_pixels(tmp_path):
+    calls = []
+    def compute():
+        calls.append(1)
+        return np.full((9, 13), len(calls), np.uint16)
+    first = worker._cached_stage(tmp_path, "adobe", {"xmp": [1, 2]}, compute)
+    cached = worker._cached_stage(tmp_path, "adobe", {"xmp": [1, 2]}, compute)
+    assert np.array_equal(first, cached)
+    cached[:] = 99
+    del cached
+    assert worker._cached_stage(tmp_path, "adobe", {"xmp": [1, 2]}, compute).max() == 1
+    assert worker._cached_stage(tmp_path, "adobe", {"xmp": [1, 3]}, compute).max() == 2
+    assert len(calls) == 2 and len(list(tmp_path.glob("adobe-*.npy"))) == 1
+
+
+def test_unavailable_metal_retries_with_cpu_and_restores_decoder(monkeypatch):
+    calls = []
+    def decode(path, **opts):
+        calls.append(opts)
+        if opts.get("metal_itp"):
+            raise RuntimeError("Metal device unavailable")
+        return np.ones((13, 17, 3), np.uint16)
+    settings = SimpleNamespace(effective_settings=lambda p: {})
+    renderer = SimpleNamespace(Look=object)
+    monkeypatch.setattr(worker, "_metal_supported", lambda: True)
+    for name, module in (("sony_arw_decoder", SimpleNamespace(decode=decode)), ("sony_render", renderer),
+                         ("develop_settings", settings), ("sony_marble", SimpleNamespace())):
+        monkeypatch.setitem(sys.modules, name, module)
+    stats = {}
+    image = worker.native_pixels("test.ARW", "FL", dict(shot="FL", looks={"FL": "FL"}, orientation=1),
+                                 diagnostics=stats)
+    assert len(calls) == 2 and calls[1]["metal"] is False and renderer.Look is object
+    assert stats["backend"] == "cpu" and image.min() == image.max() == 4

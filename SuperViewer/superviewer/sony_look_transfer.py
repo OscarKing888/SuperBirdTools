@@ -1,6 +1,8 @@
 """从同一曝光的原始 ARW 和外部显影估计颜色映射，保留外部成片的真实像素细节。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 
 import cv2
@@ -91,8 +93,20 @@ def transfer(source, target):
         raise ValueError("图像过小，无法留出独立区域验证颜色")
     table = _grid(small[~holdout], goal[~holdout])
     result = np.empty(target.shape, dtype=np.uint16)
-    for y in range(0, len(source), 48):
-        result[y:y+48] = np.rint(65535 * _map(source[y:y+48], table)).astype(np.uint16)
+    # 拟合和验收使用整幅图。逐点查表没有邻域依赖，各线程直接写不重叠的行。
+    rows = max(1, min(48, 280_000 // source.shape[1]))
+    bands = range(0, len(source), rows)
+    def apply_band(y):
+        band = slice(y, y + rows)
+        result[band] = np.rint(65535 * _map(source[band], table)).astype(np.uint16)
+
+    workers = min(6, os.cpu_count() or 1, len(bands))
+    if workers == 1 or source.shape[0] * source.shape[1] < 1_000_000:
+        for y in bands:
+            apply_band(y)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(apply_band, bands))
     errors = np.abs(_blocks(result)/65535-goal)
     mean, held = float(errors.mean()), float(errors[holdout].mean())
     if max(mean, held) > MAX_ERROR:

@@ -743,6 +743,12 @@ class PreviewPanel(QWidget):
             self.full_preview_ready.emit(path)
         return True
 
+    def show_cached_edited_preview(self, path, image, label):
+        """已有完整成片时直接交给当前画布，跳过等待后台编辑的去抖定时器。"""
+        if not self._edit_before and self.apply_edited_preview(
+                self._preview_request_token, path, image, full=True, label=label):
+            self._full_preview_timer.stop()
+
     def set_edit_preview_error(self, token, path, error):
         if self._preview_source_mode == "edited" and token == self._preview_request_token and self._is_current_path(path):
             self._preview_note = "编辑预览失败："+error

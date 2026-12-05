@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import argparse
 from functools import partial
+import hashlib
 import json
 from pathlib import Path
+import platform
+import sys
+import tempfile
 
 import numpy as np
 
@@ -77,7 +81,42 @@ def _shadow_mismatch(reference, actual):
     return float(density.max()) >= .20
 
 
-def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
+def _cached_stage(folder, stage, signature, compute):
+    """只共享外观之前的像素。单次完整写入后才发布，终止的进程不会留下命中的半张图。"""
+    if folder is None:
+        return compute()
+    folder = Path(folder)
+    digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    path = folder / f"{stage}-{digest}.npy"
+    try:
+        return np.load(path, mmap_mode="c", allow_pickle=False)
+    except (OSError, ValueError, EOFError):
+        pass
+    pixels = compute()
+    staging = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
+            staging = Path(stream.name)
+            np.save(stream, pixels, allow_pickle=False)
+        staging.replace(path)
+        for old in folder.glob(f"{stage}-*.npy"):
+            if old != path:
+                old.unlink(missing_ok=True)
+    except OSError:
+        # 临时空间不足时，仍能使用本次在内存内完成的显影。
+        pass
+    finally:
+        if staging:
+            staging.unlink(missing_ok=True)
+    return pixels
+
+
+def _metal_supported():
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=None,
+                  stage_inputs=None, diagnostics=None):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -88,6 +127,9 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
         raise ValueError(f'{info["model"]} 的这张 RAW 不支持该外观')
     original = sony_render.Look
     original_settings = develop_settings.effective_settings
+    if denoise and stage_cache is not None and stage_inputs is None:
+        from image_denoise.models import resolve_model_path
+        stage_inputs = fingerprint([raw, resolve_model_path()])
 
     def settings_for_look(path):
         settings = dict(original_settings(path))
@@ -122,11 +164,15 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
             samples = np.ascontiguousarray(linear[::step, ::step])
             reference = super().render(samples, pointwise=True, strip=0, output_bits=14)
             if denoise:
-                linear = _denoise_linear(linear)
+                signature = [stage_inputs, use_metal]
+                linear = _cached_stage(stage_cache, "nafnet", signature, partial(_denoise_linear, linear))
+            # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
+            options["reuse_input"] = False
             image = super().render(linear, **options)
             if _shadow_mismatch(reference, image[::step, ::step]):
                 # 复用同一套 Sony 表重算颜色和空间阶段，再次核对通过才可导出。
                 self._use_rust = False
+                options.update(metal_look=False, metal_spatial=False, metal_marble=False, metal_post=False)
                 image = super().render(linear, **options)
                 if _shadow_mismatch(reference, image[::step, ::step]):
                     raise ValueError("深阴影出现与 RAW 外观表不符的颜色，无法生成可靠成片")
@@ -135,11 +181,26 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
     # 上游 0.1.0 通过模块符号构造 Look。此工作进程独占解码器，退出前复位。
     sony_render.Look = CameraLook
     develop_settings.effective_settings = settings_for_look
+    use_metal = _metal_supported()
+    options = dict(look=look, output="srgb", output_bits=14, raw=mosaic, nr=False, rust=True)
     try:
-        image = sony.decode(str(raw), look=look, output="srgb", output_bits=14, raw=mosaic, nr=False, rust=True, metal=False)
+        if use_metal:
+            try:
+                # 线性 RGB 必须已同步到 CPU，才能做黑位、降噪及阴影复核。
+                # 不合并 GeoCorr 和 SSCS 到延迟执行的 Metal 外观前端。
+                image = sony.decode(str(raw), **options, metal_itp=True, metal_dro=True, metal_geo=True,
+                                    metal_look=True, metal_spatial=True, metal_marble=True, metal_post=True)
+            except (ImportError, OSError, RuntimeError) as exc:
+                if diagnostics is not None:
+                    diagnostics["metal_error"] = str(exc)
+                use_metal = False
+        if not use_metal:
+            image = sony.decode(str(raw), **options, metal=False)
     finally:
         develop_settings.effective_settings = original_settings
         sony_render.Look = original
+    if diagnostics is not None:
+        diagnostics["backend"] = "metal" if use_metal else "cpu"
     # 先在有符号域饱和再扩展至 16 位，负的黑位修正不能在左移时回绕成亮色。
     codes = np.clip(image.view(np.int16), 0, 16383).astype(np.uint16)
     return orient_pixels(np.left_shift(codes, 2, out=codes), info["orientation"])
@@ -163,9 +224,7 @@ def cancelled(folder):
     return (folder / "cancel").exists()
 
 
-def render(raw, look, mode, folder, external=None):
-    import cv2
-    from PIL import Image
+def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
@@ -178,35 +237,46 @@ def render(raw, look, mode, folder, external=None):
     if mode == "acr":
         from .sony_look_adobe import sidecars
         paths.extend(sidecars(raw))
+    if mode == "denoise":
+        from image_denoise.models import resolve_model_path
+        paths.append(resolve_model_path())
     initial = fingerprint(paths)
     info = catalogue(raw)
+    diagnostics = {}
     detail = ""
     if mode == "acr":
         from .sony_look_adobe import denoised_mosaic, read_cache
         cache = read_cache(raw, paths[1:])
         from .sony_look_transfer import _blocks, MAX_ERROR
         baseline = _blocks(native_pixels(raw, look, info)) / 65535
-        pixels = native_pixels(raw, look, info, mosaic=denoised_mosaic(raw, cache))
+        mosaic = _cached_stage(stage_cache, "adobe", initial, partial(denoised_mosaic, raw, cache))
+        pixels = native_pixels(raw, look, info, mosaic=mosaic, diagnostics=diagnostics)
         error = float(np.abs(_blocks(pixels)/65535 - baseline).mean())
         if error > MAX_ERROR:
             raise ValueError(f"ACR 与同张 RAW 目标显影的平均 RGB 差 {error:.2%}，超过 5%")
         detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
     else:
-        pixels = native_pixels(raw, look, info, denoise=mode == "denoise")
+        pixels = native_pixels(raw, look, info, denoise=mode == "denoise",
+                               stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics)
         if mode == "external":
             from .sony_look_transfer import apply_paired_look
             pixels, detail = apply_paired_look(external, pixels, raw)
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
+    # 竖拍旋转得到负步长视图；连续写盘避免 NumPy 对跨行像素逐个 fwrite。
+    pixels = np.ascontiguousarray(pixels)
     np.save(folder / "pixels.npy", pixels, allow_pickle=False)
     height, width = pixels.shape[:2]
-    scale = min(1., 1600 / max(height, width))
-    size = (max(1, round(width*scale)), max(1, round(height*scale)))
-    proxy = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
-    Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
+    if write_proxy:
+        import cv2
+        from PIL import Image
+        scale = min(1., 1600 / max(height, width))
+        size = (max(1, round(width*scale)), max(1, round(height*scale)))
+        proxy = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
+        Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
     manifest = dict(inputs=initial, source=str(raw), look=look, mode=mode, detail=detail,
-                    width=pixels.shape[1], height=pixels.shape[0])
+                    width=width, height=height, **diagnostics)
     (folder / "result.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
@@ -265,6 +335,8 @@ def main(argv=None):
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--stage-cache", type=Path, help="复用当前照片外观之前的降噪像素")
+    parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
     args = parser.parse_args(argv)
     try:
         if args.action == "catalogue":
@@ -278,7 +350,8 @@ def main(argv=None):
         elif args.action == "export":
             export(args.folder, args.destination)
         else:
-            render(args.raw, args.look, args.mode, args.folder, args.external)
+            render(args.raw, args.look, args.mode, args.folder, args.external,
+                   stage_cache=args.stage_cache, write_proxy=not args.no_proxy)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

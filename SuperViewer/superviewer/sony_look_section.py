@@ -1,21 +1,26 @@
 """Camera RAW 页内的索尼创意外观分组。"""
 from __future__ import annotations
 
+from collections import OrderedDict
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 import tempfile
+from typing import NamedTuple
 
 try:
     from PyQt6.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
-    from PyQt6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
-    from PyQt5.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+    from PyQt5.QtGui import QImage
+    from PyQt5.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.image_processing_types import ImageProcessingCancelled
 from .photo_edit_controller import EditWorker
-from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, render_look
+from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, render_look, result_is_current
 
 MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
          "external": "外部降噪成片", "acr": "Adobe ACR 降噪"}
@@ -41,8 +46,33 @@ class LocalPathEdit(QLineEdit):
             super().dropEvent(event)
 
 
+@dataclass
+class LookResult:
+    workspace: tempfile.TemporaryDirectory
+    image: QImage
+    detail: str
+
+
+class LookSelection(NamedTuple):
+    raw: Path
+    look: str
+    mode: str
+    external: Path | None
+
+
+@dataclass
+class ViewportChoice:
+    photo: Path
+    raw_path: str
+    external_path: str
+    mode: str
+    look: str
+    preview: bool
+
+
 class SonyLookSection(CollapsibleSection):
     applied = pyqtSignal(str, str, object)
+    original_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__("索尼创意外观", parent=parent, expanded=True)
@@ -50,14 +80,17 @@ class SonyLookSection(CollapsibleSection):
         self._viewport = ""
         self._revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
-        self._job = self._working_dir = self._result_dir = None
+        self._job = self._working_dir = self._job_key = None
+        self._stage_dir = self._working_stage = None
+        self._results = OrderedDict()
+        self._viewport_settings = {}
+        self._restoring = None
         self._action = ""
-        self._export_after_render = False
-        self._display_render = True
+        self._want_export = self._want_preview = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.setInterval(180)
-        self._timer.timeout.connect(self._load)
+        self._timer.setInterval(140)
+        self._timer.timeout.connect(self._drive)
 
         body = QVBoxLayout(self.body)
         body.setContentsMargins(6, 4, 6, 6)
@@ -70,6 +103,9 @@ class SonyLookSection(CollapsibleSection):
         for key, label in MODES.items():
             self.mode.addItem(label, key)
         self.look = QComboBox(self.body)
+        self.preview_check = QCheckBox("预览外观", self.body)
+        self.preview_check.setChecked(True)
+        self.preview_check.setToolTip("取消勾选可查看原片。导出始终使用选中的机内外观。")
         self.raw_field = LocalPathEdit(self.body)
         self.raw_field.setPlaceholderText("拖入 ARW 或粘贴路径")
         self.external_field = LocalPathEdit(self.body)
@@ -85,15 +121,17 @@ class SonyLookSection(CollapsibleSection):
             field.setAccessibleName(title)
             field.setMinimumWidth(0)
             form.addRow(title, field)
+            if field is self.look:
+                form.addRow("", self.preview_check)
         self._form = form
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
         self._adobe.setEnabled(False)
 
         actions = QHBoxLayout()
-        self.apply_button = QPushButton("应用外观", self.body)
+        self.cancel_button = QPushButton("取消", self.body)
         self.export_button = QPushButton("导出外观", self.body)
-        actions.addWidget(self.apply_button)
         actions.addWidget(self.export_button)
+        actions.addWidget(self.cancel_button)
         body.addLayout(actions)
         self.status = QLabel(self.body)
         self.status.setWordWrap(True)
@@ -104,186 +142,285 @@ class SonyLookSection(CollapsibleSection):
 
         self.mode.currentIndexChanged.connect(self._settings_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
+        self.look.activated.connect(self._look_activated)
         self.external_field.textChanged.connect(self._settings_changed)
         self.raw_field.textEdited.connect(self._raw_edited)
-        self.apply_button.clicked.connect(self._apply_or_cancel)
+        self.preview_check.toggled.connect(self._comparison_changed)
+        self.cancel_button.clicked.connect(self._cancel)
         self.export_button.clicked.connect(self._export)
         self.hide()
         self._controls()
 
     def _row_visible(self, field, visible):
-        self._form.labelForField(field).setVisible(visible)
+        label = self._form.labelForField(field)
+        if label is not None:
+            label.setVisible(visible)
         field.setVisible(visible)
+
+    def _selection(self):
+        mode, look = self.mode.currentData(), self.look.currentData()
+        if not self.raw or not look:
+            return None
+        external = None
+        if mode == "external":
+            if not self.external_field.text().strip():
+                return None
+            external = input_path(self.external_field.text(), self.photo)
+        return LookSelection(self.raw, look, mode, external)
 
     def _controls(self):
         paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
-        external = self.mode.currentData() == "external"
         show_options = not paired or self.raw is not None
         self._row_visible(self.raw_field, paired)
-        for field in (self.mode, self.look, self.format, self.directory):
+        for field in (self.mode, self.look, self.preview_check, self.format, self.directory):
             self._row_visible(field, show_options)
-        self._row_visible(self.external_field, external and not paired)
-        self.apply_button.setVisible(show_options)
+        self._row_visible(self.external_field, self.mode.currentData() == "external" and not paired)
         self.export_button.setVisible(show_options)
-        idle = self._job is None and not self._closing and not self._suspended
-        for field in (self.mode, self.look, self.raw_field, self.external_field, self.format, self.directory):
-            field.setEnabled(idle)
-        ready = bool(self.raw and self.look.currentData() and (not external or paired or self.external_field.text().strip()))
-        cancellable = self._action in ("render", "export")
-        self.apply_button.setText("取消" if cancellable else "应用外观")
-        self.apply_button.setEnabled((idle and ready) or (cancellable and not self._job.isInterruptionRequested()))
-        self.export_button.setEnabled(idle and ready)
+        available = not (self._closing or self._suspended)
+        exporting = self._want_export or self._action == "export"
+        for field in (self.mode, self.look, self.external_field, self.format, self.directory):
+            field.setEnabled(available and not exporting and bool(self.raw))
+        self.raw_field.setEnabled(available and not exporting)
+        self.preview_check.setEnabled(available and bool(self.raw))
+        self.export_button.setEnabled(available and not exporting and self._selection() is not None)
+        self.cancel_button.setVisible(show_options and (self._action in ("render", "export") or exporting))
+        self.cancel_button.setEnabled(available and bool(self._job) and not self._job.isInterruptionRequested())
 
     def _message(self, message="", tooltip=""):
         self.status.setText(message)
         self.status.setToolTip(tooltip or message)
         self.status.setVisible(bool(message))
 
-    def _discard_result(self):
-        result, self._result_dir = self._result_dir, None
-        if result is not None and result is not self._working_dir:
-            result.cleanup()
-
     def _settings_changed(self):
-        self._revision += 1
-        self._export_after_render = False
-        self._discard_result()
+        self._want_preview = self.preview_check.isChecked()
+        key = self._selection()
+        # 同一输入换外观时让在途的降噪完成一次。改换输入时立刻交出工作进程。
+        if self._action == "render" and (not key or key.mode != self._job_key.mode
+                                        or key.external != self._job_key.external):
+            self._job.stop()
         self._message()
         self._controls()
+        self._schedule()
+
+    def _look_activated(self):
+        # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
+        if (self.preview_check.isChecked() and not self._want_preview and not self._want_export
+                and self._selection() not in self._results):
+            self._want_preview = True
+            self._schedule()
+
+    def _comparison_changed(self, enabled):
+        self._want_preview = bool(enabled)
+        if not enabled and self.photo:
+            self.original_requested.emit(str(self.photo))
+        self._schedule()
+
+    def sync_comparison(self, enabled):
+        """工具栏的调整前／后与组内复选框共用视口状态。"""
+        if self.preview_check.isChecked() != enabled:
+            with QSignalBlocker(self.preview_check):
+                self.preview_check.setChecked(enabled)
+            self._want_preview = enabled
+            self._schedule()
 
     def set_target(self, source, viewport=""):
         photo = Path(source) if source and Path(source).suffix.lower() in (".arw", *EXTERNAL_SUFFIXES) else None
         if self._closing or (photo, viewport) == (self.photo, self._viewport):
             return
+        if self.photo and self.raw:
+            self._viewport_settings[self._viewport] = ViewportChoice(
+                self.photo, self.raw_field.text(), self.external_field.text(),
+                self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked())
+        saved = self._viewport_settings.get(viewport)
+        self._restoring = saved if saved and saved.photo == photo else None
         self._timer.stop()
         if self._job and self._action != "export":
             self._job.stop()
+        self._revision += 1
+        self._want_preview = self._want_export = False
+        if photo != self.photo:
+            self._clear_results()
         self.photo, self._viewport, self.raw = photo, viewport, None
         with QSignalBlocker(self.mode), QSignalBlocker(self.look), QSignalBlocker(self.external_field):
             self.look.clear()
-            self.raw_field.clear()
+            self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
             self.external_field.clear()
             self.mode.setCurrentIndex(self.mode.findData("external" if photo and photo.suffix.lower() != ".arw" else "raw"))
+        if self._restoring:
+            with QSignalBlocker(self.preview_check):
+                self.preview_check.setChecked(self._restoring.preview)
         self._adobe.setEnabled(False)
-        self._settings_changed()
         self._needs_catalogue = photo is not None
         self.setVisible(photo is not None)
+        self._message()
+        self._controls()
         self._schedule()
 
+    def _clear_results(self):
+        for result in self._results.values():
+            if result.workspace is not self._working_dir:
+                result.workspace.cleanup()
+        self._results.clear()
+        if self._stage_dir and self._stage_dir is not self._working_stage:
+            self._stage_dir.cleanup()
+        self._stage_dir = None
+
     def _raw_edited(self):
+        self._revision += 1
+        if self._job:
+            self._job.stop()
+        self._restoring = None
+        self._clear_results()
         self.raw = None
         with QSignalBlocker(self.look):
             self.look.clear()
-        self._settings_changed()
         self._needs_catalogue = True
+        self._want_preview = self.preview_check.isChecked()
+        self._controls()
         self._schedule()
 
     def _schedule(self):
-        if self._needs_catalogue and self.photo and self.isVisible() and not (self._job or self._closing or self._suspended):
-            self._timer.start()
+        self._timer.stop()
+        if self._suspended or self._closing or not self.photo:
+            return
+        if self._want_preview and self._selection() in self._results:
+            self._drive()
+        elif not self._job and (self._needs_catalogue or self._want_preview or self._want_export):
+            if self.isVisible() or self._want_export:
+                self._timer.start()
 
     def showEvent(self, event):
         super().showEvent(event)
         self._schedule()
 
-    def _load(self):
-        if self._closing or self._suspended or self._job or not self.photo or not self.isVisible():
+    def _drive(self):
+        if self._suspended or self._closing or not self.photo:
             return
-        self._needs_catalogue = False
-        self._start("catalogue", partial(read_choices, self.photo, self.raw_field.text().strip()),
-                    "正在读取机内外观…")
+        if self._needs_catalogue:
+            if not self._job and self.isVisible():
+                self._needs_catalogue = False
+                self._start("catalogue", partial(read_choices, self.photo, self.raw_field.text().strip()),
+                            "正在读取机内外观…")
+            return
+        key = self._selection()
+        if not key or not (self._want_preview or self._want_export):
+            return
+        result = self._results.get(key)
+        if result and not result_is_current(Path(result.workspace.name)):
+            del self._results[key]
+            if result.workspace is not self._working_dir:
+                result.workspace.cleanup()
+            result = None
+        if result:
+            self._results.move_to_end(key)
+            label = self.look.currentText().split()[0]
+            if self._want_preview:
+                self._want_preview = False
+                self.applied.emit(str(self.photo), label, result.image)
+                if self._action != "export":
+                    self._message(f"外观 {label} · {result.image.width()} × {result.image.height()}", result.detail)
+            if self._want_export and not self._job:
+                self._want_export = False
+                self._start("export", partial(export_look, self.raw, label, key.mode, self.format.currentData(),
+                            self.directory.text().strip()), "正在导出外观…", workspace=result.workspace)
+        elif not self._job and (self.isVisible() or self._want_export):
+            if self._stage_dir is None:
+                self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
+            self._job_key = key
+            self._working_stage = self._stage_dir
+            self._start("render", partial(render_look, *key, stage_cache=Path(self._stage_dir.name)),
+                        f"正在显影 {self.look.currentText().split()[0]}…")
 
     def _load_choices(self, info):
         self.raw = info["raw"]
         if self.raw and self.photo.suffix.lower() != ".arw":
             self.raw_field.setText(str(self.raw))
-        with QSignalBlocker(self.external_field), QSignalBlocker(self.look):
-            self.external_field.setText(str(info["external"] or ""))
+        saved = self._restoring
+        with QSignalBlocker(self.external_field), QSignalBlocker(self.mode), QSignalBlocker(self.look):
+            self.external_field.setText(saved.external_path if saved else str(info["external"] or ""))
             self.look.clear()
             for key, label in info["looks"].items():
                 self.look.addItem(label + (" · 拍摄时" if key == info["shot"] else ""), key)
-            self.look.setCurrentIndex(self.look.findData(info.get("shot")))
-        self._adobe.setEnabled(bool(info.get("adobe")))
-        self._adobe.setToolTip(info.get("adobe") or info.get("adobe_unavailable", "需要同名 ACR 和 XMP"))
-        if self.mode.currentData() == "acr" and not self._adobe.isEnabled():
-            with QSignalBlocker(self.mode):
-                self.mode.setCurrentIndex(self.mode.findData("raw" if self.photo.suffix.lower() == ".arw" else "external"))
+            look = saved.look if saved and saved.look in info["looks"] else info.get("shot")
+            self.look.setCurrentIndex(self.look.findData(look))
+            self._adobe.setEnabled(bool(info.get("adobe")))
+            self._adobe.setToolTip(info.get("adobe") or info.get("adobe_unavailable", "需要同名 ACR 和 XMP"))
+            if saved and (saved.mode != "acr" or self._adobe.isEnabled()):
+                self.mode.setCurrentIndex(self.mode.findData(saved.mode))
+            elif self.mode.currentData() == "acr" and not self._adobe.isEnabled():
+                fallback = "raw" if self.photo.suffix.lower() == ".arw" else "external"
+                self.mode.setCurrentIndex(self.mode.findData(fallback))
+        self._restoring = None
         self._message(info.get("hint", ""))
 
-    def _start(self, action, function, message):
-        workspace = self._result_dir if action == "export" else tempfile.TemporaryDirectory(prefix="superviewer-sony-")
+    def _start(self, action, function, message, *, workspace=None):
         self._action = action
-        self._working_dir = workspace
+        self._working_dir = workspace or tempfile.TemporaryDirectory(prefix="superviewer-sony-")
         self._job_revision = self._revision
-        self._job = EditWorker(partial(function, Path(workspace.name)), self)
+        self._job = EditWorker(partial(function, Path(self._working_dir.name)), self)
         self._job.finished.connect(self._finished)
         self._message(message)
         self._controls()
         self._job.start()
 
-    def _apply_or_cancel(self):
+    def _cancel(self):
+        self._want_export = self._want_preview = False
+        self._timer.stop()
         if self._job:
-            self._export_after_render = False
             self._job.stop()
             self._message("正在取消…")
-            self._controls()
-        else:
-            self._render()
-
-    def _render(self):
-        self._display_render = True
-        self._discard_result()
-        mode = self.mode.currentData()
-        external = input_path(self.external_field.text(), self.photo) if mode == "external" else None
-        self._start("render", partial(render_look, self.raw, self.look.currentData(), mode, external),
-                    "正在按所选外观显影…")
+        self._controls()
 
     def _export(self):
-        if self._result_dir is None:
-            self._export_after_render = True
-            self._render()
-            return
-        self._start("export", partial(export_look, self.raw, self.look.currentText().split()[0],
-                    self.mode.currentData(), self.format.currentData(), self.directory.text().strip()), "正在导出外观…")
+        self._timer.stop()
+        self._want_export = True
+        self._controls()
+        self._drive()
 
     def _finished(self):
-        job, action, workspace = self._job, self._action, self._working_dir
-        self._job, self._action, self._working_dir = None, "", None
-        follow_export = False
+        job, action, key = self._job, self._action, self._job_key
+        workspace, stage = self._working_dir, self._working_stage
+        self._job = self._working_dir = self._working_stage = self._job_key = None
+        self._action = ""
         current = not self._closing and self._revision == self._job_revision
-        if current:
-            if job.error:
-                self._message("已取消" if isinstance(job.error, ImageProcessingCancelled) else str(job.error))
-            elif action == "catalogue":
-                self._load_choices(job.value)
-            elif action == "render" and not job.stop_event.is_set():
-                self._result_dir = workspace
-                image, detail = job.value
-                label = self.look.currentText().split()[0]
-                self._message(f"已应用 {label} · {image.width()} × {image.height()}", detail)
-                if self._display_render:
-                    self.applied.emit(str(self.photo), label, image)
-                follow_export = self._export_after_render
-            elif action == "render":
+        selected = current and (action != "render" or self._selection() == key)
+        if current and action == "render" and not (job.error or job.stop_event.is_set()):
+            image, detail = job.value
+            self._results[key] = LookResult(workspace, image, detail)
+            # 两份完整成片供来回对照。超大画幅只留当前帧，限制常驻显示缓冲区。
+            while len(self._results) > 1 and (len(self._results) > 2 or
+                    sum(item.image.sizeInBytes() for item in self._results.values()) > 480 * 1024**2):
+                self._results.popitem(last=False)[1].workspace.cleanup()
+            if selected and not self._want_preview:
+                self._message(f"外观 {self.look.currentText().split()[0]} 已就绪", detail)
+        elif selected and (job.error or job.stop_event.is_set() and action != "export"):
+            if job.error and not isinstance(job.error, ImageProcessingCancelled):
+                self._want_export = self._want_preview = False
+                self._message(str(job.error))
+            else:
                 self._message("已取消")
-            elif action == "export":
-                self._message(f"已导出 {job.value.name}", str(job.value))
-        self._export_after_render = False
-        if workspace is not self._result_dir:
+        elif selected and action == "catalogue":
+            self._load_choices(job.value)
+        elif selected and action == "export":
+            self._message(f"已导出 {job.value.name}", str(job.value))
+        if not any(item.workspace is workspace for item in self._results.values()):
             workspace.cleanup()
+        if stage and stage is not self._stage_dir:
+            stage.cleanup()
         job.deleteLater()
         self._controls()
-        if follow_export:
-            self._export()
+        if self._want_export:
+            self._drive()
         else:
             self._schedule()
 
     def cancel_pending_preview(self):
-        if self._action == "render":
-            self._display_render = False
-            if not self._export_after_render:
-                self._job.stop()
-                self._message("正在取消…")
+        self._want_preview = False
+        if self._action == "render" and not self._want_export:
+            self._job.stop()
+
+    def preview_pending(self):
+        return self._want_preview
 
     def set_suspended(self, value):
         if self._suspended == bool(value):
@@ -291,11 +428,11 @@ class SonyLookSection(CollapsibleSection):
         self._suspended = bool(value)
         if value:
             self._timer.stop()
+            self._want_preview = self._want_export = False
             if self._job and self._action != "export":
-                self._needs_catalogue = self._action == "catalogue"
+                self._needs_catalogue |= self._action == "catalogue"
                 self._job.stop()
                 self._revision += 1
-                self._export_after_render = False
         self._controls()
         self._schedule()
 
@@ -304,7 +441,7 @@ class SonyLookSection(CollapsibleSection):
         self._timer.stop()
         if self._job:
             self._job.stop()
-        self._discard_result()
+        self._clear_results()
 
     def shutdown(self, wait_timeout_ms=0):
         self.request_shutdown()

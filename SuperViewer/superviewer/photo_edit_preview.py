@@ -28,7 +28,11 @@ class PhotoEditPreviewBridge(QObject):
         self.controller,self.ab,self.panels = controller,ab,(camera_panel,color_panel)
         self.sony_section = camera_panel.sony_looks
         self.sony_section.applied.connect(self._show_sony_look)
+        self.sony_section.original_requested.connect(self._show_sony_original)
         self._sony_looks = {}
+        self._sony_comparison = {}
+        self._changing_sony_view = False
+        self._view_state = {}
         self._requests = {}
         self._descriptions = {}
         self._previews = (ab.a_panel.preview,ab.b_panel.preview)
@@ -54,6 +58,8 @@ class PhotoEditPreviewBridge(QObject):
     def activate_editing(self,source):
         preview = self.ab.active_panel()
         if source_key(source)==source_key(preview.source_identity_path()):
+            if self._sony_comparison.pop(preview, None) or self.sony_section.preview_pending():
+                self.sony_section.sync_comparison(False)
             if self._sony_looks.pop(preview, None) is not None:
                 preview.refresh_edited_preview()
             self.sony_section.cancel_pending_preview()
@@ -61,18 +67,34 @@ class PhotoEditPreviewBridge(QObject):
             preview.set_edit_before(False)
             preview.set_preview_source_mode("edited")
 
+    def _show_sony_original(self, source):
+        preview = self.ab.active_panel()
+        if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
+            return
+        self._sony_comparison[preview] = source_key(source)
+        self._set_sony_view(preview, before=True)
+
+    def _set_sony_view(self, preview, *, before):
+        self._changing_sony_view = True
+        try:
+            preview.set_edit_before(before)
+            preview.set_preview_source_mode("edited")
+        finally:
+            self._changing_sony_view = False
+
     def _show_sony_look(self, source, label, image):
         preview = self.ab.active_panel()
         if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
             return
         self.controller.cancel_render(preview)
         self._requests.pop(preview, None)
+        self._sony_comparison[preview] = source_key(source)
         self._sony_looks[preview] = (source_key(source), label, image)
         if preview.preview_source_mode() == "edited" and not preview.edit_before():
             preview.refresh_edited_preview()
         else:
-            preview.set_edit_before(False)
-            preview.set_preview_source_mode("edited")
+            self._set_sony_view(preview, before=False)
+        preview.show_cached_edited_preview(source, image, f"索尼外观 {label}")
 
     def sync_target(self,source):
         if source_key(source)!=source_key(self.controller.current_source):
@@ -93,8 +115,18 @@ class PhotoEditPreviewBridge(QObject):
             self._descriptions.clear()
 
     def _source_changed(self,preview):
-        if preview is self.ab.active_panel():
-            self.sony_section.cancel_pending_preview()
+        path = source_key(preview.source_identity_path())
+        mode, before = preview.preview_source_mode(), preview.edit_before()
+        previous = self._view_state.get(preview)
+        self._view_state[preview] = (path, mode, before)
+        if self._sony_comparison.get(preview) != path:
+            self._sony_comparison.pop(preview, None)
+        if (not self._changing_sony_view and preview is self.ab.active_panel() and path == source_key(self.sony_section.photo)
+                and previous and previous[0] == path and previous[1:] != (mode, before)
+                and (preview in self._sony_comparison or self.sony_section.preview_pending())):
+            self.sony_section.sync_comparison(mode == "edited" and not before)
+            if mode != "edited":
+                self.sony_section.cancel_pending_preview()
         look = self._sony_looks.get(preview)
         if look is not None and look[0] != source_key(preview.source_identity_path()):
             del self._sony_looks[preview]

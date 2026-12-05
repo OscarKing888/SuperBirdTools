@@ -1,5 +1,6 @@
 """真实 Camera RAW 页、活动视口和页内导出的联动回归。"""
 import threading
+import json
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from SuperViewer.superviewer import sony_look_section as ui, sony_look_task as task
+from SuperViewer.superviewer.sony_look_worker import fingerprint
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until
 
 
@@ -25,10 +27,14 @@ def _open(window, tmp_path, monkeypatch):
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存")
 
-    def render(raw, look, mode, external, folder, cancelled):
+    def render(raw, look, mode, external, folder, cancelled, *, stage_cache):
         calls.append(("render", raw, look, mode, external))
+        paths = [raw, external] if external is not None else [raw]
+        (folder / "result.json").write_text(json.dumps({"inputs": fingerprint(paths)}))
+        (folder / "pixels.npy").touch()
+        assert stage_cache.is_dir()
         frame = QImage(64, 48, QImage.Format.Format_RGB32)
-        frame.fill(QColor(148, 72, 52))
+        frame.fill(QColor(148 if look == "FL" else 85, 72, 52))
         return frame, ""
 
     def export(raw, label, mode, fmt, directory, folder, cancelled):
@@ -62,27 +68,34 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
         assert not section.is_expanded()
         QTest.keyClick(section.header_button, Qt.Key.Key_Space)
     assert section.look.currentData() == "FL" and calls == ["catalogue"]
-    section.apply_button.click()
     _wait_until(lambda: preview.preview_source_mode() == "edited" and preview._full_preview_loaded)
     assert "索尼外观 FL" in preview._preview_note
     def red():
         return preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red()
     assert red() == 148 and preview.get_preview_image_size() == (64, 48)
-    preview.set_edit_before(True)
+    section.preview_check.setFocus()
+    QTest.keyClick(section.preview_check, Qt.Key.Key_Space)
     _wait_until(lambda: preview._full_preview_loaded and red() == 32)
+    assert not section.preview_check.isChecked()
     preview.set_edit_before(False)
     _wait_until(lambda: preview._full_preview_loaded and red() == 148)
+    assert section.preview_check.isChecked()
+    section.preview_check.click()
     section.export_button.click()
     _wait_until(lambda: section._job is None)
     assert [c[0] for c in calls[1:]] == ["render", "export"]
+    assert preview.edit_before() and red() == 32
     section.mode.setCurrentIndex(section.mode.findData("acr"))
-    assert section._result_dir is None and section.export_button.isEnabled()
+    assert section.export_button.isEnabled()
     section.format.setCurrentIndex(section.format.findData("jpeg"))
     section.directory.setText(str(tmp_path))
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-2][2:4] == ("FL", "acr")
     assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path))
+    assert preview.edit_before() and red() == 32
+    section.preview_check.click()
+    assert red() == 148 and calls[-1][0] == "export"
     assert QApplication.activeModalWidget() is None
     # 常规编辑接管同一视口后，不应再显示上一次 Sony 成片。
     window.camera_raw_panel.editing_started.emit(str(photo))
@@ -92,7 +105,7 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
 def test_late_apply_cannot_land_on_another_photo_or_side(window, tmp_path, monkeypatch):
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     started, release = threading.Event(), threading.Event()
-    def slow(*args):
+    def slow(*args, **kwargs):
         started.set()
         assert release.wait(3)
         image = QImage(64, 48, QImage.Format.Format_RGB32)
@@ -101,7 +114,7 @@ def test_late_apply_cannot_land_on_another_photo_or_side(window, tmp_path, monke
     monkeypatch.setattr(ui, "render_look", slow)
     window.ab_preview.enabled.setChecked(True)
     _wait_until(lambda: section._job is None and section.look.count() == 2)
-    section.apply_button.click()
+    section.look.setCurrentIndex(1 - section.look.currentIndex())
     _wait_until(started.is_set)
     window.ab_preview.activate("a")
     release.set()
@@ -110,25 +123,76 @@ def test_late_apply_cannot_land_on_another_photo_or_side(window, tmp_path, monke
     other = tmp_path / "另一张.jpg"
     Image.new("RGB", (40, 30)).save(other)
     window._on_file_selected_from_list(str(other))
-    assert not section.isVisible() and section._result_dir is None
+    assert not section.isVisible() and not section._results
 
 
 def test_cancelled_direct_export_does_not_publish(window, tmp_path, monkeypatch):
     section, _, calls = _open(window, tmp_path, monkeypatch)
     started, release = threading.Event(), threading.Event()
-    def slow(*args):
+    def slow(*args, **kwargs):
         started.set()
         assert release.wait(3)
         return QImage(4, 3, QImage.Format.Format_RGB32), ""
     monkeypatch.setattr(ui, "render_look", slow)
     section.export_button.click()
     _wait_until(started.is_set)
-    assert section.apply_button.text() == "取消"
-    section.apply_button.click()
+    assert section.cancel_button.isVisible()
+    section.cancel_button.click()
     release.set()
     _wait_until(lambda: section._job is None)
-    assert calls == ["catalogue"] and section._result_dir is None
+    assert calls == ["catalogue"] and not section._results
     assert section.status.text() == "已取消"
+
+
+def test_latest_selection_only_and_original_while_running(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    rendered = ui.render_look
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(3)
+        return rendered(*args, **kwargs)
+    monkeypatch.setattr(ui, "render_look", slow)
+    accepted = []
+    section.applied.connect(lambda path, label, image: accepted.append(label))
+    section.look.setCurrentIndex(0)
+    section.look.setCurrentIndex(1)
+    _wait_until(started.is_set)
+    assert section.look.isEnabled() and section.mode.isEnabled()
+    section.look.setCurrentIndex(0)
+    section.preview_check.click()
+    release.set()
+    _wait_until(lambda: section._job is None)
+    assert accepted == [] and window.preview_panel.edit_before()
+    assert [call[2] for call in calls[1:]] == ["FL"]
+    section.preview_check.click()
+    _wait_until(lambda: accepted == ["ST"])
+    section.look.setCurrentIndex(1)
+    assert accepted == ["ST", "FL"]   # 返回已完成外观时同步切换。
+    assert [call[2] for call in calls[1:]] == ["FL", "Standard"]
+    section.raw.write_bytes(b"changed RAW")
+    section.look.setCurrentIndex(0)
+    _wait_until(lambda: accepted == ["ST", "FL", "ST"])
+    assert calls[-1][2] == "Standard" and len(calls) == 4
+
+
+def test_export_during_automatic_render_uses_one_master(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    rendered = ui.render_look
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(3)
+        return rendered(*args, **kwargs)
+    monkeypatch.setattr(ui, "render_look", slow)
+    _wait_until(started.is_set)
+    section.export_button.click()
+    assert not section.look.isEnabled()
+    section.preview_check.click()
+    release.set()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert [call[0] for call in calls[1:]] == ["render", "export"]
+    assert window.preview_panel.edit_before() and section.look.isEnabled()
 
 
 def test_full_resolution_qimage_uses_exact_export_channels(tmp_path, monkeypatch):
