@@ -65,7 +65,7 @@ def _denoise_linear(linear):
     return linear
 
 
-def native_pixels(raw, look, info, denoise=False):
+def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -104,7 +104,7 @@ def native_pixels(raw, look, info, denoise=False):
     sony_render.Look = CameraLook
     develop_settings.effective_settings = settings_for_look
     try:
-        image = sony.decode(str(raw), look=look, output="srgb", output_bits=16, nr=False, rust=True, metal=False)
+        image = sony.decode(str(raw), look=look, output="srgb", output_bits=16, raw=mosaic, nr=False, rust=True, metal=False)
     finally:
         develop_settings.effective_settings = original_settings
         sony_render.Look = original
@@ -146,21 +146,22 @@ def render(raw, look, mode, folder, external=None):
         paths.extend(sidecars(raw))
     initial = fingerprint(paths)
     info = catalogue(raw)
-    pixels = native_pixels(raw, look, info, denoise=mode == "denoise")
     detail = ""
-    if mode in ("external", "acr"):
-        from .sony_look_transfer import apply_paired_look
-        if mode == "acr":
-            from .sony_look_adobe import develop
-            if cancelled(folder):
-                raise InterruptedError("已取消显影")
-            external = develop(raw, folder)
-            if cancelled(folder):
-                raise InterruptedError("已取消显影")
-        pixels, detail = apply_paired_look(external, pixels, raw)
-        if mode == "acr":
-            from .sony_look_adobe import noise_kind
-            detail = noise_kind(paths[1]) + "已通过像素对照。" + detail
+    if mode == "acr":
+        from .sony_look_adobe import denoised_mosaic, read_cache
+        cache = read_cache(raw, paths[1:])
+        from .sony_look_transfer import _blocks, MAX_ERROR
+        baseline = _blocks(native_pixels(raw, look, info)) / 65535
+        pixels = native_pixels(raw, look, info, mosaic=denoised_mosaic(raw, cache))
+        error = float(np.abs(_blocks(pixels)/65535 - baseline).mean())
+        if error > MAX_ERROR:
+            raise ValueError(f"ACR 与同张 RAW 目标显影的平均 RGB 差 {error:.2%}，超过 5%")
+        detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
+    else:
+        pixels = native_pixels(raw, look, info, denoise=mode == "denoise")
+        if mode == "external":
+            from .sony_look_transfer import apply_paired_look
+            pixels, detail = apply_paired_look(external, pixels, raw)
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
@@ -233,10 +234,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "catalogue":
-            from .sony_look_adobe import noise_kind, sidecars
+            from .sony_look_adobe import read_cache
             info = catalogue(args.raw)
             try:
-                info["adobe"] = noise_kind(sidecars(args.raw)[0])
+                info["adobe"] = read_cache(args.raw).label()
             except (ValueError, OSError, SyntaxError) as exc:
                 info["adobe_unavailable"] = str(exc)
             (args.folder / "catalogue.json").write_text(json.dumps(info), encoding="utf-8")

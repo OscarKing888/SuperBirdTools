@@ -125,6 +125,6 @@ app = BUNDLE(
         "CFBundleShortVersionString": APP_INFO.bundle_version,
         "CFBundleVersion": APP_INFO.build_number,
         "CFBundleDisplayName": APP_INFO.product_name,
-        "NSAppleEventsUsageDescription": "将拖放的照片及 XMP 交给 Finder，并在选择 Adobe 降噪时让 Photoshop 显影照片副本。",
+        "NSAppleEventsUsageDescription": "将拖放的照片及 XMP 交给 Finder 移动或复制，并由系统处理文件冲突。",
     },
 )

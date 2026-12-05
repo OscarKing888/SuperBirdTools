@@ -114,7 +114,7 @@ class SonyLookDialog(QDialog):
         external = self.mode.currentData() == "external"
         for widget in (self.external_title, self.external_label, self.external_pick):
             widget.setVisible(external)
-        hints = {"acr": "使用本机 Photoshop 和 Camera Raw 读取同名 XMP 以及配套的 .acr 文件。",
+        hints = {"acr": "从同名 .acr 读取 Adobe 已算好的降噪像素，按 XMP 的设置与 RAW 混合。",
                  "external": "请选择同一曝光、完整画幅的 PNG、TIFF 或降噪 DNG。颜色取自 ARW，细节取自成片。"}
         self.status.setText(hints.get(self.mode.currentData(), ""))
         self._controls()
@@ -155,7 +155,7 @@ class SonyLookDialog(QDialog):
         if mode == "external":
             args += ["--external", str(self.external)]
         self._changed()
-        self._start("render", args, "正在生成全分辨率预览…" if mode != "acr" else "正在使用本机 Camera Raw 显影…")
+        self._start("render", args, "正在生成全分辨率预览…" if mode != "acr" else "正在读取 Adobe 降噪缓存并按所选外观显影…")
 
     def _export(self):
         suggested = self.raw.with_name(f"{self.raw.stem}-{self.look.currentText().split()[0]}.png")
@@ -203,7 +203,7 @@ class SonyLookDialog(QDialog):
                     self.look.blockSignals(False)
                 self._adobe.setEnabled(bool(info.get("adobe")))
                 self._adobe.setText(info.get("adobe") or "Adobe Camera Raw（缺少可用降噪设置）")
-                self._adobe.setToolTip(info.get("adobe_unavailable", "使用本机 Photoshop 显影，并对照核验降噪效果"))
+                self._adobe.setToolTip(info.get("adobe_unavailable", "读取配对的 ACR 降噪像素与 XMP 参数"))
                 if self.mode.currentData() == "acr" and not self._adobe.isEnabled():
                     self.mode.setCurrentIndex(self.mode.findData("raw"))
                 self._model = info["model"]
@@ -239,7 +239,7 @@ class SonyLookDialog(QDialog):
         if self._action:
             self._closing = True
             (self.folder / "cancel").touch()
-            if self._action == "export" or (self._action == "render" and self.mode.currentData() == "acr"):
+            if self._action == "export":
                 self.status.setText("正在结束后台操作…")
                 self.close_button.setEnabled(False)
             else:

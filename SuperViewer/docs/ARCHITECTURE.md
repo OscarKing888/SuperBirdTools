@@ -672,8 +672,11 @@ Camera RAW 页的「索尼创意外观…」打开 [SonyLookDialog](../superview
 - [外部成片](../superviewer/sony_look_transfer.py)在原始画幅上与同一曝光配对，从配对图像估计
   三维颜色映射，逐像素应用到外部图像。仅接受画面对齐，且全图和独立留出区域相对同张 RAW
   目标显影的 32×32 块平均 RGB 误差均不超过满量程 5% 的结果。
-- [Adobe 降噪](../superviewer/sony_look_adobe.py)需要本机 Photoshop 和 Camera Raw。临时复制
-  原片与同名 XMP、配套 ACR，分别显影降噪和对照图；仅在像素验证通过后使用 Adobe 成片。
+- [Adobe AI 降噪](../superviewer/sony_look_adobe.py)直接读取已验证的 ACR v1 单幅 Enhance/Denoise
+  RGB16 缓存（分块 JPEG XL TIFF）及同名 XMP。核对 Adobe 缓存标识、原片拍摄时间、机身与画幅，
+  使用三条线性化曲线、参考裁切和混合参数将降噪数据还原到 RAW 的 Bayer 阵列，再进入索尼显影链。
+  校验缓存与真实感光像素的大尺度差异和最终 5% 外观阈值。其他 ACR 结构可使用外部成片入口。
+  运行时无需 Adobe 软件。
 
 ## Camera RAW 与调色
 

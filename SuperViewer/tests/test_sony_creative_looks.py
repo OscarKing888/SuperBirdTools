@@ -67,40 +67,6 @@ def test_transfer_rejects_spatial_color_change_over_limit():
         transfer(source, np.rint(target*65535).astype(np.uint16))
 
 
-def test_adobe_requires_active_noise_and_preserves_other_settings(tmp_path):
-    raw = tmp_path / "配对.ARW"
-    raw.touch()
-    with pytest.raises(ValueError, match="XMP"):
-        adobe.sidecars(raw)
-    xmp = raw.with_suffix(".XMP")
-    xmp.write_text('<rdf xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
-                   'crs:LuminanceSmoothing="42" crs:EnhanceDenoiseLumaAmount="55" crs:Exposure2012=".3"/>')
-    with pytest.raises(ValueError, match=".acr"):
-        adobe.sidecars(raw)
-    acr = raw.with_suffix(".ACR")
-    acr.write_bytes(b"test")
-    assert adobe.sidecars(raw) == [xmp, acr]
-    ref = tmp_path / "control.xmp"
-    adobe._reference_settings(xmp, ref, ai=True)
-    values = ET.parse(ref).getroot().attrib
-    assert values[adobe.CRS+"LuminanceSmoothing"] == "42"
-    assert values[adobe.CRS+"EnhanceDenoiseLumaAmount"] == "0"
-    assert values[adobe.CRS+"Exposure2012"] == ".3"
-    assert adobe._amounts(xmp)["EnhanceDenoiseLumaAmount"] == 55
-
-
-def test_adobe_rejects_ignored_sidecar_and_requires_real_denoise(tmp_path):
-    rgb = np.rint(scenery()*65535).astype("uint16")
-    noise = np.random.default_rng(53).integers(-600,600,size=rgb.shape)
-    noisy = (rgb.astype(np.int32)+noise).clip(0,65535).astype(np.uint16)
-    first, second = tmp_path/"原图.tif", tmp_path/"降噪.tif"
-    tifffile.imwrite(first, noisy, photometric="rgb")
-    tifffile.imwrite(second, rgb, photometric="rgb")
-    adobe._verify_adobe_denoise(second, first)
-    with pytest.raises(ValueError, match="未能验证"):
-        adobe._verify_adobe_denoise(first, first)
-
-
 def test_exported_sidecar_bakes_look_and_preserves_chinese(tmp_path, monkeypatch):
     import app_common.exif_io.export_xmp as shared
     source = tmp_path / "相机.ARW"
@@ -174,3 +140,102 @@ def test_native_switch_disables_both_optional_nr_stages_and_uses_target_defaults
     image = worker.native_pixels("test.arw", "FL2", dict(shot="VV2", looks={"FL2": "FL2"}, orientation=8))
     assert image.shape == (5, 3, 3)
     assert settings.effective_settings is old_settings and renderer.Look is object
+
+
+def test_acr_container_requires_matching_instance_and_bounds(tmp_path):
+    digest = bytes(range(16))
+    raw = tmp_path / "原片.ARW"
+    xmp = raw.with_suffix(".XMP")
+    acr = raw.with_suffix(".ACR")
+    with pytest.raises(ValueError, match="同名"):
+        adobe.sidecars(raw)
+    xmp.touch()
+    # ACR v1 记录按 4 字节对齐，记录长度不含末尾的填充。
+    body = b"II*\0test!"
+    record = adobe.RECORD.pack(5, 2, digest, 64, 32, 3, 3, 16+len(body), 2, 1, 0)
+    total = len(record)+len(body)
+    hdr = adobe.HEADER.pack(b"ACR\0", 1, b"ARW\0", 1, 0, digest, total, adobe.HEADER.size)
+    acr.write_bytes(hdr + record + body + b"\0"*((-total)%4))
+    assert adobe.sidecars(raw) == (xmp, acr)
+    cache = adobe.Cache(xmp, acr, digest, (64, 32), (0, 0, 64, 32), (), (.7, .75))
+    assert adobe._tiff_bounds(cache) == (112, len(body))
+    from dataclasses import replace
+    with pytest.raises(ValueError, match="标识"):
+        adobe._tiff_bounds(replace(cache, digest=bytes(16)))
+    acr.write_bytes(acr.read_bytes()[:-4])
+    with pytest.raises(ValueError):
+        adobe._tiff_bounds(cache)
+
+
+def test_acr_uses_linearized_cache_pixels_and_honors_blend_coefficients():
+    rgb = np.zeros((32, 32, 3), np.uint16)
+    rgb[:] = (10000, 18000, 26000)
+    layout = [(0, 0, 0, 0, 65535, 1, .2126), (0, 1, 1, 0, 65535, 1, .3576),
+              (1, 0, 1, 0, 65535, 1, .3576), (1, 1, 2, 0, 65535, 1, .0722)]
+    cache = SimpleNamespace(polynomials=[(0, 0, 1, 0)]*3)
+    tables = adobe._luts(cache)
+    original = np.full((32, 32), 28000, np.uint16)
+    for strength in (0, .5, 1):
+        mosaic = original.copy()
+        adobe._blend_band(mosaic, rgb, layout, tables, (strength, strength))
+        for yy, xx, ch, *_ in layout:
+            target = (1-strength)*28000 + strength*rgb[0, 0, ch].item()**2 / 65535
+            assert abs(mosaic[yy, xx].item()-target) < 1
+    # 纯亮度修正须在单位白平衡的各平面一致。
+    mosaic = original.copy()
+    adobe._blend_band(mosaic, rgb, layout, tables, (1, 0))
+    assert len(np.unique(mosaic)) == 1
+
+
+def test_acr_rejects_other_filters_before_rendering(tmp_path):
+    raw = tmp_path/"photo.ARW"
+    raw.with_suffix(".acr").touch()
+    raw.with_suffix(".xmp").write_text('<xmp xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:ColorNoiseReduction="25"/>')
+    with pytest.raises(ValueError, match="Adobe AI"):
+        adobe.read_cache(raw)
+
+
+def test_acr_reads_xmp_curves_blend_crop_and_capture(tmp_path):
+    import piexif
+    from PIL import Image
+    c, rdf = adobe.CRS, adobe.RDF
+    raw = tmp_path/"灰卡.ARW"
+    tags = piexif.dump({"0th": {272: b"ILCE-test"}, "Exif": {36867: b"2026:12:05 10:58:10", 37521:b"263"}})
+    Image.new("L", (64, 32)).save(raw, format="TIFF", exif=tags)
+    xmp, acr = raw.with_suffix(".xmp"), raw.with_suffix(".acr")
+    root = ET.Element(rdf+"RDF")
+    photo = ET.SubElement(root, rdf+"Description", {adobe.EXIF+"DateTimeOriginal":"2026-12-05T10:58:10.263+08:00",
+                                                   adobe.TIFF+"Model":"ILCE-test"})
+    def items(node, name, n):
+        seq = ET.SubElement(ET.SubElement(node, c+name), rdf+"Seq")
+        return [ET.SubElement(seq, rdf+"li") for _ in range(n)]
+    def values(node, name, vals):
+        for li, val in zip(items(node, name, len(vals)), vals):
+            li.text = val
+    def props(node, **kwargs):
+        node.attrib.update({c+k:str(v) for k,v in kwargs.items()})
+    f = ET.SubElement(items(ET.SubElement(photo,c+"FilterList"),"Filters",1)[0], rdf+"Description")
+    props(f, Name="Enhance",Title="$$$/CRaw/Filter/Title/Denoise=Denoise")
+    im = ET.SubElement(items(f,"Images",1)[0],rdf+"Description")
+    props(im, BlendType=1,BlendWhiteBalanceMode=2,MatrixTypeA=1,MatrixTypeB=1,MatrixTypeC=4,Opacity="1,1")
+    for prefix, coords in [("ReferenceImageArea",(0,0,64,32)),("ReferenceDefaultCropArea",(2,2,62,30))]:
+        props(im,**dict(zip([prefix+k for k in ("Left","Top","Right","Bottom")], coords)))
+    values(im,"BlendParams",["7/10","3/4","1/1","1/1"])
+    v = items(im,"ColorVariations",1)[0]
+    for li in items(v,"Linearization",3):
+        values(li,"MapPolynomial",["0","1","0","0"])
+    for li in items(v,"BlackLevels",3):
+        props(li,Black="0,1")
+    digest = bytes(range(16))
+    props(items(v,"ImageGroup",1)[0],OriginalInstanceDigest=digest.hex(),SizeX=64,SizeY=32,
+          Stage3X=60,Stage3Y=28,PixelType=3,Planes=3)
+    ET.ElementTree(root).write(xmp,encoding="utf-8")
+    body=b"II*\0test"
+    record=adobe.RECORD.pack(5,2,digest,64,32,3,3,16+len(body),2,1,0)
+    acr.write_bytes(adobe.HEADER.pack(b"ACR\0",1,b"ARW\0",1,0,digest,len(record)+len(body),52)+record+body)
+    cache = adobe.read_cache(raw)
+    assert cache.blend == (.7,.75) and cache.crop == (2,2,62,30) and cache.digest == digest
+    photo.set(adobe.EXIF+"DateTimeOriginal","2026-12-05T10:58:10.264+08:00")
+    ET.ElementTree(root).write(xmp,encoding="utf-8")
+    with pytest.raises(ValueError, match="另一张原片"):
+        adobe.read_cache(raw)
