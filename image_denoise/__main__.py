@@ -23,7 +23,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output-mode", choices=("source_subdir", "source_dir", "sibling_dir", "fixed"),
                         help="输出位置规则；指定 --output-dir 时默认 fixed")
     parser.add_argument("--format", choices=("tiff", "jpeg"), default="tiff")
-    parser.add_argument("--strength", type=int, default=100, help="降噪强度 0–100")
+    parser.add_argument("--strength", "--luma-strength", type=int, default=100, help="亮度降噪强度 0–100")
+    parser.add_argument("--chroma-strength", type=int, help="彩噪降噪强度 0–100，省略时沿用亮度强度")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     parser.add_argument("-j", "--workers", type=int, default=2, help="并行照片数 1–4，仍受内存预算限制")
     parser.add_argument("--json", action="store_true", help="每张照片输出一行 JSON")
@@ -31,7 +32,7 @@ def main(argv=None) -> int:
     options = DenoiseOptions(output_mode=args.output_mode or ("fixed" if args.output_directory else "source_subdir"),
                              subdir=args.subdir, output_directory=args.output_directory,
                              format=args.format, strength=args.strength, device=args.device,
-                             workers=args.workers)
+                             workers=args.workers, chroma_strength=args.chroma_strength)
     stop = threading.Event()
     previous_handler = None
     if threading.current_thread() is threading.main_thread():

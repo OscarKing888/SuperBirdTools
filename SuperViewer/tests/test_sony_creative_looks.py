@@ -254,6 +254,46 @@ def test_shadow_check_catches_local_color_corruption_below_global_tolerance():
     assert not worker._shadow_mismatch(reference, actual)
 
 
+def test_no_look_reuses_full_prediction_across_channel_strengths(tmp_path, monkeypatch):
+    from app_common import image_pixels
+    from image_denoise import engine, models
+    from image_denoise.blend import blend_prediction
+
+    raw = tmp_path / "原片.ARW"
+    model = tmp_path / "weights"
+    raw.touch()
+    model.touch()
+    cache = tmp_path / "stages"
+    cache.mkdir()
+    rng = np.random.default_rng(31)
+    src, pred = rng.random((2, 16, 12, 3), dtype=np.float32)
+    calls = []
+    class Model:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def denoise(self, image):
+            calls.append("model")
+            np.testing.assert_array_equal(image, src)
+            return pred.copy(), "cpu", 512
+
+    monkeypatch.setattr(worker, "catalogue", lambda _: pytest.fail("仅降噪不应调用 Sony 外观"))
+    monkeypatch.setattr(models, "resolve_model_path", lambda: model)
+    monkeypatch.setattr(engine, "DenoiseEngine", Model)
+    def decode(_path):
+        calls.append("raw")
+        return SimpleNamespace(rgb=src.copy())
+    monkeypatch.setattr(image_pixels, "decode_image", decode)
+    for luma, chroma in [(0, 0), (60, 60), (60, 98), (60, 60), (0, 98)]:
+        worker.render(raw, worker.NO_LOOK, "denoise", tmp_path, stage_cache=cache, write_proxy=False,
+                      luma_strength=luma, chroma_strength=chroma)
+        actual = np.load(tmp_path / "pixels.npy")
+        expected = blend_prediction(src, pred.copy(), luma, chroma)
+        np.testing.assert_array_equal(actual, np.rint(expected * 65535))
+    assert calls == ["raw", "model"]
+
+
 def test_denoised_stage_reuses_only_matching_inputs_without_mutating_saved_pixels(tmp_path):
     calls = []
     def compute():

@@ -10,10 +10,12 @@ SuperViewer 使用本地 NAFNet-SIDD width64 模型对照片进行 RGB 降噪。
 
 - 输出到每张照片所在目录下的子目录（默认 `denoised`）、原图同目录、原目录的平级目录（`原目录名_denoised`）、固定目录，或每次弹框选择目录。命名与位置策略复用 `app_common.image_output_paths`，设置与照片编辑分别保存。
 - TIFF（默认 16 位，保留透明度），或 JPEG（质量 95、无色度抽样）。有透明度的图片不能输出 JPEG。
-- 强度 0–100%，默认 100%。这是原像素与模型结果的混合比例，不是模型训练噪声级别；0% 只完成显影/格式转换。
+- 亮度降噪和彩噪降噪各为 0–100%。较低的亮度强度保留更多明暗细纹，较高的彩噪强度抑制彩色斑点。两项相等时复现原有单强度的输出，两项均为 0 时只显影和转换格式。新安装默认双 100%，旧配置的单强度自动用于两项。
 - 设备自动选择 CUDA、MPS 或 CPU；可以强制 CPU。同时处理照片默认 2 张、上限 4 张，还受浏览器池分析配额及可用内存限制。
 
 成片为 `<原主干>_denoised.tif/jpg`，对应同名 `.xmp`；冲突自动追加 `_2` 等编号。比较名称时统一 Unicode 规范化并忽略大小写。目录扫描先固定源文件集合，排除隐藏缓存目录、默认/指定的降噪子目录以及当前固定输出目录，不跟随目录符号链接。目录扫描也跳过已有 `_denoised` 成片；需要再次处理时可显式选择该文件。
+
+在支持的索尼 ARW 上，可在 Camera RAW 选「SuperViewer 内置降噪」，把机内外观设为「仅降噪（无外观）」。亮度和彩噪使用与批量降噪相同的普通 sRGB 显影、模型预测和混合。调整数字会自动更新主图；关闭「预览降噪」可对照原片，「导出降噪成片」使用选定参数。每个视口的当前照片保留自己的调整，批量设置用于新照片。
 
 两款应用预览工具栏的来源按钮按“默认预览 → 显示 RAW → 显示降噪”循环；右侧箭头展开互斥单选菜单，可直接选择目标来源。菜单勾选与该视口实际模式同步，非 RAW 照片跳过 RAW，A/B 两侧独立记忆本会话选择。“显示降噪”只查找已有成片，缺失或损坏时回退原图并在预览状态中提示。文件查找、XMP 校验及成片解码都在完整预览 worker 中执行；长按仍显示原照片的精确档位缩略图，松键后才升级成片。当前照片的降噪任务完成后，已处于降噪模式的视口自动刷新。
 
@@ -56,6 +58,7 @@ CUDA 默认一次处理一块。在 CUDA 版 SuperViewer 所在目录用本机�
 ```bash
 .venv/bin/python3 -m image_denoise /path/to/photos --recursive
 .venv/bin/python3 -m image_denoise /path/to/photo.ARW --output-dir /path/to/outputs --format jpeg --strength 80 --device cpu --workers 2
+.venv/bin/python3 -m image_denoise /path/to/photo.ARW --luma-strength 60 --chroma-strength 98
 .venv/bin/python3 build_tools/download_denoise_model.py --check-only
 .venv/bin/python3 SuperViewer/entry.py --check-denoise --device cpu --output /tmp/denoise-check.json
 ```

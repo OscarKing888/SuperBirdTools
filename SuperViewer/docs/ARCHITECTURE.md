@@ -663,9 +663,9 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ## 索尼 RAW 创意外观
 
-Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 在选择外观或像素来源后自动更新活动主图。组内复选框与工具栏的“调整前”共用原图，导出始终使用选中的外观。
+Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 在选择外观、像素来源或内置降噪强度后自动更新活动主图。组内复选框与工具栏的“调整前”共用原图，导出当前参数的全尺寸母片。内置降噪的两项百分比初值来自批量降噪设置，随后随各视口的当前照片保留。「仅降噪（无外观）」使用与批量入口一致的 sRGB 显影；选用机内外观时在现有 Sony 线性阶段的编码域内混合。两者共用[亮度和色差混合](../../image_denoise/blend.py)，独立的中间缓存保留全强度模型输出。
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。
-当前输入最近两份全分辨率成片可立即复用（显示缓冲区合计超过 480 MiB 时保留一份）。缓存按 RAW、外观、来源和配对路径区分，复用前核对输入文件版本。长时间降噪时继续选择外观只提交最终选择。
+当前输入最近两份全分辨率成片可立即复用（显示缓冲区合计超过 480 MiB 时保留一份）。缓存按 RAW、外观、来源、内置降噪双强度和配对路径区分，复用前核对输入文件版本。长时间降噪时继续选择外观或调整强度只显示最终选择。
 PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目录都可在分组内编辑。选好外观即可直接导出，
 复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。
 [PhotoEditPreviewBridge](../superviewer/photo_edit_preview.py) 让 A/B 两侧独立保留所应用的外观和调整前对照。

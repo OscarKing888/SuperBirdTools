@@ -16,6 +16,14 @@ class DenoiseOptions:
     strength: int = 100
     device: str = "auto"
     workers: int = 2
+    chroma_strength: int | None = None
+
+    def strengths(self) -> tuple[int, int]:
+        """旧调用只给 strength 时，亮度与彩噪沿用同一百分比。"""
+        chroma = self.strength if self.chroma_strength is None else self.chroma_strength
+        if not (0 <= self.strength <= 100 and 0 <= chroma <= 100):
+            raise ValueError("亮度降噪和彩噪降噪强度必须为 0–100")
+        return self.strength, chroma
 
 
 @dataclass(frozen=True)

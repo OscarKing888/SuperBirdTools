@@ -35,7 +35,7 @@ def current_denoise_options() -> DenoiseOptions:
     options = get_runtime_user_options()
     return DenoiseOptions(**{key: options[f"denoise_{key}"] for key in
                             ("output_mode", "subdir", "output_directory", "format",
-                             "strength", "device", "workers")})
+                             "strength", "chroma_strength", "device", "workers")})
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ class DenoiseWorker(QThread):
                 return
             self.results = run_batch(paths, self.job.options, pool=self._pool,
                                      engine=(self._holder.engine(self.job.options.device)
-                                             if self.job.options.strength else None),
+                                             if any(self.job.options.strengths()) else None),
                                      cancelled=self.cancelled, on_result=self._publish_result,
                                      on_progress=self.progress_changed.emit,
                                      on_status=self.status_changed.emit, on_tile=self.tile_progress.emit,

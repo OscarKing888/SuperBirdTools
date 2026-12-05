@@ -27,8 +27,8 @@ def _open(window, tmp_path, monkeypatch):
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存")
 
-    def render(raw, look, mode, external, folder, cancelled, *, stage_cache):
-        calls.append(("render", raw, look, mode, external))
+    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None):
+        calls.append(("render", raw, look, mode, external, strengths))
         paths = [raw, external] if external is not None else [raw]
         (folder / "result.json").write_text(json.dumps({"inputs": fingerprint(paths)}))
         (folder / "pixels.npy").touch()
@@ -193,6 +193,52 @@ def test_export_during_automatic_render_uses_one_master(window, tmp_path, monkey
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert [call[0] for call in calls[1:]] == ["render", "export"]
     assert window.preview_panel.edit_before() and section.look.isEnabled()
+
+
+def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    previous_look = section.look.currentData()
+    assert not section.luma.isVisible() and section.look.findData(ui.NO_LOOK) == -1
+    section.mode.setCurrentIndex(section.mode.findData("denoise"))
+    section.look.setCurrentIndex(section.look.findData(ui.NO_LOOK))
+    section.luma.setValue(60)
+    section.chroma.setValue(98)
+    _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
+    assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98))
+    assert section.luma.isVisible() and section.chroma.isVisible()
+    assert section.export_button.text() == "导出降噪成片"
+    section.chroma.setValue(60)
+    _wait_until(lambda: section._job is None and section._selection() in section._results)
+    assert calls[-1][-1] == (60, 60)
+    render_count = len(calls)
+    section.chroma.setValue(98)
+    assert len(calls) == render_count and section._selection() in section._results
+    section.preview_check.click()
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1][0:3] == ("export", ui.NO_LOOK, "denoise")
+    section.mode.setCurrentIndex(section.mode.findData("raw"))
+    assert not section.chroma.isVisible() and section.look.currentData() == previous_look
+    assert section.look.findData(ui.NO_LOOK) == -1
+
+
+def test_no_look_remains_selectable_without_sony_tables(tmp_path, monkeypatch):
+    raw = tmp_path / "原片.ARW"
+    raw.touch()
+    def no_tables(*_args):
+        raise ValueError("缺少机内外观表")
+    monkeypatch.setattr(task, "_run", no_tables)
+    info = task.read_choices(raw, "", tmp_path, lambda: False)
+    section = ui.SonyLookSection()
+    try:
+        section.photo = raw
+        section._load_choices(info)
+        assert section._selection() is None and "缺少机内外观表" in section.status.text()
+        section.mode.setCurrentIndex(section.mode.findData("denoise"))
+        assert section._selection().look == ui.NO_LOOK and section.look.count() == 1
+    finally:
+        section.shutdown()
+        section.deleteLater()
 
 
 def test_full_resolution_qimage_uses_exact_export_channels(tmp_path, monkeypatch):

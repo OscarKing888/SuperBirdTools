@@ -222,25 +222,24 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         denoise_grid.addWidget(self._combo_denoise_format, 3, 1, 1, 2)
         denoise_layout.addWidget(self.option_groups["输出文件"])
         denoise_grid = grid_group("降噪处理")
-        self._spin_denoise_strength = QSpinBox(denoise)
-        self._spin_denoise_strength.setRange(0, 100)
-        self._spin_denoise_strength.setSuffix(" %")
-        self._spin_denoise_strength.setValue(int(opts["denoise_strength"]))
-        self._spin_denoise_strength.setToolTip("100% 使用完整降噪结果；降低强度会与原图混合，保留更多纹理。")
-        denoise_grid.addWidget(QLabel("降噪强度"), 4, 0)
-        denoise_grid.addWidget(self._spin_denoise_strength, 4, 1)
+        from .denoise_strength_fields import denoise_strength_fields
+        strength_fields = denoise_strength_fields(denoise, opts)
+        self._spin_denoise_strength, self._spin_denoise_chroma = strength_fields
+        for row, field in enumerate(strength_fields):
+            denoise_grid.addWidget(QLabel(field.accessibleName()), row, 0)
+            denoise_grid.addWidget(field, row, 1)
         self._combo_denoise_device = QComboBox(denoise)
         for label, value in (("自动（CUDA → MPS → CPU）", "auto"), ("CPU", "cpu")):
             self._combo_denoise_device.addItem(label, value)
         self._combo_denoise_device.setCurrentIndex(max(0, self._combo_denoise_device.findData(opts["denoise_device"])))
-        denoise_grid.addWidget(QLabel("计算设备"), 5, 0)
-        denoise_grid.addWidget(self._combo_denoise_device, 5, 1, 1, 2)
+        denoise_grid.addWidget(QLabel("计算设备"), 2, 0)
+        denoise_grid.addWidget(self._combo_denoise_device, 2, 1, 1, 2)
         self._spin_denoise_workers = QSpinBox(denoise)
         self._spin_denoise_workers.setRange(1, 4)
         self._spin_denoise_workers.setValue(int(opts["denoise_workers"]))
         self._spin_denoise_workers.setToolTip("多张照片并行解码和保存；模型逐块推理。实际并行数受共享线程池与可用内存限制。")
-        denoise_grid.addWidget(QLabel("最多并行照片数"), 6, 0)
-        denoise_grid.addWidget(self._spin_denoise_workers, 6, 1)
+        denoise_grid.addWidget(QLabel("最多并行照片数"), 3, 0)
+        denoise_grid.addWidget(self._spin_denoise_workers, 3, 1)
         denoise_layout.addWidget(self.option_groups["降噪处理"])
         denoise_note = QLabel("NAFNet RGB 降噪。原图保持不变，重名成片会自动编号。\n"
                              "RAW 将先渲染为 sRGB 再降噪。\n"
@@ -425,6 +424,7 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
             "denoise_output_directory": self._edit_denoise_directory.text().strip(),
             "denoise_format": str(self._combo_denoise_format.currentData()),
             "denoise_strength": self._spin_denoise_strength.value(),
+            "denoise_chroma_strength": self._spin_denoise_chroma.value(),
             "denoise_device": str(self._combo_denoise_device.currentData()),
             "denoise_workers": self._spin_denoise_workers.value(),
             **self._photo_edit_output.selected_options(),

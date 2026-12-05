@@ -19,8 +19,11 @@ except ImportError:
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.image_processing_types import ImageProcessingCancelled
+from app_common.superviewer_user_options import get_runtime_user_options
+from .denoise_strength_fields import denoise_strength_fields
 from .photo_edit_controller import EditWorker
 from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, render_look, result_is_current
+from .sony_look_worker import NO_LOOK
 
 MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
          "external": "外部降噪成片", "acr": "Adobe ACR 降噪"}
@@ -58,6 +61,7 @@ class LookSelection(NamedTuple):
     look: str
     mode: str
     external: Path | None
+    strengths: tuple[int, int] | None
 
 
 @dataclass
@@ -68,6 +72,8 @@ class ViewportChoice:
     mode: str
     look: str
     preview: bool
+    strengths: tuple[int, int]
+    last_camera_look: str | None
 
 
 class SonyLookSection(CollapsibleSection):
@@ -85,6 +91,7 @@ class SonyLookSection(CollapsibleSection):
         self._results = OrderedDict()
         self._viewport_settings = {}
         self._restoring = None
+        self._last_camera_look = None
         self._action = ""
         self._want_export = self._want_preview = False
         self._timer = QTimer(self)
@@ -103,9 +110,10 @@ class SonyLookSection(CollapsibleSection):
         for key, label in MODES.items():
             self.mode.addItem(label, key)
         self.look = QComboBox(self.body)
+        self.luma, self.chroma = denoise_strength_fields(self.body, get_runtime_user_options())
         self.preview_check = QCheckBox("预览外观", self.body)
         self.preview_check.setChecked(True)
-        self.preview_check.setToolTip("取消勾选可查看原片。导出始终使用选中的机内外观。")
+        self.preview_check.setToolTip("取消勾选可查看原片。导出使用当前选择的处理参数。")
         self.raw_field = LocalPathEdit(self.body)
         self.raw_field.setPlaceholderText("拖入 ARW 或粘贴路径")
         self.external_field = LocalPathEdit(self.body)
@@ -117,6 +125,7 @@ class SonyLookSection(CollapsibleSection):
         self.directory.setPlaceholderText("与原始 ARW 同目录")
         self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
         for title, field in (("配对原片", self.raw_field), ("像素来源", self.mode), ("降噪成片", self.external_field),
+                             (self.luma.accessibleName(), self.luma), (self.chroma.accessibleName(), self.chroma),
                              ("机内外观", self.look), ("导出格式", self.format), ("输出目录", self.directory)):
             field.setAccessibleName(title)
             field.setMinimumWidth(0)
@@ -140,8 +149,10 @@ class SonyLookSection(CollapsibleSection):
         self.status.setTextInteractionFlags(getattr(Qt, "TextInteractionFlag", Qt).TextSelectableByMouse)
         body.addWidget(self.status)
 
-        self.mode.currentIndexChanged.connect(self._settings_changed)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
+        self.luma.valueChanged.connect(self._settings_changed)
+        self.chroma.valueChanged.connect(self._settings_changed)
         self.look.activated.connect(self._look_activated)
         self.external_field.textChanged.connect(self._settings_changed)
         self.raw_field.textEdited.connect(self._raw_edited)
@@ -166,7 +177,22 @@ class SonyLookSection(CollapsibleSection):
             if not self.external_field.text().strip():
                 return None
             external = input_path(self.external_field.text(), self.photo)
-        return LookSelection(self.raw, look, mode, external)
+        strengths = (self.luma.value(), self.chroma.value()) if mode == "denoise" else None
+        return LookSelection(self.raw, look, mode, external, strengths)
+
+    def _update_denoise_look(self):
+        index = self.look.findData(NO_LOOK)
+        with QSignalBlocker(self.look):
+            if self.mode.currentData() == "denoise" and self.raw is not None and index < 0:
+                self.look.addItem("仅降噪（无外观）", NO_LOOK)
+            elif self.mode.currentData() != "denoise" and index >= 0:
+                if self.look.currentData() == NO_LOOK:
+                    self.look.setCurrentIndex(self.look.findData(self._last_camera_look))
+                self.look.removeItem(index)
+
+    def _mode_changed(self):
+        self._update_denoise_look()
+        self._settings_changed()
 
     def _controls(self):
         paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
@@ -175,10 +201,15 @@ class SonyLookSection(CollapsibleSection):
         for field in (self.mode, self.look, self.preview_check, self.format, self.directory):
             self._row_visible(field, show_options)
         self._row_visible(self.external_field, self.mode.currentData() == "external" and not paired)
+        for field in (self.luma, self.chroma):
+            self._row_visible(field, show_options and self.mode.currentData() == "denoise")
+        only = self.look.currentData() == NO_LOOK
+        self.preview_check.setText("预览降噪" if only else "预览外观")
+        self.export_button.setText("导出降噪成片" if only else "导出外观")
         self.export_button.setVisible(show_options)
         available = not (self._closing or self._suspended)
         exporting = self._want_export or self._action == "export"
-        for field in (self.mode, self.look, self.external_field, self.format, self.directory):
+        for field in (self.mode, self.look, self.luma, self.chroma, self.external_field, self.format, self.directory):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
         self.preview_check.setEnabled(available and bool(self.raw))
@@ -192,6 +223,8 @@ class SonyLookSection(CollapsibleSection):
         self.status.setVisible(bool(message))
 
     def _settings_changed(self):
+        if self.look.currentData() and self.look.currentData() != NO_LOOK:
+            self._last_camera_look = self.look.currentData()
         self._want_preview = self.preview_check.isChecked()
         key = self._selection()
         # 同一输入换外观时让在途的降噪完成一次。改换输入时立刻交出工作进程。
@@ -230,7 +263,8 @@ class SonyLookSection(CollapsibleSection):
         if self.photo and self.raw:
             self._viewport_settings[self._viewport] = ViewportChoice(
                 self.photo, self.raw_field.text(), self.external_field.text(),
-                self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked())
+                self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked(),
+                (self.luma.value(), self.chroma.value()), self._last_camera_look)
         saved = self._viewport_settings.get(viewport)
         self._restoring = saved if saved and saved.photo == photo else None
         self._timer.stop()
@@ -241,6 +275,14 @@ class SonyLookSection(CollapsibleSection):
         if photo != self.photo:
             self._clear_results()
         self.photo, self._viewport, self.raw = photo, viewport, None
+        if self._restoring:
+            strengths = self._restoring.strengths
+        else:
+            opts = get_runtime_user_options()
+            strengths = opts["denoise_strength"], opts["denoise_chroma_strength"]
+        with QSignalBlocker(self.luma), QSignalBlocker(self.chroma):
+            self.luma.setValue(strengths[0])
+            self.chroma.setValue(strengths[1])
         with QSignalBlocker(self.mode), QSignalBlocker(self.look), QSignalBlocker(self.external_field):
             self.look.clear()
             self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
@@ -313,23 +355,26 @@ class SonyLookSection(CollapsibleSection):
             result = None
         if result:
             self._results.move_to_end(key)
-            label = self.look.currentText().split()[0]
+            label = "仅降噪" if key.look == NO_LOOK else self.look.currentText().split()[0]
             if self._want_preview:
                 self._want_preview = False
-                self.applied.emit(str(self.photo), label, result.image)
+                self.applied.emit(str(self.photo), NO_LOOK if key.look == NO_LOOK else label, result.image)
                 if self._action != "export":
-                    self._message(f"外观 {label} · {result.image.width()} × {result.image.height()}", result.detail)
+                    title = label if key.look == NO_LOOK else f"外观 {label}"
+                    self._message(f"{title} · {result.image.width()} × {result.image.height()}", result.detail)
             if self._want_export and not self._job:
                 self._want_export = False
-                self._start("export", partial(export_look, self.raw, label, key.mode, self.format.currentData(),
-                            self.directory.text().strip()), "正在导出外观…", workspace=result.workspace)
+                self._start("export", partial(export_look, self.raw, NO_LOOK if key.look == NO_LOOK else label,
+                            key.mode, self.format.currentData(), self.directory.text().strip()),
+                            "正在导出…", workspace=result.workspace)
         elif not self._job and (self.isVisible() or self._want_export):
             if self._stage_dir is None:
                 self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
             self._job_key = key
             self._working_stage = self._stage_dir
-            self._start("render", partial(render_look, *key, stage_cache=Path(self._stage_dir.name)),
-                        f"正在显影 {self.look.currentText().split()[0]}…")
+            self._start("render", partial(render_look, key.raw, key.look, key.mode, key.external,
+                                          strengths=key.strengths, stage_cache=Path(self._stage_dir.name)),
+                        "正在降噪…" if key.look == NO_LOOK else f"正在显影 {self.look.currentText().split()[0]}…")
 
     def _load_choices(self, info):
         self.raw = info["raw"]
@@ -341,8 +386,6 @@ class SonyLookSection(CollapsibleSection):
             self.look.clear()
             for key, label in info["looks"].items():
                 self.look.addItem(label + (" · 拍摄时" if key == info["shot"] else ""), key)
-            look = saved.look if saved and saved.look in info["looks"] else info.get("shot")
-            self.look.setCurrentIndex(self.look.findData(look))
             self._adobe.setEnabled(bool(info.get("adobe")))
             self._adobe.setToolTip(info.get("adobe") or info.get("adobe_unavailable", "需要同名 ACR 和 XMP"))
             if saved and (saved.mode != "acr" or self._adobe.isEnabled()):
@@ -350,6 +393,15 @@ class SonyLookSection(CollapsibleSection):
             elif self.mode.currentData() == "acr" and not self._adobe.isEnabled():
                 fallback = "raw" if self.photo.suffix.lower() == ".arw" else "external"
                 self.mode.setCurrentIndex(self.mode.findData(fallback))
+            self._update_denoise_look()
+            self._last_camera_look = (saved.last_camera_look if saved and saved.last_camera_look in info["looks"]
+                                      else info.get("shot"))
+            look = saved.look if saved and self.look.findData(saved.look) >= 0 else self._last_camera_look
+            if look is None and self.mode.currentData() == "denoise":
+                look = NO_LOOK
+            self.look.setCurrentIndex(self.look.findData(look))
+            if look != NO_LOOK:
+                self._last_camera_look = look
         self._restoring = None
         self._message(info.get("hint", ""))
 
@@ -392,7 +444,8 @@ class SonyLookSection(CollapsibleSection):
                     sum(item.image.sizeInBytes() for item in self._results.values()) > 480 * 1024**2):
                 self._results.popitem(last=False)[1].workspace.cleanup()
             if selected and not self._want_preview:
-                self._message(f"外观 {self.look.currentText().split()[0]} 已就绪", detail)
+                title = "降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}"
+                self._message(f"{title}已就绪", detail)
         elif selected and (job.error or job.stop_event.is_set() and action != "export"):
             if job.error and not isinstance(job.error, ImageProcessingCancelled):
                 self._want_export = self._want_preview = False

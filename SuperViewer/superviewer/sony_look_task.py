@@ -18,6 +18,7 @@ except ImportError:
 from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
+from .sony_look_worker import NO_LOOK
 
 EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
 
@@ -81,15 +82,21 @@ def read_choices(photo, raw_hint, folder, cancelled):
     if raw is None or raw.suffix.lower() != ".arw" or not raw.is_file():
         hint = "未找到指定的 ARW 原片。" if raw_hint else "未找到同名 ARW。"
         return {"raw": None, "external": external, "looks": {}, "hint": hint}
-    _run("catalogue", folder, ["--raw", raw], cancelled)
+    try:
+        _run("catalogue", folder, ["--raw", raw], cancelled)
+    except ValueError as exc:
+        # 常规内置降噪由 LibRaw 显影，独立于索尼机内外观表和专用解码器。
+        return dict(raw=raw, external=external, looks={}, hint=f"{exc}。可选择内置降噪单独处理原片。")
     info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
     return dict(info, raw=raw, external=external)
 
 
-def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None):
+def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
+    if strengths is not None:
+        args.extend(["--luma-strength", strengths[0], "--chroma-strength", strengths[1]])
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
@@ -129,6 +136,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled):
                                  output_directory=str(input_path(directory, raw)) if directory else "",
                                  format=fmt)
     suffix = label if mode == "raw" else f"{label}_{mode}"
+    if label == NO_LOOK:
+        suffix = "denoised"
     destination, = allocate_outputs([raw], options, suffix=suffix)
     _run("export", folder, ["--destination", destination], cancelled)
     return Path(destination)

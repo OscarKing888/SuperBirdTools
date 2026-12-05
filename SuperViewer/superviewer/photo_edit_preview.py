@@ -83,18 +83,20 @@ class PhotoEditPreviewBridge(QObject):
             self._changing_sony_view = False
 
     def _show_sony_look(self, source, label, image):
+        from .sony_look_worker import NO_LOOK
         preview = self.ab.active_panel()
         if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
             return
         self.controller.cancel_render(preview)
         self._requests.pop(preview, None)
         self._sony_comparison[preview] = source_key(source)
-        self._sony_looks[preview] = (source_key(source), label, image)
+        description = "内置降噪" if label == NO_LOOK else f"索尼外观 {label}"
+        self._sony_looks[preview] = (source_key(source), description, image)
         if preview.preview_source_mode() == "edited" and not preview.edit_before():
             preview.refresh_edited_preview()
         else:
             self._set_sony_view(preview, before=False)
-        preview.show_cached_edited_preview(source, image, f"索尼外观 {label}")
+        preview.show_cached_edited_preview(source, image, description)
 
     def sync_target(self,source):
         if source_key(source)!=source_key(self.controller.current_source):
@@ -159,7 +161,7 @@ class PhotoEditPreviewBridge(QObject):
             return
         look = self._sony_looks.get(preview)
         if look is not None and look[0] == source_key(path):
-            preview.apply_edited_preview(token, path, look[2], full=True, label=f"索尼外观 {look[1]}")
+            preview.apply_edited_preview(token, path, look[2], full=True, label=look[1])
             return
         # 画布始终接收原尺寸像素；去抖、取消和串行后台渲染由控制器负责。
         request_id = self.controller.request_render(path,preview,full=True)

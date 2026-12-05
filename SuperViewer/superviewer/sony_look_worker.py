@@ -12,6 +12,10 @@ import tempfile
 
 import numpy as np
 
+from image_denoise.blend import blend_prediction
+from image_denoise.types import DenoiseOptions
+
+NO_LOOK = "none"
 LOOK_LABELS = {"Standard": "ST", "Vivid": "VV", "Neutral": "NT", "Portrait": "PT",
                "FL": "FL", "FL2": "FL2", "FL3": "FL3", "VV2": "VV2",
                "IN": "IN", "SH": "SH", "BW": "BW", "Sepia": "SE"}
@@ -72,6 +76,35 @@ def _denoise_linear(linear, predict=None):
     return linear
 
 
+def _mix_linear_strengths(linear, full, strengths):
+    if strengths == (100, 100):
+        return full
+    # 在模型使用的相同编码域混合。完整强度的校正缓存可供不同外观和强度反复使用。
+    encoded = np.sqrt(np.arange(65536, dtype=np.float32) / 65535)
+    for row in range(0, len(linear), 128):
+        band = slice(row, row + 128)
+        rgb = blend_prediction(encoded[linear[band]], encoded[full[band]], *strengths)
+        linear[band] = np.rint(rgb * rgb * 65535).astype(np.uint16)
+    return linear
+
+
+def _denoise_only(raw, strengths, stage_cache, inputs):
+    from app_common.image_pixels import decode_image
+    from image_denoise.engine import DenoiseEngine
+    from image_denoise.cuda_profile import stage_token
+
+    # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
+    source = _cached_stage(stage_cache, "srgb-source", {str(raw): inputs[str(raw)]}, lambda: decode_image(raw).rgb)
+    rgb = source
+    if any(strengths):
+        def predict():
+            with DenoiseEngine() as engine:
+                return engine.denoise(source)[0]
+        full = _cached_stage(stage_cache, "srgb-nafnet", [inputs, stage_token()], predict)
+        rgb = blend_prediction(source, full, *strengths)
+    return np.rint(np.clip(rgb, 0, 1) * 65535).astype(np.uint16)
+
+
 def _shadow_mismatch(reference, actual):
     import cv2
     # 空间锐化可以影响边缘；只在周围同样暗的平坦区域核对独立、逐点的外观表结果。
@@ -119,7 +152,7 @@ def _metal_supported():
 
 
 def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=None,
-                  stage_inputs=None, diagnostics=None, denoise_predict=None):
+                  stage_inputs=None, diagnostics=None, denoise_predict=None, strengths=(100, 100)):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -166,18 +199,23 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
             step = 16
             samples = np.ascontiguousarray(linear[::step, ::step])
             reference = super().render(samples, pointwise=True, strip=0, output_bits=14)
-            if denoise and denoise_predict is not None:
-                # 校准的每一种批次都必须重新计算，不能复用普通预览或前一个批次的像素。
-                linear = _denoise_linear(linear, denoise_predict)
-            elif denoise:
-                # FP32 计算图与旧内核有微小舍入差异，持久缓存按降噪实现版本隔离。
-                signature = ["nafnet-fp32-v2", stage_inputs, use_metal]
-                if stage_cache is not None:
-                    from image_denoise.cuda_profile import stage_token
-                    token = stage_token()
-                    if token is not None:
-                        signature.append(token)
-                linear = _cached_stage(stage_cache, "nafnet", signature, partial(_denoise_linear, linear))
+            if denoise:
+                def predict_full():
+                    # 双 100% 沿用原地校正。其余档位只在缺少缓存时复制待混合的线性输入。
+                    source = linear if strengths == (100, 100) else linear.copy()
+                    return _denoise_linear(source, denoise_predict)
+                if denoise_predict is not None:
+                    # 校准每种批次均完整推理。
+                    full = predict_full()
+                else:
+                    signature = ["nafnet-fp32-v2", stage_inputs, use_metal]
+                    if stage_cache is not None:
+                        from image_denoise.cuda_profile import stage_token
+                        token = stage_token()
+                        if token is not None:
+                            signature.append(token)
+                    full = _cached_stage(stage_cache, "nafnet", signature, predict_full)
+                linear = _mix_linear_strengths(linear, full, strengths)
             # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
             options["reuse_input"] = False
             image = super().render(linear, **options)
@@ -236,7 +274,8 @@ def cancelled(folder):
     return (folder / "cancel").exists()
 
 
-def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True):
+def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
+           luma_strength=100, chroma_strength=None):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
@@ -249,14 +288,20 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     if mode == "acr":
         from .sony_look_adobe import sidecars
         paths.extend(sidecars(raw))
-    if mode == "denoise":
+    strengths = DenoiseOptions(strength=luma_strength, chroma_strength=chroma_strength).strengths()
+    denoise = mode == "denoise" and any(strengths)
+    if denoise:
         from image_denoise.models import resolve_model_path
         paths.append(resolve_model_path())
     initial = fingerprint(paths)
-    info = catalogue(raw)
     diagnostics = {}
     detail = ""
-    if mode == "acr":
+    denoise_only = mode == "denoise" and look == NO_LOOK
+    if not denoise_only:
+        info = catalogue(raw)
+    if denoise_only:
+        pixels = _denoise_only(raw, strengths, stage_cache, initial)
+    elif mode == "acr":
         from .sony_look_adobe import denoised_mosaic, read_cache
         cache = read_cache(raw, paths[1:])
         from .sony_look_transfer import _blocks, MAX_ERROR
@@ -268,11 +313,14 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             raise ValueError(f"ACR 与同张 RAW 目标显影的平均 RGB 差 {error:.2%}，超过 5%")
         detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
     else:
-        pixels = native_pixels(raw, look, info, denoise=mode == "denoise",
+        pixels = native_pixels(raw, look, info, denoise=denoise, strengths=strengths,
                                stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics)
         if mode == "external":
             from .sony_look_transfer import apply_paired_look
             pixels, detail = apply_paired_look(external, pixels, raw)
+    if mode == "denoise":
+        detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
+        diagnostics["denoise_strengths"] = strengths
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
@@ -330,12 +378,18 @@ def export(folder, destination):
            ".tiff": "tiff"}.get(destination.suffix.lower())
     if not fmt:
         raise ValueError("请选择 PNG、TIFF 或 JPEG")
-    def prepare(sidecar, width, height):
-        sidecar.write_bytes(output_sidecar(raw, record, width, height))
     image = np.load(folder / "pixels.npy", mmap_mode="r", allow_pickle=False)
+    if record["look"] == NO_LOOK and record["mode"] == "denoise":
+        from image_denoise.export import _prepare_sidecar
+        prepare = partial(_prepare_sidecar, raw)
+        metadata_writer = copy_output_metadata
+    else:
+        def prepare(sidecar, width, height):
+            sidecar.write_bytes(output_sidecar(raw, record, width, height))
+        metadata_writer = partial(copy_output_metadata, strip_edit_settings=True)
     export_pixels(raw, destination, image.astype(np.float32) / 65535, None, fmt,
                   prepare_sidecar=prepare, cancelled=partial(cancelled, folder), validate_source=partial(verify_inputs, record["inputs"]),
-                  metadata_writer=partial(copy_output_metadata, strip_edit_settings=True))
+                  metadata_writer=metadata_writer)
 
 
 def main(argv=None):
@@ -344,6 +398,8 @@ def main(argv=None):
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--look")
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
+    parser.add_argument("--luma-strength", type=int, default=100)
+    parser.add_argument("--chroma-strength", type=int)
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
@@ -363,7 +419,8 @@ def main(argv=None):
             export(args.folder, args.destination)
         else:
             render(args.raw, args.look, args.mode, args.folder, args.external,
-                   stage_cache=args.stage_cache, write_proxy=not args.no_proxy)
+                   stage_cache=args.stage_cache, write_proxy=not args.no_proxy,
+                   luma_strength=args.luma_strength, chroma_strength=args.chroma_strength)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

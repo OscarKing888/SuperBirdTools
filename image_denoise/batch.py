@@ -35,8 +35,7 @@ def validate_options(options: DenoiseOptions) -> None:
         raise ValueError("请先选择降噪输出目录")
     if options.format not in {"tiff", "jpeg"}:
         raise ValueError("降噪输出格式必须为 TIFF 或 JPEG")
-    if not 0 <= options.strength <= 100:
-        raise ValueError("降噪强度必须为 0–100")
+    options.strengths()
     if not 1 <= options.workers <= 4:
         raise ValueError("降噪并行照片数必须为 1–4")
     if options.device not in {"auto", "cpu", "cuda", "mps"}:
@@ -193,7 +192,8 @@ def run_batch(paths, options: DenoiseOptions, *, pool=None, engine=None, cancell
         return [results.get(i, DenoiseResult(p, destinations[i], "cancelled"))
                 for i, p in enumerate(paths)]
 
-    owns_engine = engine is None and bool(options.strength)
+    needs_model = any(options.strengths())
+    owns_engine = engine is None and needs_model
     if owns_engine:
         from .engine import DenoiseEngine
 
@@ -204,7 +204,7 @@ def run_batch(paths, options: DenoiseOptions, *, pool=None, engine=None, cancell
     if serial and pool is None:
         workers = 1
     try:
-        if engine is not None and options.strength:
+        if engine is not None and needs_model:
             _notify(on_status, "正在加载降噪模型…")
             engine.load(cancelled=is_cancelled)
         if pool is not None:

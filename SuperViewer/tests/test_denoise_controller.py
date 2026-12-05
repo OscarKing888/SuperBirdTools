@@ -189,7 +189,7 @@ def test_shutdown_rejects_late_results_and_waits_for_running_pool_actions(env):
 
 def test_denoise_settings_round_trip_and_output_mode_controls():
     options = {"denoise_output_mode": "fixed", "denoise_output_directory": "/tmp/降噪",
-               "denoise_format": "jpeg", "denoise_strength": 65, "denoise_workers": 3,
+               "denoise_format": "jpeg", "denoise_strength": 65, "denoise_chroma_strength": 98, "denoise_workers": 3,
                "denoise_device": "cpu", "denoise_subdir": "鸟片"}
     dialog = SuperViewerUserOptionsDialog(options=options)
     try:
