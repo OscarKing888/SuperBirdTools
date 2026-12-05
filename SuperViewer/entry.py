@@ -36,6 +36,9 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--check-denoise":
         from superviewer.denoise_diagnostics import main as check_denoise
         raise SystemExit(check_denoise(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--calibrate-cuda-denoise":
+        from superviewer.denoise_cuda_calibration import main as calibrate_denoise
+        raise SystemExit(calibrate_denoise(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == '--check-video':
         # 无窗口的只读打包诊断：不会扫描目录或写入用户的缩略图缓存。
         from superviewer.video_diagnostics import main as check_video

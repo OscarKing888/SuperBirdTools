@@ -1,12 +1,13 @@
 """离线 NAFNet 推理、重叠分块融合和可取消的设备调度。
 
 本模块可以安全地随界面导入；Torch 与模型只在后台首次 load/denoise 时加载。
-CPU 模型只读共享，GPU 每次只执行一块，避免多张照片占满设备内存。
+CPU 模型只读共享，GPU 每次只执行一组分块，避免不同照片同时占用设备内存。
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
 import gc
+from itertools import islice, product
 import logging
 from pathlib import Path
 import threading
@@ -71,6 +72,17 @@ def _is_oom(error: Exception) -> bool:
     ))
 
 
+def _axis_spans(length, tile_size, overlap):
+    starts = _tile_starts(length, tile_size, overlap)
+    spans = []
+    for index, start in enumerate(starts):
+        end = min(length, start + tile_size)
+        before = max(0, starts[index - 1] + tile_size - start) if index else 0
+        after = max(0, end - starts[index + 1]) if index + 1 < len(starts) else 0
+        spans.append((slice(start, end), _axis_weights(end - start, before, after)))
+    return spans
+
+
 class DenoiseEngine:
     """一个批次共用一个引擎；close 等待实际推理结束后释放模型。"""
 
@@ -90,6 +102,7 @@ class DenoiseEngine:
         self._gpu_lock = threading.Lock()
         self._mps_graph = None
         self._graph_disabled = False
+        self._cuda_batch_size = None
         self._active = 0
         self._closed = False
 
@@ -211,7 +224,7 @@ class DenoiseEngine:
             if isinstance(model, MPSGraphRunner):
                 return model.predict(tile)
             with self._torch.inference_mode():
-                # 设备上只存在一块输入与其激活；整张累积图始终位于 CPU。
+                # 单块是所有设备的基准，整张累积图始终位于 CPU。
                 tensor = self._torch.from_numpy(np.ascontiguousarray(tile.transpose(2, 0, 1)))
                 tensor = tensor.unsqueeze(0).to(device=device, dtype=self._torch.float32)
                 prediction = model(tensor)
@@ -223,6 +236,32 @@ class DenoiseEngine:
             return infer()
         with _acquire(self._gpu_lock, cancelled):
             return infer()
+
+    def _infer_batch(self, model, tiles, device, cancelled):
+        with _acquire(self._gpu_lock, cancelled):
+            with self._state:
+                if device in self._disabled_devices:
+                    raise _DeviceUnavailable(f"{device} 已停用")
+                if self._cuda_batch_size == 1:
+                    raise RuntimeError("多块降噪已停用")
+            with self._torch.inference_mode():
+                # NCHW 的 N 只枚举独立照片块，全局池化仍在各块的 H/W 上计算。
+                h, w, channels = tiles[0].shape
+                packed = np.empty((len(tiles), channels, h, w), dtype=np.float32)
+                for plane, tile in zip(packed, tiles):
+                    plane[:] = tile.transpose(2, 0, 1)
+                tensor = self._torch.from_numpy(packed).to(device=device, dtype=self._torch.float32)
+                prediction = model(tensor).permute(0, 2, 3, 1).contiguous().cpu().numpy()
+                if prediction.shape != (len(tiles), *tiles[0].shape):
+                    raise RuntimeError("NAFNet 返回了错误的批次形状")
+                return prediction
+
+    def _verified_cuda_size(self):
+        from .cuda_profile import read_batch_size
+        with self._state:
+            if self._cuda_batch_size is None:
+                self._cuda_batch_size = read_batch_size(self._torch)
+            return self._cuda_batch_size
 
     def _graph_for(self, model, cancelled):
         with _acquire(self._gpu_lock, cancelled):
@@ -245,6 +284,19 @@ class DenoiseEngine:
     def _process_image(self, rgb, model, device, tile_size, cancelled, progress):
         # 两个方向都能取满 512 时才复用固定尺寸图。小图沿用原路径，省去首次编译的开销。
         height, width = rgb.shape[:2]
+        if device == "cuda" and tile_size == _TILE_SIZES[0] and min(height, width) >= tile_size:
+            batch_size = self._verified_cuda_size()
+            if batch_size > 1:
+                try:
+                    return self._run_tiled(rgb, model, device, tile_size, cancelled, progress, batch_size=batch_size)
+                except _DeviceUnavailable:
+                    raise
+                except (RuntimeError, MemoryError) as exc:
+                    _LOG.warning("NAFNet CUDA %d 块推理失败，使用相同尺寸单块整张重算：%s", batch_size, exc)
+                with _acquire(self._gpu_lock, cancelled):
+                    with self._state:
+                        self._cuda_batch_size = 1
+                    self._empty_cache(device)
         graph = None
         if device == "mps" and tile_size == _TILE_SIZES[0] and min(height, width) >= tile_size:
             rows = len(_tile_starts(height, tile_size, _TILE_OVERLAP))
@@ -264,34 +316,33 @@ class DenoiseEngine:
                 self._mps_graph = None
         return self._run_tiled(rgb, model, device, tile_size, cancelled, progress)
 
-    def _run_tiled(self, rgb, model, device, tile_size, cancelled, progress):
+    def _run_tiled(self, rgb, model, device, tile_size, cancelled, progress, *, batch_size=1):
         height, width = rgb.shape[:2]
         overlap = min(_TILE_OVERLAP, tile_size // 2)
-        ys = _tile_starts(height, tile_size, overlap)
-        xs = _tile_starts(width, tile_size, overlap)
+        ys = _axis_spans(height, tile_size, overlap)
+        xs = _axis_spans(width, tile_size, overlap)
         accumulated = np.zeros_like(rgb, dtype=np.float32)
         total_weight = np.zeros((height, width), dtype=np.float32)
         total = len(ys) * len(xs)
         done = 0
         if progress is not None:
             progress(0, total)
-        for row, y in enumerate(ys):
-            bottom = min(height, y + tile_size)
-            before_y = max(0, ys[row - 1] + tile_size - y) if row else 0
-            after_y = max(0, bottom - ys[row + 1]) if row + 1 < len(ys) else 0
-            wy = _axis_weights(bottom - y, before_y, after_y)
-            for column, x in enumerate(xs):
+        positions = product(ys, xs)
+        while group := list(islice(positions, batch_size)):
+            check_cancelled(cancelled)
+            tiles = [rgb[y, x] for (y, _), (x, _) in group]
+            if len(group) == batch_size and batch_size > 1:
+                predictions = self._infer_batch(model, tiles, device, cancelled)
+            else:
+                # 尾组走已验证的单块路径，避免引入未经比较的 cuDNN 批次形状。
+                predictions = (self._infer_tile(model, tile, device, cancelled) for tile in tiles)
+            for ((y, wy), (x, wx)), tile, prediction in zip(group, tiles, predictions):
                 check_cancelled(cancelled)
-                right = min(width, x + tile_size)
-                before_x = max(0, xs[column - 1] + tile_size - x) if column else 0
-                after_x = max(0, right - xs[column + 1]) if column + 1 < len(xs) else 0
-                wx = _axis_weights(right - x, before_x, after_x)
-                weight = wy[:, None] * wx[None, :]
-                prediction = self._infer_tile(model, rgb[y:bottom, x:right], device, cancelled)
-                if prediction.shape != (bottom - y, right - x, 3) or not np.isfinite(prediction).all():
+                if prediction.shape != tile.shape or not np.isfinite(prediction).all():
                     raise RuntimeError("NAFNet 返回了无效的 RGB 像素")
-                accumulated[y:bottom, x:right] += prediction * weight[:, :, None]
-                total_weight[y:bottom, x:right] += weight
+                weight = wy[:, None] * wx[None, :]
+                accumulated[y, x] += prediction * weight[:, :, None]
+                total_weight[y, x] += weight
                 done += 1
                 if progress is not None:
                     progress(done, total)

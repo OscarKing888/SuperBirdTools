@@ -29,13 +29,27 @@ SuperViewer 使用本地 NAFNet-SIDD width64 模型对照片进行 RGB 降噪。
 
 Apple 芯片的 Mac 在照片至少需要 16 个完整的 512×512 分块时，自动使用 MPSGraph 在 GPU 上执行整个 FP32 网络。Camera RAW 的内置降噪和批量降噪共用这条路径。模型权重、分块位置和边缘融合与 PyTorch 版本相同。小图直接使用 PyTorch。加速库不可用或运行失败时，以相同的分块大小在 PyTorch MPS 上重新处理整张照片。
 
-每张照片通过 `DenoiseAction` 提交到浏览器已有 `WorkKind.ANALYSIS` 低优先级任务池。协调器提交前预留估算内存，不让已启动的浏览器线程等待内存额度。CPU 照片可并行推理，GPU 按分块互斥；解码、颜色处理和编码仍在不同照片间并行。不会运行时修改 Torch 全局线程配置；CPU 模式需要减少原生运算线程时，可在启动前设置 `OMP_NUM_THREADS=2`、`MKL_NUM_THREADS=2`。
+每张照片通过 `DenoiseAction` 提交到浏览器已有 `WorkKind.ANALYSIS` 低优先级任务池。协调器提交前预留估算内存。CPU 照片可并行推理，同一降噪引擎每次只向 GPU 提交一组分块。解码、颜色处理和编码可在不同照片间并行。CPU 模式需要减少原生运算线程时，可在启动前设置 `OMP_NUM_THREADS=2`、`MKL_NUM_THREADS=2`。
 
 输出使用 `tifffile`/`imagecodecs` 真正写出 16 位数组；8 位原图转成 16 位不会恢复原本不存在的信息。成片图片保存标准拍摄 EXIF 和 sRGB ICC，XMP 只保存在配套同名侧车，不再内嵌到图片。共享 `exif_io.export_xmp.read_export_xmp` 合并只读原图 XMP（含扩展段）与优先侧车，保留自定义 namespace；方向和尺寸按最终像素校正，超大 XMP 不受 JPEG 单段容量限制。源 RAW/TIFF 的像素数据偏移、压缩与位深结构不能拷贝覆盖成片；含原文件偏移的二进制 MakerNotes 也不复制，避免生成无法再次读取的 TIFF/JPEG。
 
 图片和 XMP 先在目标目录的临时子目录完成，再无覆盖发布。写入失败或取消会清理本次未完成输出；如果清理也失败，错误中列出残留路径。ExifTool 写出用有超时的独立进程，不占用浏览器元数据全局读取锁。
 
 ## CLI、资源与构建
+
+### Windows NVIDIA 分块校准
+
+CUDA 默认一次处理一块。在 CUDA 版 SuperViewer 所在目录用本机实拍照片做一次校准，Camera RAW 的内置降噪和批量降噪就会自动采用通过验证的批次。把下面的文件名换成照片的实际路径。
+
+```powershell
+.\SuperViewer.exe --calibrate-cuda-denoise ".\DSC06231.ARW" ".\DSC06232.ARW" --output ".\CUDA降噪验证.json" | Out-Null
+```
+
+源码运行时可把 `.\SuperViewer.exe` 换成 `.\.venv\Scripts\python.exe SuperViewer\entry.py`。加上 `--measure-only` 只输出测量结果。校准保持原来的 FP32 张量、cuDNN 精度、512×512 分块和 128 像素重叠。1、2、4 块分别预热，再同步计时整张照片的推理、传输与融合。报告列出各批次的秒数和 PyTorch 峰值显存。索尼 ARW 同时比较完整降噪 RGB 和最终的 16 位外观成片，支持 FL 的机型使用 FL。
+
+每张样片都至少节省 5% 降噪时间，且与单块基准的平均通道差最多为一个 16 位码值、最大通道差最多为 257 个码值（一个 8 位码值），才采用该批次。两种批次都达标时，选合计用时较短的一种。本机校准记录按显卡、驱动、模型、Torch 和 cuDNN 设置匹配。当前显存不足时选单块。多块在处理中失败时丢弃整图中间结果，并从同尺寸单块 CUDA 重新计算。
+
+### 其他命令
 
 从仓库根目录使用共享 `.venv`。macOS 示例（Windows 使用 `.venv\Scripts\python.exe`）：
 

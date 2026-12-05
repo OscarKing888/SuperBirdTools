@@ -41,7 +41,7 @@ def catalogue(raw):
     return dict(model=model, orientation=orientation, looks=available, shot=shot)
 
 
-def _denoise_linear(linear):
+def _denoise_linear(linear, predict=None):
     """对外观之前的线性 RGB 降噪；只接受模型的局部噪声修正。"""
     import cv2
     from image_denoise.engine import DenoiseEngine
@@ -50,8 +50,11 @@ def _denoise_linear(linear):
     scale = 65535.
     codes = np.arange(65536, dtype=np.float32) / scale
     encoded = np.sqrt(codes)[linear]
-    with DenoiseEngine() as engine:
-        prediction, _, _ = engine.denoise(encoded)
+    if predict is None:
+        with DenoiseEngine() as engine:
+            prediction, _, _ = engine.denoise(encoded)
+    else:
+        prediction = predict(encoded)
     # SIDD 模型偶尔会把整块深暗区域染色。仅向线性输入传回高频残差；
     # 对超出局部噪声幅度的预测使用局部中值，避免暗部拼块印进目标外观。
     for channel in range(3):
@@ -116,7 +119,7 @@ def _metal_supported():
 
 
 def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=None,
-                  stage_inputs=None, diagnostics=None):
+                  stage_inputs=None, diagnostics=None, denoise_predict=None):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -163,9 +166,17 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
             step = 16
             samples = np.ascontiguousarray(linear[::step, ::step])
             reference = super().render(samples, pointwise=True, strip=0, output_bits=14)
-            if denoise:
+            if denoise and denoise_predict is not None:
+                # 校准的每一种批次都必须重新计算，不能复用普通预览或前一个批次的像素。
+                linear = _denoise_linear(linear, denoise_predict)
+            elif denoise:
                 # FP32 计算图与旧内核有微小舍入差异，持久缓存按降噪实现版本隔离。
                 signature = ["nafnet-fp32-v2", stage_inputs, use_metal]
+                if stage_cache is not None:
+                    from image_denoise.cuda_profile import stage_token
+                    token = stage_token()
+                    if token is not None:
+                        signature.append(token)
                 linear = _cached_stage(stage_cache, "nafnet", signature, partial(_denoise_linear, linear))
             # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
             options["reuse_input"] = False

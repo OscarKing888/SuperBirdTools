@@ -480,6 +480,8 @@ CLI 与 GUI 共用核心：在仓库根使用共享 `.venv` 执行 `python -m Su
 
 模型只在后台首次使用时加载。固定模型清单及查找在 `image_denoise.models`。Apple 芯片上的大图通过 [MPSGraphRunner](../../image_denoise/mps_graph.py) 执行同一套 FP32 权重，[构建工具](../../build_tools/denoise_mpsgraph.py) 从 NAFNet 的前向实现生成计算图并编译系统框架桥接库。原生推理失败时，`DenoiseEngine` 丢弃整张中间结果并用 PyTorch MPS 重试。算法、默认设置、资源和 CLI 详见 [批量降噪](../../docs/image_denoise.md)，回归位于 `image_denoise/tests` 和 Viewer 的 `test_denoise_controller.py`。
 
+[CUDA 分块校准](../superviewer/denoise_cuda_calibration.py) 用真实照片运行正式分块与融合流程，对照 1、2、4 块的完整图像。索尼 RAW 同时经过 Camera RAW 的目标外观显影。[本机校准记录](../../image_denoise/cuda_profile.py) 保存通过画质和速度比较的批次及实测显存需求。`DenoiseEngine` 在匹配的 CUDA 环境读取该记录，按原顺序融合，尾数使用单块。
+
 ## SuperPicky 识鸟
 
 [`BirdIDController`](../superviewer/bird_identification_controller.py) 在照片/目录右键菜单接入单张、多选和目录（可递归）识鸟；独立 `BirdIDWorker` 顺序访问本机 SuperPicky HTTP 服务。无 Qt 核心 [`bird_identification.py`](../superviewer/bird_identification.py) 共用原文件路径解析后的输入、扫描去重、协议校验、置信度分流和 XMP 保存，CLI 复用相同入口，不导入 SuperPicky 的模型栈。
