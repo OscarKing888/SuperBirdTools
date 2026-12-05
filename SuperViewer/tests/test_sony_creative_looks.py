@@ -157,3 +157,20 @@ def test_failed_render_invalidates_earlier_result(tmp_path):
     with pytest.raises(ValueError, match="成片"):
         worker.render(tmp_path/"photo.arw", "FL", "external", tmp_path)
     assert not (tmp_path/"result.json").exists()
+
+
+def test_native_switch_disables_both_optional_nr_stages_and_uses_target_defaults(monkeypatch):
+    old_settings = lambda path: {1: 1, 2: 0, 3: 80}
+    settings = SimpleNamespace(effective_settings=old_settings, NR_ON=1, FADE=2, CLARITY=3)
+    renderer = SimpleNamespace(Look=object, CAMERA_FADE={"FL2": 1}, LOOK_IDS={"FL2": 22})
+    def decode(path, **opts):
+        assert opts["nr"] is False
+        assert settings.effective_settings(path) == {1: 0, 2: 10, 3: 30}
+        return np.zeros((3, 5, 3), np.uint16)
+    monkeypatch.setitem(sys.modules, "sony_arw_decoder", SimpleNamespace(decode=decode))
+    monkeypatch.setitem(sys.modules, "sony_render", renderer)
+    monkeypatch.setitem(sys.modules, "develop_settings", settings)
+    monkeypatch.setitem(sys.modules, "sony_marble", SimpleNamespace(clarity_default=lambda look_id: 30))
+    image = worker.native_pixels("test.arw", "FL2", dict(shot="VV2", looks={"FL2": "FL2"}, orientation=8))
+    assert image.shape == (5, 3, 3)
+    assert settings.effective_settings is old_settings and renderer.Look is object

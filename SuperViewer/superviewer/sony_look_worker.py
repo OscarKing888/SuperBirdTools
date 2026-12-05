@@ -68,11 +68,23 @@ def _denoise_linear(linear):
 def native_pixels(raw, look, info, denoise=False):
     import sony_arw_decoder as sony
     import sony_render
+    import develop_settings
+    import sony_marble
     from app_common.image_pixels import orient_pixels
 
     if look not in info["looks"]:
         raise ValueError(f'{info["model"]} 的这张 RAW 不支持该外观')
     original = sony_render.Look
+    original_settings = develop_settings.effective_settings
+
+    def settings_for_look(path):
+        settings = dict(original_settings(path))
+        # 同时关闭 CFA RawNR 和后段 Marble 色噪，保留单独的清晰度参数。
+        settings[develop_settings.NR_ON] = 0
+        if look != info["shot"]:
+            settings[develop_settings.FADE] = 10 * sony_render.CAMERA_FADE.get(look, 0)
+            settings[develop_settings.CLARITY] = sony_marble.clarity_default(sony_render.LOOK_IDS[look])
+        return settings
 
     class CameraLook(original):
         def __init__(self, name, tables, **options):
@@ -81,9 +93,6 @@ def native_pixels(raw, look, info, denoise=False):
             custom = any(main.get("settings", {}).values())
             if name != info["shot"] or not custom:
                 options["ycc_weights"] = [int(v) for v in main["0x7848"].split()]
-            # 未保存 Edit 调整时，相机 FL2、FL3 的默认褪色为 1。
-            if name in ("FL2", "FL3") and options.get("fade_level") is None and not (custom and name == info["shot"]):
-                options["fade"] = sony_render.CAMERA_FADE[name]
             super().__init__(name, tables, **options)
 
         def render(self, linear, **options):
@@ -93,9 +102,11 @@ def native_pixels(raw, look, info, denoise=False):
 
     # 上游 0.1.0 通过模块符号构造 Look。此工作进程独占解码器，退出前复位。
     sony_render.Look = CameraLook
+    develop_settings.effective_settings = settings_for_look
     try:
-        image = sony.decode(str(raw), look=look, output="srgb", output_bits=16, rust=True, metal=False)
+        image = sony.decode(str(raw), look=look, output="srgb", output_bits=16, nr=False, rust=True, metal=False)
     finally:
+        develop_settings.effective_settings = original_settings
         sony_render.Look = original
     return orient_pixels(image, info["orientation"])
 
