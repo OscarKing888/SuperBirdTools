@@ -100,6 +100,12 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None):
 
     class CameraLook(original):
         def __init__(self, name, tables, **options):
+            import sony_effect
+            # 0.1.0 的原生表构造器漏写两个零码值。Marble 和单色外观共用此缓存；
+            # 与参考构造器一致，让纯黑的 gamma 编解码都映射为零。
+            curves = sony_effect.tables()
+            curves["gamma_dec"][0] = 0
+            curves["gamma_enc"][0] = 0
             # 显式切换时使用该外观的独立表及拍摄时的光源权重。
             main = tables["_main"]
             custom = any(main.get("settings", {}).values())

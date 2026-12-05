@@ -120,6 +120,31 @@ def test_native_switch_disables_both_optional_nr_stages_and_uses_target_defaults
     assert settings.effective_settings is old_settings and renderer.Look is object
 
 
+def test_sony_look_initializes_only_the_two_unwritten_black_codes(monkeypatch):
+    class Look:
+        def __init__(self, name, tables, **options):
+            pass
+
+    # 模拟原生分配器回收了含非零数据的内存，不依赖操作系统本次是否返回零页。
+    original = {key: np.arange(9, 13, dtype=np.int16)
+                for key in ("gamma_enc", "gamma_dec", "srgb_enc", "srgb_dec")}
+    tables = {key: values.copy() for key, values in original.items()}
+    renderer = SimpleNamespace(Look=Look)
+    def decode(*args, **kwargs):
+        renderer.Look("FL", {"_main": {"0x7848": "1 2 3"}})
+        return np.zeros((2, 3, 3), np.uint16)
+    monkeypatch.setitem(sys.modules, "sony_arw_decoder", SimpleNamespace(decode=decode))
+    monkeypatch.setitem(sys.modules, "sony_render", renderer)
+    monkeypatch.setitem(sys.modules, "sony_marble", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "develop_settings", SimpleNamespace(effective_settings=lambda p: {}))
+    monkeypatch.setitem(sys.modules, "sony_effect", SimpleNamespace(tables=lambda: tables))
+    worker.native_pixels("test.ARW", "FL", dict(shot="FL", looks={"FL": "FL"}, orientation=1))
+    for key, expected in original.items():
+        if key.startswith("gamma_"):
+            expected[0] = 0
+        np.testing.assert_array_equal(tables[key], expected)
+
+
 def test_acr_container_requires_matching_instance_and_bounds(tmp_path):
     digest = bytes(range(16))
     raw = tmp_path / "原片.ARW"
