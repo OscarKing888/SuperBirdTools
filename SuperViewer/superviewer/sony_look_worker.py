@@ -13,6 +13,7 @@ import tempfile
 import numpy as np
 
 from image_denoise.blend import blend_prediction
+from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.types import DenoiseOptions
 
 NO_LOOK = "none"
@@ -275,11 +276,16 @@ def cancelled(folder):
 
 
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
-           luma_strength=100, chroma_strength=None):
+           luma_strength=None, chroma_strength=None, detail_preset=False):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
     (folder / "result.json").unlink(missing_ok=True)
+    if detail_preset:
+        if (mode != "denoise" or look != NO_LOOK or luma_strength not in (None, DETAIL_STRENGTHS[0])
+                or chroma_strength not in (None, DETAIL_STRENGTHS[1])):
+            raise ValueError("细节增强预设需要仅降噪（无外观）、亮度 60% 和彩噪 98%")
+        luma_strength, chroma_strength = DETAIL_STRENGTHS
     paths = [raw]
     if mode == "external":
         if not external:
@@ -288,7 +294,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     if mode == "acr":
         from .sony_look_adobe import sidecars
         paths.extend(sidecars(raw))
-    strengths = DenoiseOptions(strength=luma_strength, chroma_strength=chroma_strength).strengths()
+    strengths = DenoiseOptions(strength=100 if luma_strength is None else luma_strength,
+                               chroma_strength=chroma_strength).strengths()
     denoise = mode == "denoise" and any(strengths)
     if denoise:
         from image_denoise.models import resolve_model_path
@@ -321,6 +328,10 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     if mode == "denoise":
         detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
         diagnostics["denoise_strengths"] = strengths
+        if detail_preset:
+            pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
+            diagnostics["denoise_detail_preset"] = PRESET_ID
+            detail += "，细节增强"
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
@@ -348,19 +359,28 @@ def output_sidecar(raw, record, width, height):
     payload = export_xmp_geometry(read_export_xmp(raw), source=raw, size=(width, height))
     sony_ns = "https://superbirdtools.local/xmp/superpicky/1.0/"
     crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
+    if record.get("denoise_detail_preset") == PRESET_ID:
+        from image_denoise.preview import source_provenance
+        fields = source_provenance(raw)
+        fields.update(denoise_detail_preset=PRESET_ID,
+                      denoise_luma_strength=str(record["denoise_strengths"][0]),
+                      denoise_chroma_strength=str(record["denoise_strengths"][1]),
+                      denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
+    else:
+        fields = {"sony_creative_look": LOOK_LABELS[record["look"]], "sony_look_input": record["mode"]}
+    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
         for photo in photos:
             for prop in list(_properties(photo)):
                 if prop.namespaceURI == crs or (prop.namespaceURI == sony_ns and
-                        prop.localName in (EDIT_FIELD, "sony_creative_look", "sony_look_input")):
+                        prop.localName in replaced):
                     if prop.nodeType == Node.ATTRIBUTE_NODE:
                         photo.removeAttributeNode(prop)
                     else:
                         photo.removeChild(prop)
-        for name, value in (("sony_creative_look", LOOK_LABELS[record["look"]]),
-                            ("sony_look_input", record["mode"])):
+        for name, value in fields.items():
             element = doc.createElementNS(sony_ns, "superpicky:" + name)
             element.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:superpicky", sony_ns)
             element.appendChild(doc.createTextNode(value))
@@ -379,7 +399,7 @@ def export(folder, destination):
     if not fmt:
         raise ValueError("请选择 PNG、TIFF 或 JPEG")
     image = np.load(folder / "pixels.npy", mmap_mode="r", allow_pickle=False)
-    if record["look"] == NO_LOOK and record["mode"] == "denoise":
+    if record["look"] == NO_LOOK and record["mode"] == "denoise" and not record.get("denoise_detail_preset"):
         from image_denoise.export import _prepare_sidecar
         prepare = partial(_prepare_sidecar, raw)
         metadata_writer = copy_output_metadata
@@ -398,8 +418,9 @@ def main(argv=None):
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--look")
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
-    parser.add_argument("--luma-strength", type=int, default=100)
+    parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
+    parser.add_argument("--detail-preset", action="store_true", help="使用 60% / 98% 内置降噪与细节增强配方")
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
@@ -420,7 +441,7 @@ def main(argv=None):
         else:
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,
-                   luma_strength=args.luma_strength, chroma_strength=args.chroma_strength)
+                   luma_strength=args.luma_strength, chroma_strength=args.chroma_strength, detail_preset=args.detail_preset)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

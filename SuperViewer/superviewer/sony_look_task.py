@@ -18,6 +18,7 @@ except ImportError:
 from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
+from image_denoise.detail_preset import PRESET_ID
 from .sony_look_worker import NO_LOOK
 
 EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
@@ -91,12 +92,14 @@ def read_choices(photo, raw_hint, folder, cancelled):
     return dict(info, raw=raw, external=external)
 
 
-def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None):
+def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None, detail_preset=False):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
     if strengths is not None:
         args.extend(["--luma-strength", strengths[0], "--chroma-strength", strengths[1]])
+    if detail_preset:
+        args.append("--detail-preset")
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
@@ -138,6 +141,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled):
     suffix = label if mode == "raw" else f"{label}_{mode}"
     if label == NO_LOOK:
         suffix = "denoised"
+    elif label == PRESET_ID:
+        suffix = "denoised_detail"
     destination, = allocate_outputs([raw], options, suffix=suffix)
     _run("export", folder, ["--destination", destination], cancelled)
     return Path(destination)

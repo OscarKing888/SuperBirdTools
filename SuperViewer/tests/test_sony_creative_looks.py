@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
@@ -82,6 +83,16 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert doc.find(".//{*}sony_creative_look").text == "FL"
     assert doc.find(".//{*}Orientation").text == "1"
     assert doc.find(".//{*}ImageWidth").text == "200"
+    source.touch()
+    record = dict(look=worker.NO_LOOK, mode="denoise", denoise_detail_preset=worker.PRESET_ID,
+                  denoise_strengths=[60, 98])
+    data = worker.output_sidecar(source, record, 200, 100)
+    doc = ET.fromstring(data)
+    assert "镜头盖" in data.decode() and b"photo_edit_state" not in data and b"LuminanceSmoothing" not in data
+    assert doc.find(".//{*}sony_creative_look") is None
+    assert doc.find(".//{*}denoise_source_path").text == str(source)
+    assert doc.find(".//{*}denoise_detail_preset").text == worker.PRESET_ID
+    assert json.loads(doc.find(".//{*}denoise_detail_recipe").text) == worker.detail_recipe().to_dict()
 
 
 def test_capture_identity_uses_timestamp_even_with_identical_composition(monkeypatch):
@@ -291,7 +302,25 @@ def test_no_look_reuses_full_prediction_across_channel_strengths(tmp_path, monke
         actual = np.load(tmp_path / "pixels.npy")
         expected = blend_prediction(src, pred.copy(), luma, chroma)
         np.testing.assert_array_equal(actual, np.rint(expected * 65535))
+    # 细节预设和随后的关选必须共享预测；细节只作用在私有的 60/98 母片上。
+    monkeypatch.setattr(worker, "apply_detail_preset", lambda pixels, **kw: np.bitwise_not(pixels))
+    pure = np.rint(blend_prediction(src, pred.copy(), 60, 98) * 65535).astype(np.uint16)
+    worker.render(raw, worker.NO_LOOK, "denoise", tmp_path, stage_cache=cache, detail_preset=True, write_proxy=False)
+    np.testing.assert_array_equal(np.load(tmp_path / "pixels.npy"), np.bitwise_not(pure))
+    assert json.loads((tmp_path / "result.json").read_text())["denoise_detail_preset"] == worker.PRESET_ID
+    worker.render(raw, worker.NO_LOOK, "denoise", tmp_path, stage_cache=cache, luma_strength=60,
+                  chroma_strength=98, write_proxy=False)
+    np.testing.assert_array_equal(np.load(tmp_path / "pixels.npy"), pure)
+    assert "denoise_detail_preset" not in json.loads((tmp_path / "result.json").read_text())
     assert calls == ["raw", "model"]
+
+
+def test_invalid_preset_settings_cannot_publish_stale_master(tmp_path):
+    for look, mode, strength in [("FL", "denoise", 60), (worker.NO_LOOK, "raw", 60), (worker.NO_LOOK, "denoise", 40)]:
+        (tmp_path / "result.json").write_text("{}")
+        with pytest.raises(ValueError, match="细节增强预设"):
+            worker.render(tmp_path / "raw.ARW", look, mode, tmp_path, luma_strength=strength, detail_preset=True)
+        assert not (tmp_path / "result.json").exists()
 
 
 def test_denoised_stage_reuses_only_matching_inputs_without_mutating_saved_pixels(tmp_path):

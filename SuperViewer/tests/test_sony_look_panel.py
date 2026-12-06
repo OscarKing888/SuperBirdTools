@@ -27,14 +27,14 @@ def _open(window, tmp_path, monkeypatch):
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存")
 
-    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None):
-        calls.append(("render", raw, look, mode, external, strengths))
+    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None, detail_preset=False):
+        calls.append(("render", raw, look, mode, external, strengths, detail_preset))
         paths = [raw, external] if external is not None else [raw]
         (folder / "result.json").write_text(json.dumps({"inputs": fingerprint(paths)}))
         (folder / "pixels.npy").touch()
         assert stage_cache.is_dir()
         frame = QImage(64, 48, QImage.Format.Format_RGB32)
-        frame.fill(QColor(148 if look == "FL" else 85, 72, 52))
+        frame.fill(QColor(191 if detail_preset else 148 if look == "FL" else 85, 72, 52))
         return frame, ""
 
     def export(raw, label, mode, fmt, directory, folder, cancelled):
@@ -204,12 +204,12 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     section.luma.setValue(60)
     section.chroma.setValue(98)
     _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
-    assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98))
+    assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98), False)
     assert section.luma.isVisible() and section.chroma.isVisible()
     assert section.export_button.text() == "导出降噪成片"
     section.chroma.setValue(60)
     _wait_until(lambda: section._job is None and section._selection() in section._results)
-    assert calls[-1][-1] == (60, 60)
+    assert calls[-1][-2:] == ((60, 60), False)
     render_count = len(calls)
     section.chroma.setValue(98)
     assert len(calls) == render_count and section._selection() in section._results
@@ -220,6 +220,91 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     section.mode.setCurrentIndex(section.mode.findData("raw"))
     assert not section.chroma.isVisible() and section.look.currentData() == previous_look
     assert section.look.findData(ui.NO_LOOK) == -1
+
+
+def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    preview = window.preview_panel
+    section.preview_check.setChecked(False)
+    assert not section.detail_check.isChecked()
+    section.detail_check.setFocus()
+    QTest.keyClick(section.detail_check, Qt.Key.Key_Space)
+    assert section._selection().strengths == (60, 98)
+    assert section.mode.currentData() == "denoise" and section.look.currentData() == ui.NO_LOOK
+    assert section.preview_check.isChecked()
+    _wait_until(lambda: "细节增强" in preview._preview_note)
+    def red():
+        return preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red()
+    assert red() == 191
+    section.detail_check.click()
+    _wait_until(lambda: red() == 85)
+    assert "内置降噪" in preview._preview_note and "细节增强" not in preview._preview_note
+    assert section._selection().strengths == (60, 98)
+    renders = [c for c in calls if c[0] == "render"]
+    assert [c[-1] for c in renders] == [True, False]
+    section.detail_check.click()
+    assert red() == 191 and len([c for c in calls if c[0] == "render"]) == 2
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1][1] == ui.PRESET_ID
+    section.chroma.setValue(80)
+    assert not section.detail_check.isChecked() and section._selection().strengths == (60, 80)
+    assert QApplication.activeModalWidget() is None
+
+
+def test_export_while_switching_detail_does_not_use_previous_master(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    render = ui.render_look
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(3)
+        return render(*args, **kwargs)
+    monkeypatch.setattr(ui, "render_look", slow)
+    section.detail_check.click()
+    _wait_until(started.is_set)
+    section.detail_check.click()
+    section.export_button.click()
+    release.set()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1][1] == ui.NO_LOOK
+    assert [c[-1] for c in calls if c[0] == "render"] == [True, False]
+    assert window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 85
+
+
+def test_detail_preset_is_scoped_to_viewport_and_current_photo(window, tmp_path, monkeypatch):
+    section, photo, _ = _open(window, tmp_path, monkeypatch)
+    section.detail_check.click()
+    _wait_until(lambda: section._selection() in section._results)
+    section.set_target(photo, "B")
+    _wait_until(lambda: section.raw is not None)
+    assert not section.detail_check.isChecked()
+    section.set_target(photo, "")
+    _wait_until(lambda: section.raw is not None)
+    assert section.detail_check.isChecked() and section._selection().strengths == (60, 98)
+    assert section._selection().look == ui.NO_LOOK
+    section.set_target(tmp_path / "另一张.ARW", "")
+    assert not section.detail_check.isChecked()
+
+
+def test_return_to_viewport_finishes_interrupted_detail_preview(window, tmp_path, monkeypatch):
+    section, photo, _ = _open(window, tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    render = ui.render_look
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(3)
+        return render(*args, **kwargs)
+    monkeypatch.setattr(ui, "render_look", slow)
+    section.detail_check.click()
+    _wait_until(started.is_set)
+    section.set_target(photo, "B")
+    release.set()
+    _wait_until(lambda: section.raw is not None and section._job is None)
+    assert not section.detail_check.isChecked() and not section._results
+    section.set_target(photo, "")
+    _wait_until(lambda: "细节增强" in window.preview_panel._preview_note)
+    assert section.detail_check.isChecked() and section._selection() in section._results
 
 
 def test_no_look_remains_selectable_without_sony_tables(tmp_path, monkeypatch):
