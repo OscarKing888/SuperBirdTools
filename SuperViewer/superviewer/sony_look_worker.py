@@ -16,10 +16,9 @@ from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.types import DenoiseOptions
 
+from .sony_capture_info import LOOK_LABELS
+
 NO_LOOK = "none"
-LOOK_LABELS = {"Standard": "ST", "Vivid": "VV", "Neutral": "NT", "Portrait": "PT",
-               "FL": "FL", "FL2": "FL2", "FL3": "FL3", "VV2": "VV2",
-               "IN": "IN", "SH": "SH", "BW": "BW", "Sepia": "SE"}
 
 
 def catalogue(raw):

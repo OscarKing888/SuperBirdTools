@@ -28,7 +28,7 @@ from app_common.bird_pinyin import bird_name, stored_pinyin
 from app_common.shooting_location import shooting_location
 from app_common.bird_rarity import rarity_metadata, IUCN_LABELS
 from .rarity_badge import RarityBadge, ConservationBadge, MetadataBadge, InfoBadge
-from .sony_arw_compression import read_arw_compression
+from .sony_capture_info import SONY_CAPTURE_EXTENSIONS, SonyCaptureInfo, read_sony_capture_info
 from app_common.bird_sharpness_fields import bird_sharpness_from_meta
 from app_common.log import get_logger
 from app_common.perf_probe import perf_log
@@ -273,7 +273,7 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         run_metadata_task: Callable | None = None,
     ) -> None:
         self._run_metadata_task = run_metadata_task
-        self._compression_future = None
+        self._capture_info_future = None
         self._rarity_edit_callback = rarity_edit_callback
         self._location_save_callback = location_save_callback
         self._current_location = ""
@@ -394,6 +394,8 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         self.basic_rows: dict[str, QLabel] = {}
         for label in _BASIC_INFO_ROWS:
             self._add_basic_row(layout, label)
+            if label == "格式":
+                self._add_creative_look_row(layout)
 
         self._add_separator(layout)
         layout.addWidget(self._section_title("逐只识别"))
@@ -501,7 +503,7 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         basic_t0 = _time.perf_counter()
         info = self._load_basic_info(path if has_file else "", metadata=metadata)
         self._set_basic_info(info)
-        self._refresh_compression(path if has_file else "")
+        self._refresh_capture_badges(path if has_file else "")
         self.individual_birds.set_metadata(path if has_file else "", metadata)
         basic_ms = (_time.perf_counter() - basic_t0) * 1000.0
         perf_log(
@@ -518,28 +520,37 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
         )
         return info
 
-    def _refresh_compression(self, path: str) -> None:
-        if self._compression_future is not None:
-            self._compression_future.cancel()
-            self._compression_future = None
+    def _refresh_capture_badges(self, path: str) -> None:
+        if self._capture_info_future is not None:
+            self._capture_info_future.cancel()
+            self._capture_info_future = None
         self.compression_badge.hide()
-        if Path(path).suffix.lower() != ".arw" or not self._run_metadata_task:
+        self.creative_look_row.hide()
+        suffix = Path(path).suffix.lower()
+        if suffix not in SONY_CAPTURE_EXTENSIONS or not self._run_metadata_task:
             return
 
-        def show(label):
-            if self._compression_future is not future or path != self.current_photo_path():
+        def show(info: SonyCaptureInfo) -> None:
+            if self._capture_info_future is not future or path != self.current_photo_path():
                 return
-            self._compression_future = None
-            background = {
-                "无损 L": "#146044", "无损 M": "#176270", "无损 S": "#324F87",
-                "无损": "#24674C", "有损": "#89501F", "未压缩": "#57477C",
-            }.get(label, "#555D66")
-            self.compression_badge.set_badge(label, background, "#FFFFFF")
-            self.compression_badge.show()
+            self._capture_info_future = None
+            if info.compression:
+                background = {
+                    "无损 L": "#146044", "无损 M": "#176270", "无损 S": "#324F87",
+                    "无损": "#24674C", "有损": "#89501F", "未压缩": "#57477C",
+                }.get(info.compression, "#555D66")
+                self.compression_badge.set_badge(info.compression, background, "#FFFFFF")
+                self.compression_badge.show()
+            if info.creative_look:
+                self.creative_look_badge.set_badge(info.creative_look, "palette(highlight)",
+                                                  "palette(highlighted-text)")
+                self.creative_look_badge.setAccessibleName(f"机内创意外观 {info.creative_look}")
+                self.creative_look_row.show()
 
-        future = self._run_metadata_task(lambda: read_arw_compression(path), show,
-                                         lambda _exc: show("压缩未知"))
-        self._compression_future = future
+        unavailable = SonyCaptureInfo(compression="压缩未知" if suffix == ".arw" else "")
+        future = self._run_metadata_task(lambda: read_sony_capture_info(path), show,
+                                         lambda _exc: show(unavailable))
+        self._capture_info_future = future
 
     def refresh_photo_tags(self) -> None:
         """Apply asynchronous tag results without resetting editable drafts."""
@@ -633,6 +644,21 @@ class ImageInfoTabPanel_ImageInfo(ImageInfoTabPanel):
             row.addWidget(self.pinyin_update_button)
         layout.addLayout(row)
         self.basic_rows[label_text] = value
+
+    def _add_creative_look_row(self, layout: QVBoxLayout) -> None:
+        self.creative_look_row = QWidget()
+        row = QHBoxLayout(self.creative_look_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        label = QLabel("机内外观")
+        self._basic_label_widgets.append(label)
+        row.addWidget(label)
+        self.creative_look_badge = InfoBadge(self.creative_look_row)
+        self.creative_look_badge.setToolTip("拍摄时相机记录的索尼创意外观")
+        row.addWidget(self.creative_look_badge)
+        row.addStretch(1)
+        layout.addWidget(self.creative_look_row)
+        self.creative_look_row.hide()
 
     def _load_preview(self, path: str) -> None:
         # The preview label is intentionally not part of the layout.  Do not

@@ -1,5 +1,6 @@
 from SuperViewer.superviewer.image_info_tab_image_info import _metadata_comment
 from SuperViewer.superviewer.image_info_tab_image_info import ImageInfoTabPanel_ImageInfo
+from SuperViewer.superviewer.sony_capture_info import SonyCaptureInfo, creative_look_code, read_sony_capture_info
 import pytest
 
 
@@ -144,9 +145,66 @@ def test_sony_arw_compression_uses_raw_ifd_and_recording_quality(record, label):
     assert compression_label(record) == label
 
 
-def test_arw_badge_follows_selection_and_preserves_edits(tmp_path):
+@pytest.mark.parametrize("record, code", [
+    ({"Sony:CreativeStyle": "Standard", "Sony:ColorMode": "FL"}, "ST"),
+    ({"Sony:CreativeStyle": "FL"}, "FL"),
+    ({"Sony:CreativeStyle": "Vivid"}, "VV"),
+    ({"Sony:CreativeStyle": "Vivid 2"}, "VV2"),
+    ({"Sony:CreativeStyle": "B&W"}, "BW"),
+    ({"Sony:ColorMode": "FL2"}, "FL2"),
+    ({"Sony:CreativeStyle": "Off", "Sony:ColorMode": "Standard"}, ""),
+    ({"Sony:CreativeStyle": "Unknown (155)", "Sony:ColorMode": "Vivid"}, ""),
+    ({"SR2DataIFD1:ColorMode": "Vivid", "Sony:PictureProfile": "FL",
+      "XMP-superpicky:sony_creative_look": "FL"}, ""),
+    ({}, ""),
+])
+def test_only_recognized_as_shot_sony_looks_get_a_badge(record, code):
+    assert creative_look_code(record) == code
+
+
+def test_camera_badges_share_one_read_per_source_version(tmp_path, monkeypatch):
+    import json
+    import os
+    from types import SimpleNamespace
+    from app_common import exif_io
+    from app_common.exif_io import exiftool_runner
+    from SuperViewer.superviewer.sony_arw_compression import read_arw_compression
+
+    raw, hif = tmp_path / "飞羽.ARW", tmp_path / "飞羽.hIf"
+    raw.touch()
+    hif.touch()
+    requests = []
+    raw_record = {"Sony:CreativeStyle": "Standard", "Sony:Quality": "3 0", "SubIFD:SonyRawFileType": 4}
+
+    def read(_executable, args, **_kwargs):
+        requests.append(args)
+        assert "-n" not in args and "-Sony:CreativeStyle" in args
+        if args[-1] == str(raw):
+            assert "-Sony:Quality#" in args and "-SubIFD:SonyRawFileType#" in args
+            record = raw_record
+        else:
+            assert args[-1] == str(hif)
+            record = {"Sony:ColorMode": "Vivid", "Sony:RAWFileType": 2}
+        return SimpleNamespace(returncode=0, stdout=json.dumps([record]))
+
+    monkeypatch.setattr(exif_io, "get_exiftool_executable_path", lambda: "exiftool")
+    monkeypatch.setattr(exiftool_runner, "run_exiftool", read)
+    assert read_sony_capture_info(str(raw)) == SonyCaptureInfo("无损 M", "ST")
+    assert read_arw_compression(str(raw)) == "无损 M"
+    assert read_sony_capture_info(str(hif)) == SonyCaptureInfo(creative_look="VV")
+    assert read_sony_capture_info(str(tmp_path / "飞羽.jpg")) == SonyCaptureInfo()
+    assert len(requests) == 2
+    raw_record["Sony:CreativeStyle"] = "FL"
+    stat = raw.stat()
+    os.utime(raw, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+    assert read_sony_capture_info(str(raw)) == SonyCaptureInfo("无损 M", "FL")
+    assert len(requests) == 3
+
+
+def test_sony_badges_follow_selection_and_preserve_edits(tmp_path):
     from concurrent.futures import Future
-    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QApplication, QScrollArea
 
     app = QApplication.instance() or QApplication([])
     requests = []
@@ -160,22 +218,47 @@ def test_arw_badge_follows_selection_and_preserves_edits(tmp_path):
     panel = ImageInfoTabPanel_ImageInfo(lambda: [], lambda _p: set(), lambda *_: None,
                                        lambda path, _name: path, run_metadata_task=submit)
     try:
-        for name in ("a.ARW", "b.arw", "c.NEF"):
+        panel.resize(270, 600)
+        panel.show()
+        for name in ("a.ARW", "b.arw", "b.HIF", "c.NEF"):
             (tmp_path / name).touch()
         panel.on_photo_selected(str(tmp_path / "a.ARW"))
         assert panel.basic_rows["格式"].text() == "RAW（ARW）"
         panel.on_photo_selected(str(tmp_path / "b.arw"))
-        requests[0][0]("有损")
+        requests[0][0](SonyCaptureInfo("有损", "ST"))
         assert panel.compression_badge.isHidden()
+        assert panel.creative_look_row.isHidden()
         panel.comment_edit.setPlainText("尚未保存")
-        requests[1][0]("无损 S")
+        requests[1][0](SonyCaptureInfo("无损 S", "FL"))
         assert not panel.compression_badge.isHidden()
         assert panel.compression_badge.text() == "无损 S"
+        assert panel.creative_look_badge.isVisibleTo(panel)
+        assert panel.creative_look_badge.text() == "FL"
         assert panel.comment_edit.toPlainText() == "尚未保存"
-        panel.on_photo_selected(str(tmp_path / "c.NEF"))
-        assert panel.basic_rows["格式"].text() == "NEF"
+        app.processEvents()
+        viewport = panel.findChild(QScrollArea).viewport()
+        for badge in (panel.compression_badge, panel.creative_look_badge):
+            left = badge.mapTo(viewport, QPoint()).x()
+            assert 0 <= left and left + badge.width() <= viewport.width()
+        panel.on_photo_selected(str(tmp_path / "b.HIF"))
+        assert panel.basic_rows["格式"].text() == "HIF"
+        assert panel.compression_badge.isHidden() and panel.creative_look_row.isHidden()
+        requests[2][0](SonyCaptureInfo(creative_look="VV"))
         assert panel.compression_badge.isHidden()
-        assert len(requests) == 2
+        assert panel.creative_look_badge.isVisibleTo(panel) and panel.creative_look_badge.text() == "VV"
+        panel.on_photo_selected(str(tmp_path / "a.ARW"))
+        requests[3][1](OSError("读取失败"))
+        assert not panel.compression_badge.isHidden() and panel.compression_badge.text() == "压缩未知"
+        assert panel.creative_look_row.isHidden()
+        panel.on_photo_selected(str(tmp_path / "b.HIF"))
+        requests[4][0](SonyCaptureInfo())
+        assert panel.compression_badge.isHidden() and panel.creative_look_row.isHidden()
+        panel.refresh_current_photo()
+        panel.on_photo_selected(str(tmp_path / "c.NEF"))
+        requests[5][0](SonyCaptureInfo(creative_look="FL3"))
+        assert panel.basic_rows["格式"].text() == "NEF"
+        assert panel.compression_badge.isHidden() and panel.creative_look_row.isHidden()
+        assert len(requests) == 6
     finally:
         panel.close()
         app.processEvents()
