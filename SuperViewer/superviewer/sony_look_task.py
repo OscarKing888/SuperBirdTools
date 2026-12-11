@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
+import sqlite3
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 
@@ -18,6 +21,7 @@ except ImportError:
 from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
+from app_common.photo_edit.local_luts import local_lut_labels
 from image_denoise.detail_preset import PRESET_ID
 from .sony_look_strength import result_rows
 from .sony_look_worker import NO_LOOK
@@ -54,6 +58,15 @@ def _run(action, folder, args, cancelled):
             raise ValueError(message)
 
 
+def import_look_lut(path, cancelled):
+    # 大尺寸色表的原生解析和校验在子进程运行，切换预览时仍可操作主窗口。
+    with tempfile.TemporaryDirectory(prefix="superviewer-lut-import-") as directory:
+        folder = Path(directory)
+        _run("import-lut", folder, ["--cube", path], cancelled)
+        key = (folder / "lut-id.txt").read_text(encoding="utf-8")
+    return key, local_lut_labels()
+
+
 def _sibling(photo, suffixes):
     for suffix in suffixes:
         for extension in (suffix.upper(), suffix):
@@ -88,8 +101,13 @@ def read_choices(photo, raw_hint, folder, cancelled):
         _run("catalogue", folder, ["--raw", raw], cancelled)
     except ValueError as exc:
         # 常规内置降噪由 LibRaw 显影，独立于索尼机内外观表和专用解码器。
-        return dict(raw=raw, external=external, looks={}, hint=f"{exc}。可选择内置降噪单独处理原片。")
-    info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
+        info = dict(looks={}, hint=f"{exc}。可选择内置降噪单独处理原片。")
+    else:
+        info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
+    try:
+        info["local_luts"] = local_lut_labels()
+    except (OSError, sqlite3.Error) as exc:
+        info["hint"] = " ".join(filter(None, (info.get("hint"), f"个人 LUT 库读取失败：{exc}")))
     return dict(info, raw=raw, external=external)
 
 
@@ -149,7 +167,13 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
     elif label == PRESET_ID:
         suffix = "denoised_detail"
     if brand_lut:
-        suffix += "_" + brand_lut
+        name = brand_lut
+        if brand_lut.startswith("local-"):
+            record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+            # 名称只取渲染时的快照，兼容 Windows 文件名和超长下载名称。
+            portable = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", record["brand_lut_name"])
+            name = portable[:32].strip(" ._") or brand_lut[:18]
+        suffix += "_" + name
         if brand_strength != 100:
             suffix += f"_{brand_strength}pct"
     destination, = allocate_outputs([raw], options, suffix=suffix)

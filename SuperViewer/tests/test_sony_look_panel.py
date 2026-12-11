@@ -12,12 +12,15 @@ from PyQt6.QtGui import QColor, QFont, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog, QStyle, QStyleOptionComboBox, QWidget
 
+from app_common.photo_edit.brand_luts import apply_brand_lut, brand_lut_path
+from app_common.photo_edit.local_luts import local_lut_labels
 from SuperViewer.superviewer import sony_look_section as ui, sony_look_task as task
 from SuperViewer.superviewer.sony_look_worker import fingerprint
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until
 
 
 def _open(window, tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
     photo = tmp_path / "机内外观.png"
     Image.new("RGB", (64, 48), (32, 60, 12)).save(photo)
     raw = photo.with_suffix(".ARW")
@@ -27,7 +30,7 @@ def _open(window, tmp_path, monkeypatch):
     def choices(photo, hint, folder, cancelled):
         calls.append("catalogue")
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
-                    adobe="Adobe AI 降噪缓存")
+                    adobe="Adobe AI 降噪缓存", local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
                detail_preset=False, brand_lut="", brand_strength=100):
@@ -38,8 +41,11 @@ def _open(window, tmp_path, monkeypatch):
         pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
         if brand_lut:
             np.save(folder / "brand-base.npy", pixels)
-            red_values = {"bird_n": 96, "land_f": 173, "fuji-pro400h": 194, "fuji-astia-100f": 182}
-            pixels[..., 0] = red_values[brand_lut] * 257
+            if brand_lut.startswith("local-"):
+                pixels = apply_brand_lut(pixels, brand_lut)
+            else:
+                red_values = {"bird_n": 96, "land_f": 173, "fuji-pro400h": 194, "fuji-astia-100f": 182}
+                pixels[..., 0] = red_values[brand_lut] * 257
         np.save(folder / "pixels.npy", pixels)
         (folder / "result.json").write_text(json.dumps(dict(inputs=fingerprint(paths), width=64, height=48,
                                                             detail="", brand_base=bool(brand_lut))))
@@ -111,6 +117,77 @@ def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_pa
     edit_field = combo.style().subControlRect(
         QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, combo)
     assert edit_field.width() >= combo.fontMetrics().horizontalAdvance(combo.currentText())
+
+
+def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    source = tmp_path / "我的人像.CUBE"
+    source.write_bytes(brand_lut_path("fuji-pro400h").read_bytes())
+    selection = iter(("", str(source), str(source), str(tmp_path / "损坏.cube")))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (next(selection), ""))
+    section.import_button.click()
+    assert section._import_job is None and section.brand.currentData() == ""
+    section.import_button.click()
+    _wait_until(lambda: "本地 · 我的人像" in window.preview_panel._preview_note, timeout=12)
+    key = section.brand.currentData()
+    assert key.startswith("local-") and section.brand.currentText() == "本地 · 我的人像"
+    count = section.brand.count()
+    section.import_button.click()
+    _wait_until(lambda: section._import_job is None, timeout=12)
+    assert section.brand.count() == count and section.brand.currentData() == key
+    source.unlink()
+    section.brand_strength.spin.setValue(35)
+    _wait_until(lambda: "35%" in window.preview_panel._preview_note)
+    base = np.array([[[148, 72, 52]]], dtype=np.uint16) * 257
+    full = apply_brand_lut(base, "fuji-pro400h").astype(np.uint32)
+    expected = ((65 * base.astype(np.uint32) + 35 * full + 50) // 100) >> 8
+    pixel = window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5)
+    assert pixel.getRgb()[:3] == tuple(expected[0,0])
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1] == ("export", "FL", "external", "png", "", key, 35)
+    (tmp_path / "损坏.cube").write_text("LUT_3D_SIZE 2\n", encoding="utf-8")
+    section.import_button.click()
+    _wait_until(lambda: section.status.text().startswith("LUT 导入失败"), timeout=12)
+    assert section.brand.count() == count and section.brand.currentData() == key
+    assert section.brand_strength.value() == 35
+    section.set_target(photo, "B")
+    _wait_until(lambda: section.raw is not None)
+    assert section.brand.currentData() == "" and section.brand.findData(key) >= 0
+    section.set_target(photo, "")
+    _wait_until(lambda: section.raw is not None)
+    assert section.brand.currentData() == key and section.brand_strength.value() == 35
+
+
+def test_import_finishing_after_switch_adds_to_library_without_changing_viewport(window, tmp_path, monkeypatch):
+    section, photo, _ = _open(window, tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    key = "local-" + "a" * 64
+
+    def delayed_import(path, cancelled):
+        started.set()
+        assert release.wait(5)
+        return key, {key: "本地 · 人像"}
+
+    monkeypatch.setattr(ui, "import_look_lut", delayed_import)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: ("人像.cube", ""))
+    section.import_button.click()
+    try:
+        _wait_until(started.is_set)
+        section.set_target(photo, "B")
+    finally:
+        release.set()
+    _wait_until(lambda: section._import_job is None and section.raw is not None)
+    assert section.brand.currentData() == "" and section.brand.findData(key) >= 0
+
+
+def test_default_export_name_uses_a_portable_version_of_the_local_lut_name(tmp_path, monkeypatch):
+    key = "local-" + "a" * 64
+    (tmp_path / "result.json").write_text(json.dumps({"brand_lut_name": "人像:光/影?"}), encoding="utf-8")
+    monkeypatch.setattr(task, "_run", lambda *args: None)
+    path = task.export_look(tmp_path / "原片.ARW", "ST", "raw", "png", "", tmp_path, lambda: False,
+                            brand_lut=key, brand_strength=35)
+    assert path.name == "原片_ST_人像_光_影_35pct.png"
 
 
 def test_drag_updates_canvas_while_down_then_exports_final_strength(window, tmp_path, monkeypatch):

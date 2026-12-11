@@ -11,11 +11,11 @@ from typing import NamedTuple
 try:
     from PyQt6.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt6.QtGui import QImage
-    from PyQt6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
+    from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
 except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt5.QtGui import QImage
-    from PyQt5.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
+    from PyQt5.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.photo_edit.brand_luts import BRAND_LUTS
@@ -25,7 +25,7 @@ from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields
 from .photo_edit_controller import EditWorker
-from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, read_look_preview, render_look, result_is_current
+from .sony_look_task import EXTERNAL_SUFFIXES, export_look, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
 from .sony_look_worker import NO_LOOK
 
 MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
@@ -97,6 +97,8 @@ class SonyLookSection(CollapsibleSection):
         self._revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
         self._job = self._working_dir = self._job_key = None
+        self._import_job = None
+        self.brand_labels = dict(BRAND_LUTS)
         self._job_strength = 100
         self._stage_dir = self._working_stage = None
         self._results = OrderedDict()
@@ -142,6 +144,9 @@ class SonyLookSection(CollapsibleSection):
         self.preview_check = QCheckBox("预览外观", self.body)
         self.preview_check.setChecked(True)
         self.preview_check.setToolTip("取消勾选可查看原片。导出使用当前选择的处理参数。")
+        self.import_button = QPushButton("导入 .cube…", self.body)
+        self.import_button.setAccessibleName("导入本地品牌风格 LUT")
+        self.import_button.setToolTip("选择适用于显影后 sRGB 图像的 .cube 文件，保存到个人 LUT 库。")
         self.raw_field = LocalPathEdit(self.body)
         self.raw_field.setPlaceholderText("拖入 ARW 或粘贴路径")
         self.external_field = LocalPathEdit(self.body)
@@ -162,7 +167,11 @@ class SonyLookSection(CollapsibleSection):
             if field is self.chroma:
                 form.addRow(self.detail_check)
             if field is self.brand_strength:
-                form.addRow("", self.preview_check)
+                comparison = QHBoxLayout()
+                comparison.addWidget(self.preview_check)
+                comparison.addWidget(self.import_button)
+                comparison.addStretch()
+                form.addRow("", comparison)
         self._form = form
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
         self._adobe.setEnabled(False)
@@ -183,6 +192,7 @@ class SonyLookSection(CollapsibleSection):
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
         self.brand.currentIndexChanged.connect(self._settings_changed)
+        self.import_button.clicked.connect(self._choose_lut)
         self.brand_strength.changed.connect(self._strength_changed)
         self.luma.valueChanged.connect(self._settings_changed)
         self.chroma.valueChanged.connect(self._settings_changed)
@@ -213,6 +223,53 @@ class SonyLookSection(CollapsibleSection):
             external = input_path(self.external_field.text(), self.photo)
         strengths = (self.luma.value(), self.chroma.value()) if mode == "denoise" else None
         return LookSelection(self.raw, look, mode, external, strengths, self.detail_check.isChecked(), self.brand.currentData())
+
+    def _add_local_luts(self, labels):
+        if not labels:
+            return
+        # 很长的下载文件名可以在列表内查看，不应把整个侧栏撑宽。
+        self.brand.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
+        self.brand.setMinimumContentsLength(16)
+        for key, label in labels.items():
+            if self.brand_labels.get(key) == label:
+                continue
+            self.brand_labels[key] = label
+            index = self.brand.findData(key)
+            if index < 0:
+                index = self.brand.count()
+                self.brand.addItem(label, key)
+            else:
+                self.brand.setItemText(index, label)
+            self.brand.setItemData(index, label, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
+
+    def _choose_lut(self):
+        if self._import_job or self._closing:
+            return
+        origin = self._revision, self.brand.currentData()
+        filename, _ = QFileDialog.getOpenFileName(self, "导入本地品牌风格 LUT", "", "Cube 色表 (*.cube *.CUBE)")
+        if not filename or self._closing:
+            return
+        self._import_origin = origin
+        self._import_job = EditWorker(partial(import_look_lut, filename), self)
+        self._import_job.finished.connect(self._import_finished)
+        self._controls()
+        self._import_job.start()
+
+    def _import_finished(self):
+        job, self._import_job = self._import_job, None
+        current = (self._revision, self.brand.currentData()) == self._import_origin
+        if not self._closing and not job.stop_event.is_set():
+            if job.error:
+                if current:
+                    self._message(f"LUT 导入失败：{job.error}")
+            else:
+                key, labels = job.value
+                self._add_local_luts(labels)
+                if current and not self._suspended:
+                    self._message(f"已导入 {labels[key]}")
+                    self.brand.setCurrentIndex(self.brand.findData(key))
+        job.deleteLater()
+        self._controls()
 
     def _detail_toggled(self, enabled):
         if enabled:
@@ -252,6 +309,7 @@ class SonyLookSection(CollapsibleSection):
         for field in (self.luma, self.chroma):
             self._row_visible(field, show_options and self.mode.currentData() == "denoise")
         self.detail_check.setVisible(show_options)
+        self.import_button.setVisible(show_options)
         only = self.look.currentData() == NO_LOOK and not self.brand.currentData()
         self.preview_check.setText("预览降噪" if only else "预览外观")
         self.export_button.setText("导出降噪成片" if only else "导出外观")
@@ -263,8 +321,10 @@ class SonyLookSection(CollapsibleSection):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
         self.brand_strength.setEnabled(available and not exporting and bool(self.raw and self.brand.currentData()))
+        self.import_button.setEnabled(available and not exporting and bool(self.raw) and self._import_job is None)
+        self.import_button.setText("正在导入…" if self._import_job else "导入 .cube…")
         self.preview_check.setEnabled(available and bool(self.raw))
-        self.export_button.setEnabled(available and not exporting and self._selection() is not None)
+        self.export_button.setEnabled(available and not exporting and self._import_job is None and self._selection() is not None)
         self.cancel_button.setVisible(show_options and (self._action in ("render", "blend", "export") or exporting))
         self.cancel_button.setEnabled(available and bool(self._job) and not self._job.isInterruptionRequested())
 
@@ -438,7 +498,7 @@ class SonyLookSection(CollapsibleSection):
                 label = self.look.currentText().split()[0]
                 title = f"外观 {label}"
             if key.brand_lut:
-                title += f" · {BRAND_LUTS[key.brand_lut]} {strength}%"
+                title += f" · {self.brand_labels[key.brand_lut]} {strength}%"
             if self._want_preview:
                 self._want_preview = False
                 self.applied.emit(str(self.photo), key.brand_lut or label, result.image, strength)
@@ -461,6 +521,7 @@ class SonyLookSection(CollapsibleSection):
                         "正在降噪…" if key.look == NO_LOOK else f"正在显影 {self.look.currentText().split()[0]}…")
 
     def _load_choices(self, info):
+        self._add_local_luts(info.get("local_luts"))
         self.raw = info["raw"]
         if self.raw and self.photo.suffix.lower() != ".arw":
             self.raw_field.setText(str(self.raw))
@@ -535,7 +596,7 @@ class SonyLookSection(CollapsibleSection):
                     and self._job_strength != int(self.brand_strength.value()) and result_is_current(Path(workspace.name))):
                 self.applied.emit(str(self.photo), key.brand_lut, image, self._job_strength)
             if selected and not self._want_preview:
-                title = BRAND_LUTS.get(key.brand_lut) or ("降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}")
+                title = self.brand_labels.get(key.brand_lut) or ("降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}")
                 self._message(f"{title}已就绪", detail)
         elif selected and (job.error or job.stop_event.is_set() and action != "export"):
             if job.error and not isinstance(job.error, ImageProcessingCancelled):
@@ -587,10 +648,14 @@ class SonyLookSection(CollapsibleSection):
         self._timer.stop()
         if self._job:
             self._job.stop()
+        if self._import_job:
+            self._import_job.stop()
         self._clear_results()
 
     def shutdown(self, wait_timeout_ms=0):
         self.request_shutdown()
         if self._job and wait_timeout_ms:
             self._job.wait(wait_timeout_ms)
-        return self._job is None
+        if self._import_job and wait_timeout_ms:
+            self._import_job.wait(wait_timeout_ms)
+        return self._job is None and self._import_job is None

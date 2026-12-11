@@ -13,6 +13,7 @@ import tempfile
 import numpy as np
 
 from app_common.photo_edit.brand_luts import BRAND_LUTS, apply_brand_lut
+from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, import_local_lut, local_lut_labels
 from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.types import DenoiseOptions
@@ -287,8 +288,11 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     brand_strength = validate_brand_strength(brand_strength)
     if keep_brand_base and (not brand_lut or brand_strength != 100):
         raise ValueError("缓存强度端点需要完整的品牌风格 LUT")
-    if brand_lut and brand_lut not in BRAND_LUTS:
-        raise ValueError(f"未知品牌风格 LUT：{brand_lut}")
+    brand_label = BRAND_LUTS.get(brand_lut)
+    if brand_lut and brand_label is None:
+        brand_label = local_lut_labels().get(brand_lut)
+        if brand_label is None:
+            raise ValueError(f"未知品牌风格 LUT：{brand_lut}")
     if detail_preset:
         if (mode != "denoise" or look != NO_LOOK or luma_strength not in (None, DETAIL_STRENGTHS[0])
                 or chroma_strength not in (None, DETAIL_STRENGTHS[1])):
@@ -352,7 +356,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
                     pixels[rows] = band
         diagnostics["brand_lut"] = brand_lut
         diagnostics["brand_lut_strength"] = brand_strength
-        detail = " · ".join(filter(None, (detail, BRAND_LUTS[brand_lut])))
+        if brand_lut not in BRAND_LUTS:
+            diagnostics["brand_lut_name"] = brand_label.removeprefix(LOCAL_LABEL_PREFIX)
+        detail = " · ".join(filter(None, (detail, brand_label)))
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
@@ -396,7 +402,9 @@ def output_sidecar(raw, record, width, height):
     if record.get("brand_lut"):
         fields["brand_lut"] = record["brand_lut"]
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
-    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "brand_lut", "brand_lut_strength", *fields}
+        if record.get("brand_lut_name"):
+            fields["brand_lut_name"] = record["brand_lut_name"]
+    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
@@ -451,10 +459,11 @@ def export(folder, destination, *, brand_strength=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="索尼创意外观离线显影")
-    parser.add_argument("action", choices=["catalogue", "render", "export"])
+    parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut"])
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--look")
-    parser.add_argument("--brand-lut", choices=BRAND_LUTS, help="在显影后的 sRGB 图像上应用品牌风格 LUT")
+    parser.add_argument("--cube", type=Path, help="导入个人库的 .cube 文件")
+    parser.add_argument("--brand-lut", metavar="ID", help="在显影后的 sRGB 图像上应用内置或本地 LUT 的 ID")
     parser.add_argument("--brand-strength", type=int, metavar="0..100", help="品牌风格 LUT 百分比，显影默认 100，导出默认使用已存强度")
     parser.add_argument("--keep-brand-base", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
@@ -468,7 +477,12 @@ def main(argv=None):
     parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
     args = parser.parse_args(argv)
     try:
-        if args.action == "catalogue":
+        if args.action == "import-lut":
+            if args.cube is None:
+                raise ValueError("导入 LUT 需要 --cube 文件路径")
+            key = import_local_lut(args.cube)
+            (args.folder / "lut-id.txt").write_text(key, encoding="utf-8")
+        elif args.action == "catalogue":
             from .sony_look_adobe import read_cache
             info = catalogue(args.raw)
             try:

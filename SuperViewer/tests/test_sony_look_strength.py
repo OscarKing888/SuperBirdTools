@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from app_common.photo_edit.brand_luts import brand_lut_path
 from SuperViewer.superviewer import sony_look_worker as worker
 from SuperViewer.superviewer.sony_look_strength import brand_rows
 from SuperViewer.superviewer.sony_look_task import read_look_preview
@@ -68,3 +69,31 @@ def test_zero_skips_lut_and_old_masters_default_to_full_strength(tmp_path, monke
     assert read_look_preview(tmp_path, lambda: False, brand_strength=100)[0].pixelColor(0, 0).getRgb()[:3] == (0xab, 0x12, 0xff)
     with pytest.raises(ValueError, match="端点"):
         read_look_preview(tmp_path, lambda: False, brand_strength=25)
+
+
+def test_personal_lut_uses_same_master_and_exports_provenance_after_source_is_moved(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
+    cube = tmp_path / "人像 & 柔光.cube"
+    cube.write_bytes(brand_lut_path("fuji-astia-100f").read_bytes())
+    assert worker.main(["import-lut", "--cube", str(cube), "--folder", str(tmp_path)]) == 0
+    key = (tmp_path / "lut-id.txt").read_text(encoding="utf-8")
+    cube.rename(tmp_path / "原下载已移动.cube")
+    base = np.random.default_rng(17).integers(0, 65536, (13, 11, 3), dtype=np.uint16)
+    source = tmp_path / "原片.tif"
+    tifffile.imwrite(source, base, photometric="rgb")
+    monkeypatch.setattr(worker, "catalogue", lambda _: {})
+    monkeypatch.setattr(worker, "native_pixels", lambda *args, **kw: base)
+    worker.render(source, "Standard", "raw", tmp_path, brand_lut=key, keep_brand_base=True, write_proxy=False)
+    full = worker.apply_brand_lut(base, "fuji-astia-100f").astype(np.uint32)
+    for percent in (0, 35, 100):
+        output = tmp_path / f"成片-{percent}.tif"
+        worker.export(tmp_path, output, brand_strength=percent)
+        expected = ((100-percent) * base.astype(np.uint32) + percent * full + 50) // 100
+        np.testing.assert_array_equal(tifffile.imread(output), expected)
+        image, detail = read_look_preview(tmp_path, lambda: False, brand_strength=percent)
+        assert image.pixelColor(3, 8).getRgb()[:3] == tuple(expected[8, 3] >> 8)
+        xml = ET.parse(output.with_suffix(".xmp"))
+        assert xml.find(".//{*}brand_lut").text == key
+        assert xml.find(".//{*}brand_lut_strength").text == str(percent)
+        assert xml.find(".//{*}brand_lut_name").text == "人像 & 柔光"
+        assert detail == "本地 · 人像 & 柔光"
