@@ -665,7 +665,11 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 在选择外观、像素来源或内置降噪强度后自动更新活动主图。组内复选框与工具栏的“调整前”共用原图，导出当前参数的全尺寸母片。内置降噪的两项百分比初值来自批量降噪设置，随后随各视口的当前照片保留。「仅降噪（无外观）」使用与批量入口一致的 sRGB 显影；选用机内外观时在现有 Sony 线性阶段的编码域内混合。两者共用[亮度和色差混合](../../image_denoise/blend.py)，独立的中间缓存保留全强度模型输出。
 
-「品牌风格 LUT」共用调色页「颜色查找 LUT → 内置外观」的[六份原始 33³ 色表及 MIT 许可](../../app_common/photo_edit/a1_looks)。拍鸟收录尼康 Standard、佳能 Standard、富士 PROVIA，风景收录尼康 Landscape、佳能 Landscape、富士 Velvia。这些是 A1 Looks 作者独立设计的模拟配方，来源为[分享会话所附的 A1M2 ARW Toolkit](https://chatgpt.com/share/6b1bf427-f2cc-83ea-9291-d38054441db0)。[预设目录与加载器](../../app_common/photo_edit/brand_luts.py)使用文件名作为跨平台配方 ID。Camera RAW 默认选「无」，在当前机内外观、降噪及细节处理完成后的 SDR sRGB 上执行三线性插值，交互显影在同一工作目录中保留 LUT 前后的 16 位母片。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台分块处理并合并连续拖动请求，主图保持全分辨率。导出的 XMP 记录品牌预设和百分比。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
+Camera RAW 的「品牌风格 LUT」与调色页的「颜色查找 LUT → 内置外观」共用 33³ 色表。拍鸟与风景沿用 A1 Looks 的六套尼康、佳能、富士模拟配方。[色表与许可](../../app_common/photo_edit/a1_looks) · [原始工具包会话](https://chatgpt.com/share/6b1bf427-f2cc-83ea-9291-d38054441db0)
+
+人像收录 LUT Archive 作者 shisongsong 独立设计的富士 Pro 400H、Astia 100F 胶片风格，两份原始文件与 MIT 许可随包提供。[文件来源与校验值](../../app_common/photo_edit/lut_archive/SOURCES.md)
+
+[预设目录与加载器](../../app_common/photo_edit/brand_luts.py)使用文件名作为跨平台配方 ID。Camera RAW 默认选「无」，在当前机内外观、降噪及细节处理完成后的 SDR sRGB 上执行三线性插值，交互显影在同一工作目录中保留 LUT 前后的 16 位母片。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台分块处理并合并连续拖动请求，主图保持全分辨率。导出的 XMP 记录品牌预设和百分比。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
 
 [内置细节增强预设](../../image_denoise/detail_preset.py) 一次选中无机内外观的 60% 亮度、98% 彩噪降噪。开关两侧共用原片与 NAFNet 预测，分别缓存完整显示图与导出母片。勾选后在内存中沿用 sRGB TIFF 的 16 位舍入、色彩管理及全幅照片编辑渲染，取消勾选直接返回相同强度的纯降噪。增强导出的同名 XMP 记录来源、强度和已烘焙的预设配方。
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。

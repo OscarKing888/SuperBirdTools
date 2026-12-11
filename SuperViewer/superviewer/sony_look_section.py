@@ -121,13 +121,14 @@ class SonyLookSection(CollapsibleSection):
         for key, label in MODES.items():
             self.mode.addItem(label, key)
         self.look = QComboBox(self.body)
-        self.look.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
-        self.look.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, self.look.sizePolicy().verticalPolicy())
         self.brand = QComboBox(self.body)
+        for selector in (self.look, self.brand):
+            selector.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
+            selector.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, selector.sizePolicy().verticalPolicy())
         self.brand.addItem("无", "")
         for key, label in BRAND_LUTS.items():
             self.brand.addItem(label, key)
-        self.brand.setToolTip("在显影和降噪后的 sRGB 图像上应用拍鸟或风景模拟配方。")
+        self.brand.setToolTip("在显影后的 sRGB 图像上应用拍鸟、风景或人像风格。")
         self.brand_strength = ScalarEditor(0, 100, parent=self.body)
         self.brand_strength.spin.setSuffix("%")
         self.brand_strength.spin.setAccessibleName("LUT 强度百分比")

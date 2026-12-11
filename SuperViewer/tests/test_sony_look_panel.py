@@ -5,11 +5,12 @@ from pathlib import Path
 import weakref
 
 import numpy as np
+import pytest
 from PIL import Image
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtGui import QColor, QFont, QImage
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog, QStyle, QStyleOptionComboBox, QWidget
 
 from SuperViewer.superviewer import sony_look_section as ui, sony_look_task as task
 from SuperViewer.superviewer.sony_look_worker import fingerprint
@@ -37,7 +38,8 @@ def _open(window, tmp_path, monkeypatch):
         pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
         if brand_lut:
             np.save(folder / "brand-base.npy", pixels)
-            pixels[..., 0] = {"bird_n": 96, "land_f": 173}[brand_lut] * 257
+            red_values = {"bird_n": 96, "land_f": 173, "fuji-pro400h": 194, "fuji-astia-100f": 182}
+            pixels[..., 0] = red_values[brand_lut] * 257
         np.save(folder / "pixels.npy", pixels)
         (folder / "result.json").write_text(json.dumps(dict(inputs=fingerprint(paths), width=64, height=48,
                                                             detail="", brand_base=bool(brand_lut))))
@@ -62,7 +64,12 @@ def _open(window, tmp_path, monkeypatch):
     return section, photo, calls
 
 
-def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("key", "label", "red"), [
+    ("land_f", "富士 Velvia", 173),
+    ("fuji-pro400h", "富士 Pro 400H", 194),
+    ("fuji-astia-100f", "富士 Astia 100F", 182),
+])
+def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_path, monkeypatch, key, label, red):
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
     assert [section.brand.itemData(i) for i in range(section.brand.count())] == ["", *ui.BRAND_LUTS]
@@ -70,22 +77,40 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     _wait_until(lambda: "尼康 Standard" in preview._preview_note)
     assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 96
-    section.brand.setCurrentIndex(section.brand.findData("land_f"))
-    _wait_until(lambda: "富士 Velvia" in preview._preview_note)
-    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 173
+    section.brand.setCurrentIndex(section.brand.findData(key))
+    _wait_until(lambda: label in preview._preview_note)
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == red
     section.preview_check.click()
     section.brand_strength.spin.setValue(35)
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", "FL", "external", "png", "", "land_f", 35)
+    assert calls[-1] == ("export", "FL", "external", "png", "", key, 35)
     assert preview.edit_before() and preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 32
     section.set_target(photo, "B")
     _wait_until(lambda: section.raw is not None)
     assert section.brand.currentData() == "" and section.brand_strength.value() == 100
     section.set_target(photo, "")
     _wait_until(lambda: section.raw is not None)
-    assert section.brand.currentData() == "land_f" and not section.preview_check.isChecked()
+    assert section.brand.currentData() == key and not section.preview_check.isChecked()
     assert section.brand_strength.value() == 35
+
+
+def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_path, monkeypatch):
+    section, _, _ = _open(window, tmp_path, monkeypatch)
+    section.preview_check.setChecked(False)
+    combo = section.brand
+    combo.setCurrentIndex(combo.findData("fuji-astia-100f"))
+    font = QFont(section.font())
+    font.setPointSize(17)
+    for widget in (section, *section.findChildren(QWidget)):
+        widget.setFont(font)
+    section.setFixedWidth(combo.sizeHint().width() + 40)
+    QApplication.processEvents()
+    option = QStyleOptionComboBox()
+    combo.initStyleOption(option)
+    edit_field = combo.style().subControlRect(
+        QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, combo)
+    assert edit_field.width() >= combo.fontMetrics().horizontalAdvance(combo.currentText())
 
 
 def test_drag_updates_canvas_while_down_then_exports_final_strength(window, tmp_path, monkeypatch):

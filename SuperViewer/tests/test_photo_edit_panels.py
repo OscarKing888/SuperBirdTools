@@ -72,7 +72,7 @@ def group_for(colors, kind):
     return next(group for group in colors.groups if group.kind == kind)
 
 
-def test_six_brand_looks_use_existing_color_lookup_recipe_and_undo(panels):
+def test_brand_looks_use_existing_color_lookup_recipe_and_undo(panels):
     controller, _, colors = panels
     group = group_for(colors, "colorLookup")
     group.enabled.click()
@@ -83,7 +83,7 @@ def test_six_brand_looks_use_existing_color_lookup_recipe_and_undo(panels):
         params = controller.session().state.current.recipe.steps[0].params
         assert combo.currentText() == label and params["builtin"] == key and params["asset"] is None
     colors.undo_button.click()
-    assert combo.currentData() == "land_c"
+    assert combo.currentData() == list(BRAND_LUTS)[-2]
 
 
 def test_auto_adjust_keyboard_busy_state_result_and_shared_undo(panels, monkeypatch):

@@ -280,7 +280,7 @@ class AdjustmentForm(ParameterForm):
             for key in BRAND_LUTS:
                 index = combo.findData(key)
                 if index >= 0:
-                    combo.setItemData(index, "A1 Looks 品牌风格模拟，适用于显影后的 SDR sRGB 图像。",
+                    combo.setItemData(index, "相机或胶片风格模拟，适用于显影后的 SDR sRGB 图像。",
                                       getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
             combo.currentIndexChanged.disconnect(self.refresh)
             def choose():
