@@ -27,19 +27,20 @@ def _open(window, tmp_path, monkeypatch):
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存")
 
-    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None, detail_preset=False):
-        calls.append(("render", raw, look, mode, external, strengths, detail_preset))
+    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None, detail_preset=False, brand_lut=""):
+        calls.append(("render", raw, look, mode, external, strengths, detail_preset, brand_lut))
         paths = [raw, external] if external is not None else [raw]
         (folder / "result.json").write_text(json.dumps({"inputs": fingerprint(paths)}))
         (folder / "pixels.npy").touch()
         assert stage_cache.is_dir()
         frame = QImage(64, 48, QImage.Format.Format_RGB32)
-        frame.fill(QColor(191 if detail_preset else 148 if look == "FL" else 85, 72, 52))
+        red = {"bird_n": 96, "land_f": 173}.get(brand_lut, 191 if detail_preset else 148 if look == "FL" else 85)
+        frame.fill(QColor(red, 72, 52))
         return frame, ""
 
-    def export(raw, label, mode, fmt, directory, folder, cancelled):
+    def export(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut=""):
         assert folder.is_dir()
-        calls.append(("export", label, mode, fmt, directory))
+        calls.append(("export", label, mode, fmt, directory, brand_lut))
         return raw.with_name(raw.stem + "_FL.png")
 
     monkeypatch.setattr(ui, "read_choices", choices)
@@ -54,6 +55,29 @@ def _open(window, tmp_path, monkeypatch):
     _wait_until(lambda: section.look.count() == 2 and section._job is None)
     section.look.setCurrentIndex(section.look.findData("FL"))
     return section, photo, calls
+
+
+def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    preview = window.preview_panel
+    assert [section.brand.itemData(i) for i in range(section.brand.count())] == ["", *ui.BRAND_LUTS]
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(lambda: "尼康 Standard" in preview._preview_note)
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 96
+    section.brand.setCurrentIndex(section.brand.findData("land_f"))
+    _wait_until(lambda: "富士 Velvia" in preview._preview_note)
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 173
+    section.preview_check.click()
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1] == ("export", "FL", "external", "png", "", "land_f")
+    assert preview.edit_before() and preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 32
+    section.set_target(photo, "B")
+    _wait_until(lambda: section.raw is not None)
+    assert section.brand.currentData() == ""
+    section.set_target(photo, "")
+    _wait_until(lambda: section.raw is not None)
+    assert section.brand.currentData() == "land_f" and not section.preview_check.isChecked()
 
 
 def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeypatch):
@@ -92,7 +116,7 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-2][2:4] == ("FL", "acr")
-    assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path))
+    assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path), "")
     assert preview.edit_before() and red() == 32
     section.preview_check.click()
     assert red() == 148 and calls[-1][0] == "export"
@@ -204,12 +228,12 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     section.luma.setValue(60)
     section.chroma.setValue(98)
     _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
-    assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98), False)
+    assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98), False, "")
     assert section.luma.isVisible() and section.chroma.isVisible()
     assert section.export_button.text() == "导出降噪成片"
     section.chroma.setValue(60)
     _wait_until(lambda: section._job is None and section._selection() in section._results)
-    assert calls[-1][-2:] == ((60, 60), False)
+    assert calls[-1][5:] == ((60, 60), False, "")
     render_count = len(calls)
     section.chroma.setValue(98)
     assert len(calls) == render_count and section._selection() in section._results
@@ -241,7 +265,7 @@ def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, 
     assert "内置降噪" in preview._preview_note and "细节增强" not in preview._preview_note
     assert section._selection().strengths == (60, 98)
     renders = [c for c in calls if c[0] == "render"]
-    assert [c[-1] for c in renders] == [True, False]
+    assert [c[6] for c in renders] == [True, False]
     section.detail_check.click()
     assert red() == 191 and len([c for c in calls if c[0] == "render"]) == 2
     section.export_button.click()
@@ -268,7 +292,7 @@ def test_export_while_switching_detail_does_not_use_previous_master(window, tmp_
     release.set()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == ui.NO_LOOK
-    assert [c[-1] for c in calls if c[0] == "render"] == [True, False]
+    assert [c[6] for c in calls if c[0] == "render"] == [True, False]
     assert window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 85
 
 

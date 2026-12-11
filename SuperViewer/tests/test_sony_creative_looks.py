@@ -74,25 +74,32 @@ def test_exported_sidecar_bakes_look_and_preserves_chinese(tmp_path, monkeypatch
     payload = b'''<x:xmpmeta xmlns:x="adobe:ns:meta/">
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""
 xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:LuminanceSmoothing="80"
-xmlns:sp="https://superbirdtools.local/xmp/superpicky/1.0/" sp:photo_edit_state="active"
+xmlns:sp="https://superbirdtools.local/xmp/superpicky/1.0/" sp:photo_edit_state="active" sp:brand_lut="old"
 xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>'''
     monkeypatch.setattr(shared, "read_export_xmp", lambda _: payload.replace(b"TITLE", "镜头盖".encode()))
     data = worker.output_sidecar(source, dict(look="FL", mode="acr"), 200, 100)
     assert "镜头盖" in data.decode() and b"photo_edit_state" not in data and b"LuminanceSmoothing" not in data
     doc = ET.fromstring(data)
+    assert b"brand_lut" not in data
     assert doc.find(".//{*}sony_creative_look").text == "FL"
     assert doc.find(".//{*}Orientation").text == "1"
     assert doc.find(".//{*}ImageWidth").text == "200"
     source.touch()
     record = dict(look=worker.NO_LOOK, mode="denoise", denoise_detail_preset=worker.PRESET_ID,
-                  denoise_strengths=[60, 98])
+                  denoise_strengths=[60, 98], brand_lut="bird_c")
     data = worker.output_sidecar(source, record, 200, 100)
     doc = ET.fromstring(data)
     assert "镜头盖" in data.decode() and b"photo_edit_state" not in data and b"LuminanceSmoothing" not in data
     assert doc.find(".//{*}sony_creative_look") is None
     assert doc.find(".//{*}denoise_source_path").text == str(source)
     assert doc.find(".//{*}denoise_detail_preset").text == worker.PRESET_ID
+    assert doc.find(".//{*}brand_lut").text == "bird_c" and b'"old"' not in data
     assert json.loads(doc.find(".//{*}denoise_detail_recipe").text) == worker.detail_recipe().to_dict()
+    del record["denoise_detail_preset"]
+    doc = ET.fromstring(worker.output_sidecar(source, record, 200, 100))
+    assert doc.find(".//{*}denoise_chroma_strength").text == "98"
+    assert doc.find(".//{*}brand_lut").text == "bird_c"
+    assert doc.find(".//{*}sony_creative_look") is None
 
 
 def test_capture_identity_uses_timestamp_even_with_identical_composition(monkeypatch):

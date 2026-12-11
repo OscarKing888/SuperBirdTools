@@ -13,6 +13,7 @@ except ImportError:
     from PyQt5.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QHBoxLayout, QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox
 
 from app_common.collapsible_section import CollapsibleSection
+from app_common.photo_edit.brand_luts import BRAND_LUTS
 from app_common.photo_edit.catalog import (CAMERA_GROUPS,COLOR_BANDS,HUE_BANDS,GRADE_WHEELS,VIGNETTE_STYLES,
     camera_defaults,normalize_camera,adjustment_defaults,normalize_adjustment)
 from app_common.photo_edit.qt_controls import ScalarEditor,CurveEditor,ColorWheel
@@ -269,12 +270,18 @@ class AdjustmentForm(ParameterForm):
             choices = [("","无")]
             try:
                 looks = json.loads(backend().info_json())["looks"]
+                choices.extend(BRAND_LUTS.items())
                 choices += [(item[0],item[1]) for item in looks]
             except Exception as exc:
                 note = QLabel(str(exc),self)
                 note.setWordWrap(True)
                 body.addRow(note)
             combo = self.choice(body,"内置外观",choices)
+            for key in BRAND_LUTS:
+                index = combo.findData(key)
+                if index >= 0:
+                    combo.setItemData(index, "A1 Looks 品牌风格模拟，适用于显影后的 SDR sRGB 图像。",
+                                      getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
             combo.currentIndexChanged.disconnect(self.refresh)
             def choose():
                 candidate = dict(self.values,builtin=combo.currentData(),asset=None)

@@ -106,6 +106,7 @@ def test_packaging_checks_dependencies_only_when_native_build_is_needed(repo, mo
         assert not calls
     assert binaries == [(str(binary), "app_common/photo_edit")]
     assert str(notices) in [source for source, _ in datas]
+    assert (str(binary.parent / "a1_looks"), "app_common/photo_edit/a1_looks") in datas
     assert imports == ["app_common.photo_edit._native"]
 
 

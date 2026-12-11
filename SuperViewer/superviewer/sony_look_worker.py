@@ -12,6 +12,7 @@ import tempfile
 
 import numpy as np
 
+from app_common.photo_edit.brand_luts import BRAND_LUTS, apply_brand_lut
 from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.types import DenoiseOptions
@@ -275,11 +276,13 @@ def cancelled(folder):
 
 
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
-           luma_strength=None, chroma_strength=None, detail_preset=False):
+           luma_strength=None, chroma_strength=None, detail_preset=False, brand_lut=""):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
     (folder / "result.json").unlink(missing_ok=True)
+    if brand_lut and brand_lut not in BRAND_LUTS:
+        raise ValueError(f"未知品牌风格 LUT：{brand_lut}")
     if detail_preset:
         if (mode != "denoise" or look != NO_LOOK or luma_strength not in (None, DETAIL_STRENGTHS[0])
                 or chroma_strength not in (None, DETAIL_STRENGTHS[1])):
@@ -331,6 +334,10 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
             diagnostics["denoise_detail_preset"] = PRESET_ID
             detail += "，细节增强"
+    if brand_lut:
+        pixels = apply_brand_lut(pixels, brand_lut, cancelled=partial(cancelled, folder))
+        diagnostics["brand_lut"] = brand_lut
+        detail = " · ".join(filter(None, (detail, BRAND_LUTS[brand_lut])))
     if cancelled(folder):
         raise InterruptedError("已取消显影")
     verify_inputs(initial)
@@ -365,9 +372,15 @@ def output_sidecar(raw, record, width, height):
                       denoise_luma_strength=str(record["denoise_strengths"][0]),
                       denoise_chroma_strength=str(record["denoise_strengths"][1]),
                       denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
+    elif record["look"] == NO_LOOK:
+        luma, chroma = record["denoise_strengths"]
+        fields = {"sony_look_input": record["mode"], "denoise_luma_strength": str(luma),
+                  "denoise_chroma_strength": str(chroma)}
     else:
         fields = {"sony_creative_look": LOOK_LABELS[record["look"]], "sony_look_input": record["mode"]}
-    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", *fields}
+    if record.get("brand_lut"):
+        fields["brand_lut"] = record["brand_lut"]
+    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "brand_lut", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
@@ -398,7 +411,8 @@ def export(folder, destination):
     if not fmt:
         raise ValueError("请选择 PNG、TIFF 或 JPEG")
     image = np.load(folder / "pixels.npy", mmap_mode="r", allow_pickle=False)
-    if record["look"] == NO_LOOK and record["mode"] == "denoise" and not record.get("denoise_detail_preset"):
+    if (record["look"] == NO_LOOK and record["mode"] == "denoise"
+            and not record.get("denoise_detail_preset") and not record.get("brand_lut")):
         from image_denoise.export import _prepare_sidecar
         prepare = partial(_prepare_sidecar, raw)
         metadata_writer = copy_output_metadata
@@ -416,6 +430,7 @@ def main(argv=None):
     parser.add_argument("action", choices=["catalogue", "render", "export"])
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--look")
+    parser.add_argument("--brand-lut", choices=BRAND_LUTS, help="在显影后的 sRGB 图像上应用品牌风格 LUT")
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
     parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
@@ -440,7 +455,8 @@ def main(argv=None):
         else:
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,
-                   luma_strength=args.luma_strength, chroma_strength=args.chroma_strength, detail_preset=args.detail_preset)
+                   luma_strength=args.luma_strength, chroma_strength=args.chroma_strength,
+                   detail_preset=args.detail_preset, brand_lut=args.brand_lut or "")
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

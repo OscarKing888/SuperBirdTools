@@ -91,5 +91,7 @@ def collect_photo_edit(repo_root):
                ("LICENSE-MIT","LICENSE-APACHE","NOTICE","ATTRIBUTION.md")]
     notices.append(native/"upstream.json")
     notices.append(binary.with_name("_native.notices.txt"))
-    return ([(str(p),"licenses/PhotoCraft") for p in notices],
+    datas = [(str(p), "licenses/PhotoCraft") for p in notices]
+    datas.append((str(root / "photo_edit" / "a1_looks"), "app_common/photo_edit/a1_looks"))
+    return (datas,
             [(str(binary),"app_common/photo_edit")],["app_common.photo_edit._native"])

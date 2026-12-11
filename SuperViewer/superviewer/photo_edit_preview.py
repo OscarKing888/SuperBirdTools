@@ -83,6 +83,7 @@ class PhotoEditPreviewBridge(QObject):
             self._changing_sony_view = False
 
     def _show_sony_look(self, source, label, image):
+        from app_common.photo_edit.brand_luts import BRAND_LUTS
         from .sony_look_worker import NO_LOOK
         from image_denoise.detail_preset import PRESET_ID
         preview = self.ab.active_panel()
@@ -91,7 +92,7 @@ class PhotoEditPreviewBridge(QObject):
         self.controller.cancel_render(preview)
         self._requests.pop(preview, None)
         self._sony_comparison[preview] = source_key(source)
-        description = {NO_LOOK: "内置降噪", PRESET_ID: "内置降噪 · 细节增强"}.get(label, f"索尼外观 {label}")
+        description = BRAND_LUTS.get(label) or {NO_LOOK: "内置降噪", PRESET_ID: "内置降噪 · 细节增强"}.get(label, f"索尼外观 {label}")
         self._sony_looks[preview] = (source_key(source), description, image)
         if preview.preview_source_mode() == "edited" and not preview.edit_before():
             preview.refresh_edited_preview()

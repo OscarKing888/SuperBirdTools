@@ -92,7 +92,7 @@ def read_choices(photo, raw_hint, folder, cancelled):
     return dict(info, raw=raw, external=external)
 
 
-def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None, detail_preset=False):
+def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None, detail_preset=False, brand_lut=""):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
@@ -100,6 +100,8 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
         args.extend(["--luma-strength", strengths[0], "--chroma-strength", strengths[1]])
     if detail_preset:
         args.append("--detail-preset")
+    if brand_lut:
+        args.extend(["--brand-lut", brand_lut])
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
@@ -134,7 +136,7 @@ def result_is_current(folder):
         return False
 
 
-def export_look(raw, label, mode, fmt, directory, folder, cancelled):
+def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut=""):
     options = ImageOutputOptions(output_mode="fixed" if directory else "source_dir",
                                  output_directory=str(input_path(directory, raw)) if directory else "",
                                  format=fmt)
@@ -143,6 +145,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled):
         suffix = "denoised"
     elif label == PRESET_ID:
         suffix = "denoised_detail"
+    if brand_lut:
+        suffix += "_" + brand_lut
     destination, = allocate_outputs([raw], options, suffix=suffix)
     _run("export", folder, ["--destination", destination], cancelled)
     return Path(destination)

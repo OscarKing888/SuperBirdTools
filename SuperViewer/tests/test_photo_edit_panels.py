@@ -9,6 +9,7 @@ from PyQt6.QtTest import QTest, QSignalSpy
 from PyQt6.QtWidgets import QApplication, QComboBox, QScrollArea, QFileDialog
 
 from app_common.photo_edit.catalog import ADJUSTMENT_TITLES,normalize_camera,normalize_adjustment
+from app_common.photo_edit.brand_luts import BRAND_LUTS
 from app_common.photo_edit.qt_controls import ScalarEditor,CurveEditor,ColorWheel
 from app_common.photo_edit.model import AdjustmentStep
 from SuperViewer.superviewer.photo_edit_forms import CameraRawForm,AdjustmentForm
@@ -69,6 +70,20 @@ def test_camera_groups_and_shared_history_across_panels(panels):
 
 def group_for(colors, kind):
     return next(group for group in colors.groups if group.kind == kind)
+
+
+def test_six_brand_looks_use_existing_color_lookup_recipe_and_undo(panels):
+    controller, _, colors = panels
+    group = group_for(colors, "colorLookup")
+    group.enabled.click()
+    combo = group.form.findChild(QComboBox)
+    assert combo.currentData() == "" and combo.findData("warm") >= 0
+    for key, label in BRAND_LUTS.items():
+        combo.setCurrentIndex(combo.findData(key))
+        params = controller.session().state.current.recipe.steps[0].params
+        assert combo.currentText() == label and params["builtin"] == key and params["asset"] is None
+    colors.undo_button.click()
+    assert combo.currentData() == "land_c"
 
 
 def test_auto_adjust_keyboard_busy_state_result_and_shared_undo(panels, monkeypatch):

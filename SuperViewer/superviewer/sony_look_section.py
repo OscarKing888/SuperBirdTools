@@ -18,6 +18,7 @@ except ImportError:
     from PyQt5.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
 
 from app_common.collapsible_section import CollapsibleSection
+from app_common.photo_edit.brand_luts import BRAND_LUTS
 from app_common.image_processing_types import ImageProcessingCancelled
 from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
@@ -64,6 +65,7 @@ class LookSelection(NamedTuple):
     external: Path | None
     strengths: tuple[int, int] | None
     detail_preset: bool
+    brand_lut: str
 
 
 @dataclass
@@ -78,6 +80,7 @@ class ViewportChoice:
     last_camera_look: str | None
     detail_preset: bool
     pending_preview: bool
+    brand_lut: str
 
 
 class SonyLookSection(CollapsibleSection):
@@ -116,6 +119,11 @@ class SonyLookSection(CollapsibleSection):
         self.look = QComboBox(self.body)
         self.look.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
         self.look.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, self.look.sizePolicy().verticalPolicy())
+        self.brand = QComboBox(self.body)
+        self.brand.addItem("无", "")
+        for key, label in BRAND_LUTS.items():
+            self.brand.addItem(label, key)
+        self.brand.setToolTip("在显影和降噪后的 sRGB 图像上应用拍鸟或风景模拟配方。")
         self.luma, self.chroma = denoise_strength_fields(self.body, get_runtime_user_options())
         self.detail_check = QCheckBox("细节增强预设", self.body)
         self.detail_check.setAccessibleName("细节增强预设")
@@ -135,13 +143,14 @@ class SonyLookSection(CollapsibleSection):
         self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
         for title, field in (("配对原片", self.raw_field), ("像素来源", self.mode), ("降噪成片", self.external_field),
                              (self.luma.accessibleName(), self.luma), (self.chroma.accessibleName(), self.chroma),
-                             ("机内外观", self.look), ("导出格式", self.format), ("输出目录", self.directory)):
+                             ("机内外观", self.look), ("品牌风格 LUT", self.brand),
+                             ("导出格式", self.format), ("输出目录", self.directory)):
             field.setAccessibleName(title)
             field.setMinimumWidth(0)
             form.addRow(title, field)
             if field is self.chroma:
                 form.addRow(self.detail_check)
-            if field is self.look:
+            if field is self.brand:
                 form.addRow("", self.preview_check)
         self._form = form
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
@@ -162,6 +171,7 @@ class SonyLookSection(CollapsibleSection):
 
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
+        self.brand.currentIndexChanged.connect(self._settings_changed)
         self.luma.valueChanged.connect(self._settings_changed)
         self.chroma.valueChanged.connect(self._settings_changed)
         self.detail_check.toggled.connect(self._detail_toggled)
@@ -190,7 +200,7 @@ class SonyLookSection(CollapsibleSection):
                 return None
             external = input_path(self.external_field.text(), self.photo)
         strengths = (self.luma.value(), self.chroma.value()) if mode == "denoise" else None
-        return LookSelection(self.raw, look, mode, external, strengths, self.detail_check.isChecked())
+        return LookSelection(self.raw, look, mode, external, strengths, self.detail_check.isChecked(), self.brand.currentData())
 
     def _detail_toggled(self, enabled):
         if enabled:
@@ -224,19 +234,19 @@ class SonyLookSection(CollapsibleSection):
         paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
         show_options = not paired or self.raw is not None
         self._row_visible(self.raw_field, paired)
-        for field in (self.mode, self.look, self.preview_check, self.format, self.directory):
+        for field in (self.mode, self.look, self.brand, self.preview_check, self.format, self.directory):
             self._row_visible(field, show_options)
         self._row_visible(self.external_field, self.mode.currentData() == "external" and not paired)
         for field in (self.luma, self.chroma):
             self._row_visible(field, show_options and self.mode.currentData() == "denoise")
         self.detail_check.setVisible(show_options)
-        only = self.look.currentData() == NO_LOOK
+        only = self.look.currentData() == NO_LOOK and not self.brand.currentData()
         self.preview_check.setText("预览降噪" if only else "预览外观")
         self.export_button.setText("导出降噪成片" if only else "导出外观")
         self.export_button.setVisible(show_options)
         available = not (self._closing or self._suspended)
         exporting = self._want_export or self._action == "export"
-        for field in (self.mode, self.look, self.luma, self.chroma, self.detail_check,
+        for field in (self.mode, self.look, self.brand, self.luma, self.chroma, self.detail_check,
                       self.external_field, self.format, self.directory):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
@@ -297,7 +307,7 @@ class SonyLookSection(CollapsibleSection):
                 self.photo, self.raw_field.text(), self.external_field.text(),
                 self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked(),
                 (self.luma.value(), self.chroma.value()), self._last_camera_look, self.detail_check.isChecked(),
-                self._want_preview)
+                self._want_preview, self.brand.currentData())
         saved = self._viewport_settings.get(viewport)
         self._restoring = saved if saved and saved.photo == photo else None
         self._timer.stop()
@@ -318,6 +328,8 @@ class SonyLookSection(CollapsibleSection):
             self.luma.setValue(strengths[0])
             self.chroma.setValue(strengths[1])
             self.detail_check.setChecked(bool(self._restoring and self._restoring.detail_preset))
+        with QSignalBlocker(self.brand):
+            self.brand.setCurrentIndex(self.brand.findData(self._restoring.brand_lut if self._restoring else ""))
         with QSignalBlocker(self.mode), QSignalBlocker(self.look), QSignalBlocker(self.external_field):
             self.look.clear()
             self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
@@ -393,19 +405,21 @@ class SonyLookSection(CollapsibleSection):
             self._results.move_to_end(key)
             if key.look == NO_LOOK:
                 label = PRESET_ID if key.detail_preset else NO_LOOK
-                title = "内置降噪 · 细节增强" if key.detail_preset else "仅降噪"
+                title = "内置降噪 · 细节增强" if key.detail_preset else "内置降噪"
             else:
                 label = self.look.currentText().split()[0]
                 title = f"外观 {label}"
+            if key.brand_lut:
+                title += " · " + BRAND_LUTS[key.brand_lut]
             if self._want_preview:
                 self._want_preview = False
-                self.applied.emit(str(self.photo), label, result.image)
+                self.applied.emit(str(self.photo), key.brand_lut or label, result.image)
                 if self._action != "export":
                     self._message(f"{title} · {result.image.width()} × {result.image.height()}", result.detail)
             if self._want_export and not self._job:
                 self._want_export = False
                 self._start("export", partial(export_look, self.raw, label,
-                            key.mode, self.format.currentData(), self.directory.text().strip()),
+                            key.mode, self.format.currentData(), self.directory.text().strip(), brand_lut=key.brand_lut),
                             "正在导出…", workspace=result.workspace)
         elif not self._job and (self.isVisible() or self._want_export):
             if self._stage_dir is None:
@@ -413,7 +427,7 @@ class SonyLookSection(CollapsibleSection):
             self._job_key = key
             self._working_stage = self._stage_dir
             self._start("render", partial(render_look, key.raw, key.look, key.mode, key.external,
-                                          strengths=key.strengths, detail_preset=key.detail_preset,
+                                          strengths=key.strengths, detail_preset=key.detail_preset, brand_lut=key.brand_lut,
                                           stage_cache=Path(self._stage_dir.name)),
                         "正在降噪…" if key.look == NO_LOOK else f"正在显影 {self.look.currentText().split()[0]}…")
 
@@ -485,7 +499,7 @@ class SonyLookSection(CollapsibleSection):
                     sum(item.image.sizeInBytes() for item in self._results.values()) > 480 * 1024**2):
                 self._results.popitem(last=False)[1].workspace.cleanup()
             if selected and not self._want_preview:
-                title = "降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}"
+                title = BRAND_LUTS.get(key.brand_lut) or ("降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}")
                 self._message(f"{title}已就绪", detail)
         elif selected and (job.error or job.stop_event.is_set() and action != "export"):
             if job.error and not isinstance(job.error, ImageProcessingCancelled):
