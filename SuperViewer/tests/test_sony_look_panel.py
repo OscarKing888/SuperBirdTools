@@ -2,6 +2,7 @@
 import threading
 import json
 from pathlib import Path
+import weakref
 
 import numpy as np
 from PIL import Image
@@ -27,20 +28,24 @@ def _open(window, tmp_path, monkeypatch):
         return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存")
 
-    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None, detail_preset=False, brand_lut=""):
+    def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
+               detail_preset=False, brand_lut="", brand_strength=100):
         calls.append(("render", raw, look, mode, external, strengths, detail_preset, brand_lut))
         paths = [raw, external] if external is not None else [raw]
-        (folder / "result.json").write_text(json.dumps({"inputs": fingerprint(paths)}))
-        (folder / "pixels.npy").touch()
         assert stage_cache.is_dir()
-        frame = QImage(64, 48, QImage.Format.Format_RGB32)
-        red = {"bird_n": 96, "land_f": 173}.get(brand_lut, 191 if detail_preset else 148 if look == "FL" else 85)
-        frame.fill(QColor(red, 72, 52))
-        return frame, ""
+        red = 191 if detail_preset else 148 if look == "FL" else 85
+        pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
+        if brand_lut:
+            np.save(folder / "brand-base.npy", pixels)
+            pixels[..., 0] = {"bird_n": 96, "land_f": 173}[brand_lut] * 257
+        np.save(folder / "pixels.npy", pixels)
+        (folder / "result.json").write_text(json.dumps(dict(inputs=fingerprint(paths), width=64, height=48,
+                                                            detail="", brand_base=bool(brand_lut))))
+        return task.read_look_preview(folder, cancelled, brand_strength=brand_strength)
 
-    def export(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut=""):
+    def export(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut="", brand_strength=100):
         assert folder.is_dir()
-        calls.append(("export", label, mode, fmt, directory, brand_lut))
+        calls.append(("export", label, mode, fmt, directory, brand_lut, brand_strength))
         return raw.with_name(raw.stem + "_FL.png")
 
     monkeypatch.setattr(ui, "read_choices", choices)
@@ -61,6 +66,7 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
     assert [section.brand.itemData(i) for i in range(section.brand.count())] == ["", *ui.BRAND_LUTS]
+    assert not section.brand_strength.isEnabled() and section.brand_strength.value() == 100
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     _wait_until(lambda: "尼康 Standard" in preview._preview_note)
     assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 96
@@ -68,16 +74,94 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     _wait_until(lambda: "富士 Velvia" in preview._preview_note)
     assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 173
     section.preview_check.click()
+    section.brand_strength.spin.setValue(35)
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", "FL", "external", "png", "", "land_f")
+    assert calls[-1] == ("export", "FL", "external", "png", "", "land_f", 35)
     assert preview.edit_before() and preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 32
     section.set_target(photo, "B")
     _wait_until(lambda: section.raw is not None)
-    assert section.brand.currentData() == ""
+    assert section.brand.currentData() == "" and section.brand_strength.value() == 100
     section.set_target(photo, "")
     _wait_until(lambda: section.raw is not None)
     assert section.brand.currentData() == "land_f" and not section.preview_check.isChecked()
+    assert section.brand_strength.value() == 35
+
+
+def test_drag_updates_canvas_while_down_then_exports_final_strength(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    preview = window.preview_panel
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(lambda: "100%" in preview._preview_note)
+    slider = section.brand_strength.slider
+    slider.setFocus()
+    QTest.keyClick(slider, Qt.Key.Key_Home)
+    _wait_until(lambda: " · 0%" in preview._preview_note)
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 148
+    started, release = threading.Event(), threading.Event()
+    amounts = []
+    def blend(folder, cancelled, *, brand_strength):
+        amounts.append(brand_strength)
+        if brand_strength == 20:
+            started.set()
+            assert release.wait(4)
+        return task.read_look_preview(folder, cancelled, brand_strength=brand_strength)
+    monkeypatch.setattr(ui, "read_look_preview", blend)
+    shown = []
+    section.applied.connect(lambda _path, _label, _frame, percent: shown.append(percent))
+    slider.setSliderDown(True)
+    try:
+        slider.setValue(20)
+        _wait_until(started.is_set)
+        for value in (25, 35, 45):
+            slider.setValue(value)
+    finally:
+        release.set()
+    _wait_until(lambda: "45%" in preview._preview_note)
+    assert slider.isSliderDown() and shown == [20, 45] and amounts == [20, 45]
+    expected = ((148 * 55 + 96 * 45) * 257 + 50) // 100 >> 8
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == expected
+    slider.setValue(80)
+    slider.setValue(60)
+    slider.setSliderDown(False)
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert shown[-1] == 60 and 80 not in shown and "60%" in preview._preview_note
+    assert calls[-1][-2:] == ("bird_n", 60)
+    assert sum(call[0] == "render" for call in calls) == 1
+
+
+def test_switch_photo_during_blend_releases_mapped_files_before_cleanup(window, tmp_path, monkeypatch):
+    section, _, _ = _open(window, tmp_path, monkeypatch)
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(lambda: "100%" in window.preview_panel._preview_note)
+    workspace = section._results[section._selection()].workspace
+    cleanup = workspace.cleanup
+    started, release = threading.Event(), threading.Event()
+    mapping, closed_at_cleanup = [], []
+    def blend(folder, cancelled, *, brand_strength):
+        endpoint = np.load(folder / "brand-base.npy", mmap_mode="r")
+        mapping.append(weakref.ref(endpoint))
+        started.set()
+        assert release.wait(4)
+        assert cancelled()
+        raise ui.ImageProcessingCancelled("切图")
+    def observe_cleanup():
+        closed_at_cleanup.append(mapping[0]() is None)
+        cleanup()
+    monkeypatch.setattr(ui, "read_look_preview", blend)
+    monkeypatch.setattr(workspace, "cleanup", observe_cleanup)
+    section.brand_strength.spin.setValue(45)
+    _wait_until(started.is_set)
+    try:
+        other = tmp_path / "下一张.jpg"
+        Image.new("RGB", (40, 30)).save(other)
+        window._on_file_selected_from_list(str(other))
+    finally:
+        release.set()
+    _wait_until(lambda: section._job is None)
+    assert closed_at_cleanup == [True] and not Path(workspace.name).exists()
+    assert not section.isVisible() and not section._results
 
 
 def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeypatch):
@@ -116,7 +200,7 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-2][2:4] == ("FL", "acr")
-    assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path), "")
+    assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path), "", 100)
     assert preview.edit_before() and red() == 32
     section.preview_check.click()
     assert red() == 148 and calls[-1][0] == "export"

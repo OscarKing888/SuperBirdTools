@@ -19,12 +19,13 @@ except ImportError:
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.photo_edit.brand_luts import BRAND_LUTS
+from app_common.photo_edit.qt_controls import ScalarEditor
 from app_common.image_processing_types import ImageProcessingCancelled
 from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields
 from .photo_edit_controller import EditWorker
-from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, render_look, result_is_current
+from .sony_look_task import EXTERNAL_SUFFIXES, export_look, input_path, read_choices, read_look_preview, render_look, result_is_current
 from .sony_look_worker import NO_LOOK
 
 MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
@@ -56,6 +57,7 @@ class LookResult:
     workspace: tempfile.TemporaryDirectory
     image: QImage
     detail: str
+    brand_strength: int
 
 
 class LookSelection(NamedTuple):
@@ -81,10 +83,11 @@ class ViewportChoice:
     detail_preset: bool
     pending_preview: bool
     brand_lut: str
+    brand_strength: int
 
 
 class SonyLookSection(CollapsibleSection):
-    applied = pyqtSignal(str, str, object)
+    applied = pyqtSignal(str, str, object, int)
     original_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -94,6 +97,7 @@ class SonyLookSection(CollapsibleSection):
         self._revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
         self._job = self._working_dir = self._job_key = None
+        self._job_strength = 100
         self._stage_dir = self._working_stage = None
         self._results = OrderedDict()
         self._viewport_settings = {}
@@ -124,6 +128,12 @@ class SonyLookSection(CollapsibleSection):
         for key, label in BRAND_LUTS.items():
             self.brand.addItem(label, key)
         self.brand.setToolTip("在显影和降噪后的 sRGB 图像上应用拍鸟或风景模拟配方。")
+        self.brand_strength = ScalarEditor(0, 100, parent=self.body)
+        self.brand_strength.spin.setSuffix("%")
+        self.brand_strength.spin.setAccessibleName("LUT 强度百分比")
+        self.brand_strength.slider.setAccessibleName("LUT 强度滑块")
+        self.brand_strength.set_value(100)
+        self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
         self.luma, self.chroma = denoise_strength_fields(self.body, get_runtime_user_options())
         self.detail_check = QCheckBox("细节增强预设", self.body)
         self.detail_check.setAccessibleName("细节增强预设")
@@ -143,14 +153,14 @@ class SonyLookSection(CollapsibleSection):
         self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
         for title, field in (("配对原片", self.raw_field), ("像素来源", self.mode), ("降噪成片", self.external_field),
                              (self.luma.accessibleName(), self.luma), (self.chroma.accessibleName(), self.chroma),
-                             ("机内外观", self.look), ("品牌风格 LUT", self.brand),
+                             ("机内外观", self.look), ("品牌风格 LUT", self.brand), ("LUT 强度", self.brand_strength),
                              ("导出格式", self.format), ("输出目录", self.directory)):
             field.setAccessibleName(title)
             field.setMinimumWidth(0)
             form.addRow(title, field)
             if field is self.chroma:
                 form.addRow(self.detail_check)
-            if field is self.brand:
+            if field is self.brand_strength:
                 form.addRow("", self.preview_check)
         self._form = form
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
@@ -172,6 +182,7 @@ class SonyLookSection(CollapsibleSection):
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
         self.brand.currentIndexChanged.connect(self._settings_changed)
+        self.brand_strength.changed.connect(self._strength_changed)
         self.luma.valueChanged.connect(self._settings_changed)
         self.chroma.valueChanged.connect(self._settings_changed)
         self.detail_check.toggled.connect(self._detail_toggled)
@@ -234,7 +245,7 @@ class SonyLookSection(CollapsibleSection):
         paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
         show_options = not paired or self.raw is not None
         self._row_visible(self.raw_field, paired)
-        for field in (self.mode, self.look, self.brand, self.preview_check, self.format, self.directory):
+        for field in (self.mode, self.look, self.brand, self.brand_strength, self.preview_check, self.format, self.directory):
             self._row_visible(field, show_options)
         self._row_visible(self.external_field, self.mode.currentData() == "external" and not paired)
         for field in (self.luma, self.chroma):
@@ -250,9 +261,10 @@ class SonyLookSection(CollapsibleSection):
                       self.external_field, self.format, self.directory):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
+        self.brand_strength.setEnabled(available and not exporting and bool(self.raw and self.brand.currentData()))
         self.preview_check.setEnabled(available and bool(self.raw))
         self.export_button.setEnabled(available and not exporting and self._selection() is not None)
-        self.cancel_button.setVisible(show_options and (self._action in ("render", "export") or exporting))
+        self.cancel_button.setVisible(show_options and (self._action in ("render", "blend", "export") or exporting))
         self.cancel_button.setEnabled(available and bool(self._job) and not self._job.isInterruptionRequested())
 
     def _message(self, message="", tooltip=""):
@@ -270,12 +282,19 @@ class SonyLookSection(CollapsibleSection):
         self._want_preview = self.preview_check.isChecked()
         key = self._selection()
         # 同一输入换外观时让在途的降噪完成一次。改换输入时立刻交出工作进程。
-        if self._action == "render" and (not key or key.mode != self._job_key.mode
-                                        or key.external != self._job_key.external):
+        if ((self._action == "render" and (not key or key.mode != self._job_key.mode or key.external != self._job_key.external))
+                or (self._action == "blend" and key != self._job_key)):
             self._job.stop()
         self._message()
         self._controls()
         self._schedule()
+
+    def _strength_changed(self, _value, committed):
+        if self.brand.currentData() and self.preview_check.isChecked():
+            self._want_preview = True
+            # 拖动中保持第一个计时点，已有混合任务完成后直接读取最新百分比。
+            if not self._job and (committed or not self._timer.isActive()):
+                self._schedule()
 
     def _look_activated(self):
         # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
@@ -307,7 +326,7 @@ class SonyLookSection(CollapsibleSection):
                 self.photo, self.raw_field.text(), self.external_field.text(),
                 self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked(),
                 (self.luma.value(), self.chroma.value()), self._last_camera_look, self.detail_check.isChecked(),
-                self._want_preview, self.brand.currentData())
+                self._want_preview, self.brand.currentData(), int(self.brand_strength.value()))
         saved = self._viewport_settings.get(viewport)
         self._restoring = saved if saved and saved.photo == photo else None
         self._timer.stop()
@@ -330,6 +349,7 @@ class SonyLookSection(CollapsibleSection):
             self.detail_check.setChecked(bool(self._restoring and self._restoring.detail_preset))
         with QSignalBlocker(self.brand):
             self.brand.setCurrentIndex(self.brand.findData(self._restoring.brand_lut if self._restoring else ""))
+        self.brand_strength.set_value(self._restoring.brand_strength if self._restoring else 100)
         with QSignalBlocker(self.mode), QSignalBlocker(self.look), QSignalBlocker(self.external_field):
             self.look.clear()
             self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
@@ -395,6 +415,7 @@ class SonyLookSection(CollapsibleSection):
         key = self._selection()
         if not key or not (self._want_preview or self._want_export):
             return
+        strength = int(self.brand_strength.value()) if key.brand_lut else 100
         result = self._results.get(key)
         if result and not result_is_current(Path(result.workspace.name)):
             del self._results[key]
@@ -403,6 +424,12 @@ class SonyLookSection(CollapsibleSection):
             result = None
         if result:
             self._results.move_to_end(key)
+            if self._want_preview and result.brand_strength != strength:
+                if not self._job:
+                    self._job_key, self._job_strength = key, strength
+                    self._start("blend", partial(read_look_preview, brand_strength=strength),
+                                f"正在预览 {strength}%…", workspace=result.workspace)
+                return
             if key.look == NO_LOOK:
                 label = PRESET_ID if key.detail_preset else NO_LOOK
                 title = "内置降噪 · 细节增强" if key.detail_preset else "内置降噪"
@@ -410,25 +437,26 @@ class SonyLookSection(CollapsibleSection):
                 label = self.look.currentText().split()[0]
                 title = f"外观 {label}"
             if key.brand_lut:
-                title += " · " + BRAND_LUTS[key.brand_lut]
+                title += f" · {BRAND_LUTS[key.brand_lut]} {strength}%"
             if self._want_preview:
                 self._want_preview = False
-                self.applied.emit(str(self.photo), key.brand_lut or label, result.image)
+                self.applied.emit(str(self.photo), key.brand_lut or label, result.image, strength)
                 if self._action != "export":
                     self._message(f"{title} · {result.image.width()} × {result.image.height()}", result.detail)
             if self._want_export and not self._job:
                 self._want_export = False
                 self._start("export", partial(export_look, self.raw, label,
-                            key.mode, self.format.currentData(), self.directory.text().strip(), brand_lut=key.brand_lut),
+                            key.mode, self.format.currentData(), self.directory.text().strip(),
+                            brand_lut=key.brand_lut, brand_strength=strength),
                             "正在导出…", workspace=result.workspace)
         elif not self._job and (self.isVisible() or self._want_export):
             if self._stage_dir is None:
                 self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
-            self._job_key = key
+            self._job_key, self._job_strength = key, strength
             self._working_stage = self._stage_dir
             self._start("render", partial(render_look, key.raw, key.look, key.mode, key.external,
                                           strengths=key.strengths, detail_preset=key.detail_preset, brand_lut=key.brand_lut,
-                                          stage_cache=Path(self._stage_dir.name)),
+                                          brand_strength=strength, stage_cache=Path(self._stage_dir.name)),
                         "正在降噪…" if key.look == NO_LOOK else f"正在显影 {self.look.currentText().split()[0]}…")
 
     def _load_choices(self, info):
@@ -490,14 +518,21 @@ class SonyLookSection(CollapsibleSection):
         self._job = self._working_dir = self._working_stage = self._job_key = None
         self._action = ""
         current = not self._closing and self._revision == self._job_revision
-        selected = current and (action != "render" or self._selection() == key)
-        if current and action == "render" and not (job.error or job.stop_event.is_set()):
+        preview_job = action in ("render", "blend")
+        selected = current and (not preview_job or self._selection() == key)
+        if (current and preview_job and not (job.error or job.stop_event.is_set())
+                and (action == "render" or key in self._results)):
             image, detail = job.value
-            self._results[key] = LookResult(workspace, image, detail)
+            self._results[key] = LookResult(workspace, image, detail, self._job_strength)
+            self._results.move_to_end(key)
             # 两份完整成片供来回对照。超大画幅只留当前帧，限制常驻显示缓冲区。
             while len(self._results) > 1 and (len(self._results) > 2 or
                     sum(item.image.sizeInBytes() for item in self._results.values()) > 480 * 1024**2):
                 self._results.popitem(last=False)[1].workspace.cleanup()
+            # 连续移动时也显示新完成的帧；一旦松手，只允许最终百分比上屏。
+            if (selected and self._want_preview and key.brand_lut and self.brand_strength.slider.isSliderDown()
+                    and self._job_strength != int(self.brand_strength.value()) and result_is_current(Path(workspace.name))):
+                self.applied.emit(str(self.photo), key.brand_lut, image, self._job_strength)
             if selected and not self._want_preview:
                 title = BRAND_LUTS.get(key.brand_lut) or ("降噪成片" if key.look == NO_LOOK else f"外观 {self.look.currentText().split()[0]}")
                 self._message(f"{title}已就绪", detail)
@@ -511,6 +546,8 @@ class SonyLookSection(CollapsibleSection):
             self._load_choices(job.value)
         elif selected and action == "export":
             self._message(f"已导出 {job.value.name}", str(job.value))
+        # 取消时异常回溯可能持有 RGB16 文件映射，Windows 需要先释放它才能清理工作目录。
+        job.error = None
         if not any(item.workspace is workspace for item in self._results.values()):
             workspace.cleanup()
         if stage and stage is not self._stage_dir:
@@ -524,7 +561,7 @@ class SonyLookSection(CollapsibleSection):
 
     def cancel_pending_preview(self):
         self._want_preview = False
-        if self._action == "render" and not self._want_export:
+        if self._action in ("render", "blend") and not self._want_export:
             self._job.stop()
 
     def preview_pending(self):

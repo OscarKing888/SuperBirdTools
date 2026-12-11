@@ -19,6 +19,7 @@ from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
 from image_denoise.detail_preset import PRESET_ID
+from .sony_look_strength import result_rows
 from .sony_look_worker import NO_LOOK
 
 EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
@@ -92,7 +93,8 @@ def read_choices(photo, raw_hint, folder, cancelled):
     return dict(info, raw=raw, external=external)
 
 
-def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None, detail_preset=False, brand_lut=""):
+def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None,
+                detail_preset=False, brand_lut="", brand_strength=100):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
@@ -101,16 +103,20 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
     if detail_preset:
         args.append("--detail-preset")
     if brand_lut:
-        args.extend(["--brand-lut", brand_lut])
+        args.extend(["--brand-lut", brand_lut, "--keep-brand-base"])
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
+    return read_look_preview(folder, cancelled, brand_strength=brand_strength)
+
+
+def read_look_preview(folder, cancelled, *, brand_strength):
+    import cv2
+
     check_cancelled(cancelled)
     record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    pixels = np.load(folder / "pixels.npy", mmap_mode="r", allow_pickle=False)
-    h, w, channels = pixels.shape
-    if channels != 3 or pixels.dtype != np.uint16 or (w, h) != (record["width"], record["height"]):
-        raise ValueError("外观预览与显影尺寸不符")
+    bands = result_rows(folder, record, strength=brand_strength, display=True, cancelled=cancelled)
+    h, w = record["height"], record["width"]
     # 直接写入 Qt 自有的完整尺寸缓冲区，画布缩放到 100% 时仍来自导出母片。
     image = QImage(w, h, getattr(QImage, "Format", QImage).Format_RGB32)
     if image.isNull():
@@ -118,11 +124,8 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
     data = image.bits()
     data.setsize(h * image.bytesPerLine())
     bgra = np.frombuffer(data, np.uint8).reshape(h, w, 4)
-    for y in range(0, h, 256):
-        check_cancelled(cancelled)
-        band = slice(y, y + 256)
-        np.right_shift(pixels[band, :, ::-1], 8, out=bgra[band, :, :3], casting="unsafe")
-        bgra[band, :, 3] = 255
+    for rows, band in bands:
+        cv2.cvtColor(band, cv2.COLOR_RGB2BGRA, dst=bgra[rows])
     return image, record["detail"]
 
 
@@ -131,12 +134,12 @@ def result_is_current(folder):
     try:
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
         verify_inputs(record["inputs"])
-        return (folder / "pixels.npy").is_file()
+        return (folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
     except (KeyError, OSError, ValueError):
         return False
 
 
-def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut=""):
+def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut="", brand_strength=100):
     options = ImageOutputOptions(output_mode="fixed" if directory else "source_dir",
                                  output_directory=str(input_path(directory, raw)) if directory else "",
                                  format=fmt)
@@ -147,6 +150,9 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
         suffix = "denoised_detail"
     if brand_lut:
         suffix += "_" + brand_lut
+        if brand_strength != 100:
+            suffix += f"_{brand_strength}pct"
     destination, = allocate_outputs([raw], options, suffix=suffix)
-    _run("export", folder, ["--destination", destination], cancelled)
+    args = ["--brand-strength", brand_strength] if brand_lut else []
+    _run("export", folder, [*args, "--destination", destination], cancelled)
     return Path(destination)
