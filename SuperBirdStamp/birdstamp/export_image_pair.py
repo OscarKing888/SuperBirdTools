@@ -64,7 +64,7 @@ def publish_image_pair(staged: Path, staged_sidecar: Path | None, target: Path) 
             shutil.rmtree(folder)
 
 
-def copy_export_image(source: Path, target: Path) -> None:
+def copy_export_image(source: Path, target: Path, *, require_sidecar: bool = False) -> None:
     """复制已完成的成片和侧车，不重新编码像素。"""
     check_export_destination(source, target)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +75,9 @@ def copy_export_image(source: Path, target: Path) -> None:
         staged_sidecar = staged.with_suffix('.xmp') if sidecar.is_file() else None
         if staged_sidecar is not None:
             shutil.copyfile(sidecar, staged_sidecar)
+        elif require_sidecar:
+            # 索引校验后侧车仍可能被移动，不能覆盖目标已有的完整配对。
+            raise FileNotFoundError(sidecar)
         publish_image_pair(staged, staged_sidecar, target)
 
 

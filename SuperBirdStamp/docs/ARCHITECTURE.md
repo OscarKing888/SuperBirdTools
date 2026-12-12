@@ -10,7 +10,7 @@
 
 ## 1. 启动入口与模块边界
 
-连屏切图由 [`seamless_split.py`](../birdstamp/seamless_split.py) 的 `SplitOptions`、`SplitCanvasStage` 和 `SplitExportStage` 提供独立管线；完整总画布统一采样，再沿整数边界切出 2–20 张等尺寸图片。GUI [`SeamlessSplitEditor`](../birdstamp/gui/editor_seamless_split.py) 与 CLI `split` 使用同一核心，独立于普通图片/GIF/视频阶段与模板裁剪。`SplitPreviewCanvas` 复用裁剪手势，仅在视口绘制分割线/编号。参数、逐图裁剪、显示状态和活动页随工作区保存，后台有界预览与完整源图导出由单个 Qt worker 拥有，真实 `finished` 后才交接。「导出整组」通过 `export_split_batch` 按照片列表顺序遍历全部照片，固定全局参数及逐图裁剪框；未调整的照片使用默认居中构图。「导出当前张」只输出当前照片所选切片。每张原图的全部切片使用同一总画布，共用一次 `capture_export_metadata` 快照，经 `save_export_image` 保留原生 EXIF/ICC、校正方向和尺寸，每张生成同名 XMP 侧车且不内嵌 XMP；每张照片完成后发布为新的不重名目录，取消/失败停止后续照片并保留已完成结果，状态显示已完成照片数及结果路径。源图相对输出规则逐照片解析，每次选择目录只询问一次。默认 PNG、每次选择目录，旧工作区显式设置保留。比例解析集中在 `resolve_split_ratio`，`split_dimensions` 负责尺寸联动。普通 `3:5` 保留旧工作区构图；新“小红书全屏（校准）”以 `xhs_fullscreen_calibrated` 保存，`fullscreen_calibration` 保存图片显示区宽高（初始 1280×2164）。按宽度向上取整高度、按高度向下取整宽度，1080 对应 1826；非法草稿或超限输出禁用导出，不静默截断目标尺寸。校准字段切换/折叠保留，新工作区仍默认 3:4。导出核心和 CLI 仍只接收最终宽高；来源、比对方法和实机验证边界见连屏切图设计文档。`PHONE_RESOLUTION_PRESETS` 与 `phone_split_dimensions` 提供 iPhone 14 Pro Max / 16 Pro / 16 Pro Max 短边像素预设，保留所选图片比例及显示区校准值；机型 key 保存在 `resolution_preset`，旧工作区和未知 key 保留最终宽高，手动改尺寸后退出不匹配预设。原生屏幕大小和实际导出尺寸分别显示，来源及平台验证边界见设计文档。固定操作区增加「导出当前张」，仅在逐张预览就绪时启用；CLI `split a.jpg b.jpg ...` 共用批量核心，`--page N` 可只输出各照片指定切片。组件/布局和验证见[连屏切图设计](../../docs/ui-design/birdstamp-seamless-split.md)，回归见 `test_seamless_split.py`、`test_editor_seamless_split.py`。
+连屏切图由 [`seamless_split.py`](../birdstamp/seamless_split.py) 的 `SplitOptions`、`SplitCanvasStage` 和 `SplitExportStage` 提供独立管线；完整总画布统一采样，再沿整数边界切出 2–20 张等尺寸图片。GUI [`SeamlessSplitEditor`](../birdstamp/gui/editor_seamless_split.py) 与 CLI `split` 使用同一核心，独立于普通图片/GIF/视频阶段与模板裁剪。`SplitPreviewCanvas` 复用裁剪手势，仅在视口绘制分割线/编号。参数、逐图裁剪、显示状态和活动页随工作区保存，后台有界预览与完整源图导出由单个 Qt worker 拥有，真实 `finished` 后才交接。「导出整组」通过 `export_split_batch` 固定全局参数及逐图裁剪框，未调整的照片使用默认居中构图。多照片并行暂存，按原列表顺序分配不重名目录并发布。底栏逐片累计已写好的图片和 XMP，每组都发布成功才报满。只有一张照片时可以并行写切片，两层任务不叠加。原图指纹、原生采样、裁剪、布局和画布尺寸都匹配时，`SplitPreview` 可直接提供整张画布。「导出当前张」只输出当前照片所选切片。每张原图的全部切片使用同一总画布，共用一次 `capture_export_metadata` 快照，经 `save_export_image` 保留原生 EXIF/ICC、校正方向和尺寸，每张生成同名 XMP 侧车且不内嵌 XMP；每张照片完成后发布为新的不重名目录，取消/失败停止后续照片并保留已完成结果，状态显示已完成照片数及结果路径。源图相对输出规则逐照片解析，每次选择目录只询问一次。默认 PNG、每次选择目录，旧工作区显式设置保留。比例解析集中在 `resolve_split_ratio`，`split_dimensions` 负责尺寸联动。普通 `3:5` 保留旧工作区构图；新“小红书全屏（校准）”以 `xhs_fullscreen_calibrated` 保存，`fullscreen_calibration` 保存图片显示区宽高（初始 1280×2164）。按宽度向上取整高度、按高度向下取整宽度，1080 对应 1826；非法草稿或超限输出禁用导出，不静默截断目标尺寸。校准字段切换/折叠保留，新工作区仍默认 3:4。导出核心和 CLI 仍只接收最终宽高；来源、比对方法和实机验证边界见连屏切图设计文档。`PHONE_RESOLUTION_PRESETS` 与 `phone_split_dimensions` 提供 iPhone 14 Pro Max / 16 Pro / 16 Pro Max 短边像素预设，保留所选图片比例及显示区校准值；机型 key 保存在 `resolution_preset`，旧工作区和未知 key 保留最终宽高，手动改尺寸后退出不匹配预设。原生屏幕大小和实际导出尺寸分别显示，来源及平台验证边界见设计文档。固定操作区增加「导出当前张」，仅在逐张预览就绪时启用；CLI `split a.jpg b.jpg ...` 共用批量核心，`--page N` 可只输出各照片指定切片。组件/布局和验证见[连屏切图设计](../../docs/ui-design/birdstamp-seamless-split.md)，回归见 `test_seamless_split.py`、`test_editor_seamless_split.py`。
 
 共享 [`exiftool_path.py`](../../app_common/exif_io/exiftool_path.py) 的 `_probe_exiftool` 仅缓存成功的健康检查；预览任务取消、启动超时或异常不会将工具永久标记为不可用，后续导出重新检查。真实工具缺失时仍停止需要保留原生 EXIF/ICC 的导出。普通图片与连屏导出均完整读取 XMP，并生成图片/XMP 配对结果。回归覆盖 `app_common/tests/test_exiftool_path.py` 及连屏导出的取消后中文 EXIF 往返。
 
@@ -21,7 +21,7 @@
 | [gui/editor.py](../birdstamp/gui/editor.py) | `launch_gui` 创建应用并安装[套件中文对话框翻译](../../app_qt_language.py)，再创建窗口、FileOpen 处理和单实例接收器。窗口显示后安排启动恢复与文件导入。`closeEvent` 先取消元数据读取、在后台关闭 ExifTool，并等实际线程结束；`aboutToQuit` 停止接收器并再次执行幂等清理。 |
 | [cli.py](../birdstamp/cli.py) / [__main__.py](../birdstamp/__main__.py) | Typer 命令 `render`、`inspect`、`inspect-auto-proxy`、`init-config`、`gui`。适合批处理、字段路由诊断和无窗口验证。 |
 | [gui/editor_core.py](../birdstamp/gui/editor_core.py) / [decoders/image_decoder.py](../birdstamp/decoders/image_decoder.py) | 裁切、缩放等图像计算与原图/预览解码。部分可复用计算目前仍位于 `gui` 包内，不能仅凭目录名判断是否依赖窗口。 |
-| [collage.py](../birdstamp/collage.py) / [gui/editor_collage.py](../birdstamp/gui/editor_collage.py) | 无窗口拼图布局、渲染和原子导出；独立页签参数、素材顺序、预览、Overlay 编辑与单 worker 生命周期。CLI `collage` 使用同一核心。 |
+| [collage.py](../birdstamp/collage.py) / [gui/editor_collage.py](../birdstamp/gui/editor_collage.py) | 素材并行解码和缩放，按原顺序合成。原生画布使用与导出相同的采样，`CollagePreview` 校验有序源文件指纹、版式和叠加层后复用合成图，临时文件替换目标后才报完成。独立页签持有一个 Qt 协调线程。CLI `collage` 使用同一核心。 |
 | [image_pipeline](../birdstamp/image_pipeline/__init__.py) / [export_stage](../birdstamp/export_stage/__init__.py) | 处理阶段、单帧任务、批量预计算、帧缓存及视频编码。 |
 | [app_common](../../app_common/__init__.py) | 两应用共用的格式定义、元数据/XMP/report.db、文件列表、预览画布、进程与应用间文件传递能力。 |
 
@@ -67,7 +67,7 @@ Hot-received photos switch the B preview from result view to source/edit view be
 | [EditorSequencePreviewWorker](../birdstamp/gui/editor_sequence_preview_worker.py) | 使用共享 RenderJobSeed 在后台准备原图跟踪与公共裁切，按需通过独立去抖动管线生成成片；单个 Qt 协调线程拥有有界分析 action 池，切图合并为最新请求，取消后拒绝迟到结果且等待真实 finished。 |
 | [BirdDetectWorker](../birdstamp/gui/bird_detect_worker.py) | 接收独立图像副本，在后台识别并在结束时关闭副本；渲染 mixin 按源图签名接收结果。 |
 | [EditorReferenceTrackingWorker](../birdstamp/gui/editor_reference_tracking_worker.py) | 不可变参考区/路径快照，后台逐帧解码匹配，逐区结果只含坐标与签名；token/worker 身份拒绝过期结果。取消和关闭保留线程到真实 `finished`，期间不启动替代线程。 |
-| [VideoExportWorker](../birdstamp/gui/editor_video_panel.py) | 窗口持有线程；`VideoExportJobSeed` 先在 GUI 线程快照 Qt 状态，worker 的 `_prepare_jobs` 补齐元数据与渲染作业。取消通过事件传入导出核心。 |
+| [VideoExportWorker](../birdstamp/gui/editor_video_panel.py) | 窗口持有线程。图片、GIF 和视频经 `_iter_export_job_seeds` 读取编辑器状态，`_build_export_render_jobs` 交接作业和已核验像素。视频 worker 在导出核心固定完整元数据并在退出时释放作业像素。保留只传 seeds 的调用接口。 |
 
 列表点击由 `_begin_photo_selection` 立即切换编辑目标，只应用一次逐图设置；不重写列表行、不重新排序。后台像素升级沿用最新设置和元数据，裁切拖动中延后替换像素，避免坐标系突变。已解码预览使用 128 MiB / 32 项上限的 LRU（像素按 4 字节计量），超预算的原生大图仅由当前视口持有，淘汰时同步移除原尺寸缓存；原图导出缓存保持独立。
 
@@ -196,7 +196,7 @@ flowchart LR
 
 | 抽象 | 数据与扩展边界 |
 | --- | --- |
-| [VideoFrameJob](../birdstamp/export_stage/video_frame_job.py) | 单帧输入快照：源路径、设置、原始元数据、模板上下文、照片信息及可选预计算裁切。名称含 Video，但图片/GIF 渲染也复用它。GUI 导出作业不携带预览位图，由核心重新解码原图。 |
+| [VideoFrameJob](../birdstamp/export_stage/video_frame_job.py) | 单帧输入快照：源路径、设置、原始元数据、模板上下文、照片信息及可选预计算裁切。名称含 Video，但图片/GIF 渲染也复用它。GUI 可提供独立的原生图像和已渲染的叠加结果，复用边界见第 5 节。 |
 | [ImageProcContext](../birdstamp/image_pipeline/image_proc_context.py) | 阶段间共享图像、源尺寸、裁切框/边距、批量输入、元数据、模板路径、预计算结果和带锁的鸟框缓存。 |
 | [ImageProcStage](../birdstamp/image_pipeline/image_proc_stage/image_proc_stage.py) | `process` 处理单帧；`process_batch` 提供批量入口；阶段描述与选项负责 UI 元数据及启用条件。 |
 | [ImageProcPipeline](../birdstamp/image_pipeline/image_proc_pipeline.py) | 按顺序执行启用阶段，提供单帧和批量入口。 |
@@ -206,7 +206,7 @@ flowchart LR
 
 普通图片导出的每张解码、阶段处理和写入由 [editor_exporter.py](../birdstamp/gui/editor_exporter.py) 的 `_ImageExportAction` 提交到 `BrowserWorkPool`，在途 action 数等于预算线程数，单张导出也在后台执行。视频导出的源帧渲染和目标尺寸规格化分别由 [core.py](../birdstamp/export_stage/core.py) 的 `_SourceFrameRenderAction`、`_VideoFrameNormalizeAction` 执行；协调线程在完成后更新缓存清单和进度。GIF 中间图片复用普通图片 action。显式参考区去抖动的旧兼容预计算仍按帧顺序汇总结果。
 
-视频两个帧阶段使用 [video_render_workers.py](../birdstamp/export_stage/video_render_workers.py) 的独立预算：自动并发取进程可用逻辑核心、当前可用内存 50% 可容纳的任务数和待处理帧数的最小值，不再封顶 8 线程 / 4 GiB。每任务按最大处理画幅每像素 24 字节估算；内存探测失败使用 2 GiB，未知原图尺寸按 2400 万像素兜底。源帧计入已知补边/外扩裁切，规格化读取 PNG 尺寸头并同时考虑源帧与目标尺寸。在途任务不超过预算并发数，完成一张立即补交一张；显式 `render_workers` 保留覆盖与超预算警告。普通图片及去抖动分析仍使用原策略。日志记录预算限制原因、实际并发、缓存复用、阶段耗时与处理/写入累计耗时（写入含 PNG 和 EXIF），取消和失败也汇总；回归见 [test_video_render_workers.py](../tests/test_video_render_workers.py)。
+视频两个帧阶段使用 [video_render_workers.py](../birdstamp/export_stage/video_render_workers.py) 的独立预算：自动并发取进程可用逻辑核心、当前可用内存 50% 可容纳的任务数和待处理帧数的最小值，不再封顶 8 线程 / 4 GiB。每任务按最大处理画幅每像素 24 字节估算；内存探测失败使用 2 GiB，未知原图尺寸按 2400 万像素兜底。源帧计入已知补边/外扩裁切，规格化读取 PNG 尺寸头并同时考虑源帧与目标尺寸。在途任务不超过预算并发数，完成一张立即补交一张；显式 `render_workers` 保留覆盖与超预算警告。普通图片使用整组图片预算，去抖动分析保持原策略。日志记录预算限制原因、实际并发、缓存复用、阶段耗时与处理/写入累计耗时（写入含 PNG 和 EXIF），取消和失败也汇总；回归见 [test_video_render_workers.py](../tests/test_video_render_workers.py)。
 
 独立去抖动流程位于“导出 → 去抖动”标签页，右侧使用“编辑构图 / 成片预览”按钮组。编辑视图显示原图，不应用模板裁切与补边；多参考区使用各自原图的归一化坐标，A/B 两侧原图均可编辑；框内拖动，八手柄缩放，Shift 保持当前比例、Alt 围绕中心对称缩放（可组合）。参考图可用 [auto_regions.py](../birdstamp/image_dejitter/auto_regions.py) 从长边不超过 768 的预览中按 Shi–Tomasi 角点强度建议选区，保留已有框并补足到按钮右侧的目标总数（1–36，默认 9）。等面积分格先保证未覆盖格各有一个，缺额再按质量和与已有/新增框的距离补选，每格候选上限 64；质量不足允许少选，建议需人工检查运动一致性。`suggest_reference_regions(..., target_count=9)` 只返回待追加框；数量默认值来自 `editor_options.json` 的 `dejitter_auto_region_count`，保存于工作区 `sequence_preview.auto_region_count`，数量偏好本身不进入分析签名或使旧结果失效。参考图空白处 Shift 追加、右键删除及页内列表多选删除保留；列表旁可一键清除全部选区并使旧分析结果失效。去抖动任务失败会自动开启局部对应点 DEBUG；提示按完整源路径匹配列表顺序，标出失败图像编号，同名文件也不会混淆。目标图只修正对应编号的匹配位置，右键恢复自动匹配，不能重设参考图或增删编号。成片视图只展示诊断。路径/模式切换会取消未提交手势，拖动几何由 [reference_region_geometry.py](../birdstamp/gui/reference_region_geometry.py) 统一约束。
 
@@ -230,7 +230,7 @@ flowchart LR
 
 [sequence_analysis.py](../birdstamp/export_stage/sequence_analysis.py) 的 `SequenceAnalysisAction` 将每张照片的解码、参考区跟踪及原图小预览生成送入共享 `BrowserWorkPool`；固定参考模板只读，原图由 action 独占，小图交接使用锁。协调线程限制在途数量，按 CPU/可用内存估算并发，额外为 FFT 临时数组保留预算；第一轮全部结束后按照片列表顺序汇总，再并行核验孤立遮挡，邻帧证据始终取第一轮快照，不级联修复。取消/失败由协调线程停止提交并等待池退出，之后 GUI worker 才释放缓存。`prepare_sequence_preview` 保留原有文字进度并增加结构化 `progress_counts(current, total, stage)` 与 `analysis_workers` 参数；进度回调在协调线程执行，`preview_source` 在池线程执行，调用方必须安全交接小图。回归见 [test_sequence_analysis.py](../tests/test_sequence_analysis.py)。
 
-[sequence_export.py](../birdstamp/export_stage/sequence_export.py) 的 `SequenceExportAction` 经同一渲染入口及 `PngExportStage` 完成独立 PNG/JPG 整组导出，直接消费分析后的像素框。`export_aligned_sequence` 在 Qt 协调线程内创建并关闭共享 `BrowserWorkPool`，关闭缩略图额度预留，把 action 送入单一队列；每线程独立复用 ExifTool 会话，避免串行元数据锁。[sequence_export_workers.py](../birdstamp/export_stage/sequence_export_workers.py) 的 `resolve_sequence_export_workers` 默认尽量使用进程可用的全部逻辑核心，不继承旧视频渲染策略的 8 线程 / 4 GiB 固定上限；以当前可用内存的 50% 为预算，按最大原图或补边画幅每像素 24 字节估算在途任务上限，并受照片数量限制。内存探测不可用时使用 2 GiB 备用预算，尺寸未知按 2400 万像素估算；API 显式 `render_workers` 保留覆盖语义。完成一张即补交下一张。整组文件签名只在导出前后核验，单帧仍核对源尺寸；预先编号保持列表顺序，PNG 使用低压缩级别的无损编码。输出写入新建子目录，取消/失败等待全部 action 和进程退出后撤销本次文件；日志记录 CPU、内存预算、并发上限、总耗时与解码/写入累计耗时。预算及 12 路真实 action 并发回归见 [test_sequence_export_workers.py](../tests/test_sequence_export_workers.py)、[test_sequence_export.py](../tests/test_sequence_export.py)。普通图片/GIF/视频导出不再注入去抖动页的计划，也不会自动启用参考区策略。旧显式参考区策略仍可供非 GUI 调用，统一尺寸/中位中心策略已删除。
+[sequence_export.py](../birdstamp/export_stage/sequence_export.py) 的 `SequenceExportAction` 优先复用内存或磁盘中带 `BirdStampSharpFrame` 标记的原生清晰成片。核验序列、照片、源尺寸、输出尺寸、裁剪、对齐和画布，快速帧、旧缓存、无效帧和改变几何的交集导出回到同一像素渲染入口。每帧仍写入当前元数据。整组关闭线程池并复核来源后才报告满格。`export_aligned_sequence` 在 Qt 协调线程内创建并关闭共享 `BrowserWorkPool`，关闭缩略图额度预留，把 action 送入单一队列；每线程独立复用 ExifTool 会话，避免串行元数据锁。[sequence_export_workers.py](../birdstamp/export_stage/sequence_export_workers.py) 的 `resolve_sequence_export_workers` 默认尽量使用进程可用的全部逻辑核心，不继承旧视频渲染策略的 8 线程 / 4 GiB 固定上限；以当前可用内存的 50% 为预算，按最大原图或补边画幅每像素 24 字节估算在途任务上限，并受照片数量限制。内存探测不可用时使用 2 GiB 备用预算，尺寸未知按 2400 万像素估算；API 显式 `render_workers` 保留覆盖语义。完成一张即补交下一张。整组文件签名只在导出前后核验，单帧仍核对源尺寸；预先编号保持列表顺序，PNG 使用低压缩级别的无损编码。输出写入新建子目录，取消/失败等待全部 action 和进程退出后撤销本次文件；日志记录 CPU、内存预算、并发上限、总耗时与解码/写入累计耗时。预算及 12 路真实 action 并发回归见 [test_sequence_export_workers.py](../tests/test_sequence_export_workers.py)、[test_sequence_export.py](../tests/test_sequence_export.py)。普通图片/GIF/视频导出不再注入去抖动页的计划，也不会自动启用参考区策略。旧显式参考区策略仍可供非 GUI 调用，统一尺寸/中位中心策略已删除。
 
 去抖动页在「2. 选区」复用主操作按钮。修复时把操作行移到提示下方，根据状态提供检查、手动框选、续算、补边重试或取消。底栏分别显示分析和导出进度；任务运行时，若上方按钮移出视野，可从底栏取消。[EditorSequencePreviewWorker / EditorSequenceExportWorker](../birdstamp/gui/editor_sequence_preview_worker.py) 将结构化进度作为 Qt 信号交给 [_BirdStampDejitterMixin](../birdstamp/gui/editor_dejitter.py)：有总数的阶段显示实际完成数/总数及百分比，读取缓存/元数据、参考图准备及最终校验阶段显示忙碌状态；完整成片或有效导出结果到达才隐藏对应进度条，在原位置显示绿色“完成✅”，完成数量保留在提示文字中。新任务隐藏旧完成文字并恢复进度条，分析失效时清除两处完成提示；取消和失败保留各自进度状态，不显示完成。旧任务信号仍受 worker 身份、epoch 和 shutdown 检查保护；按需清晰帧升级不重置整组完成提示。回归见 [test_dejitter_progress.py](../tests/test_dejitter_progress.py)。
 
@@ -258,7 +258,7 @@ RAW 源图的去抖动分析、成片预览和导出统一优先读取长边至�
 
 「模板裁切 → 另存为模板」和图层面板底部的另存按钮共用 [_save_overlay_template](../birdstamp/gui/editor_overlays.py)。保存时提交待输入文字，从当前渲染设置取生效的模板、逐图图层和构图参数，将自包含的模板写入所选 JSON 文件。存到模板库后直接加入下拉框。实例另存的模板还记录可选默认值 `text_scale` 与 `platform_safe_area`，供显式重置、模板管理器预览和 CLI 渲染使用。旧模板重置时保留当前文本倍率，安全框回到关闭。回归见[模板读写与实例复用](../tests/test_template_transfer.py)。
 
-渲染 mixin 的完整解码缓存和预览缓存分开管理，以源路径/大小/修改时间签名失效，各限制为少量图像并关闭被淘汰图像。预览解码默认限制长边 2048，显示位图另有像素预算；这些限制只影响交互，不能下传为导出尺寸。
+渲染 mixin 的完整解码缓存和预览缓存分开管理，以源路径/大小/修改时间签名失效，各限制为少量图像并关闭被淘汰图像。清晰预览默认保持原生尺寸，快速预览、显示位图和 LRU 各有独立预算。显示控件尺寸不参与导出。
 
 ## 5. 图片、GIF、视频导出与缓存
 
@@ -266,9 +266,24 @@ RAW 源图的去抖动分析、成片预览和导出统一优先读取长边至�
 
 视频导出面板的尺寸、方向、自定义宽高和「显示安全框」开关变化通过 `VideoExportPanel.frameSizeChanged` 同步到主预览和 A/B 预览。只有选中视频导出且开关开启时，画布才使用 [video_safe_frame.py](../birdstamp/gui/video_safe_frame.py) 将目标宽高比居中内接于当前裁剪范围（无裁剪框时使用原图范围），以橙色虚线显示安全框和目标尺寸；自动尺寸不显示。开关随视频导出参数保存在工作区。辅助线仅在 QWidget 绘制，不进入叠加导出或视频帧。实际视频帧仍由 `normalize_frame_size` 等比缩放并补边，安全框只帮助构图，不改变导出裁剪。
 
+### 进度与像素复用
+
+固定底栏沿用 `ExportActionBar`。导出时用实际进度代替静态范围说明，视频、拼图和连屏切图的进度控件同时占用原状态文字的位置。任务结束后恢复。参数仍在设置浮层内滚动。关闭浮层或切换工作页保留后台任务及中断按钮。
+
+```text
+空闲    范围  │ 状态文字                    │ 输出类型  导出设置  导出视频
+运行    编码 834/1823 · 85%                │ 输出类型  导出设置  中断导出
+```
+
+[图片和 GIF 进度](../birdstamp/gui/editor_exporter.py)与[视频进度](../birdstamp/export_stage/video_export_progress.py)按阶段分配百分比，阶段内以实际完成数推进，不预估剩余时间。单次任务只初始化一次，失败或取消不算成功。普通图片按成功的文件对计数。GIF 累加已复用源帧、各版本已量化的时间线帧和已发布文件，微信版重试保留历史最高进度。视频根据重复播放后的实际时间线设置编码总数，从 FFmpeg 的 `-progress` 文件增量读取帧数，最终文件替换成功才到 100%。
+
+[export_preview.py](../birdstamp/export_preview.py) 区分源像素与模板结果。当前视口、最近的清晰预览和裁剪计算的原图缓存都能提供源像素。只接受默认解码路径下、原文件指纹和原生尺寸吻合的 RGB 像素，强制 RAW、降噪预览和快速缩略图均不能替代导出输入。工作线程再次校验源文件。默认原生图已检测出鸟体且没有传感器裁边转换时，检测框跟随对应像素复用。模板叠加阶段比较实际模板、管线顺序、裁剪补边、安全区边距、布局和输出尺寸，以及预览中实际绘制的字段值。任一不一致就重新合成。带徽章、焦点框和交互手柄的预览沿用正常渲染。只使用 PIL 像素或独立的去抖动成片，画布参考线和选框不参与输出。
+
+[run_export_tasks](../birdstamp/export_workers.py) 限制在途任务及待交接结果的总数，协调线程负责更新进度、发布结果和失败清理。GIF 与视频按照片并行准备元数据，每线程复用独立 ExifTool 会话，最多 8 路。图片任务按 CPU 和内存预算调度。验证见 [test_export_preview_progress.py](../tests/test_export_preview_progress.py)、[test_sequence_preview_cache.py](../tests/test_sequence_preview_cache.py) 和 [test_video_export_cleanup.py](../tests/test_video_export_cleanup.py)。
+
 ### 图片和批量作业
 
-[editor_exporter.py](../birdstamp/gui/editor_exporter.py) 的 `export_current` / `export_all` 根据终端选择调度图片或 GIF；图片进入 `_export_render_jobs_to_images`。单图和批量导出由 GUI 编排，批量图像任务使用线程池并限制在途任务；GUI 在进度更新处处理事件，因此不能把整个图片/GIF 流程描述成独立的后台 QThread。GIF 编码由 `_run_gif_export_off_gui_thread` 放到单个后台线程执行（Pillow 编码期间释放 GIL），GUI 线程轮询完成并按序应用进度，所有控件更新仍在 GUI 线程；导出期间依旧排除用户输入。GIF 中间缓存帧以 `compress_level=1` 快速写 PNG（无损），用户直接导出的 PNG 仍用 `optimize=True`。
+[editor_exporter.py](../birdstamp/gui/editor_exporter.py) 的 `export_current` / `export_all` 根据终端选择调度图片或 GIF；图片进入 `_export_render_jobs_to_images`。单图和批量导出由 GUI 编排，批量图像任务使用线程池并限制在途任务；GUI 在进度更新处处理事件，因此不能把整个图片/GIF 流程描述成独立的后台 QThread。`_run_gif_export_off_gui_thread` 用后台线程协调 GIF 准备与编码，GUI 线程轮询完成并按序应用进度。导出期间锁定编辑和快捷键，保留底栏取消入口。GIF 中间缓存帧以 `compress_level=1` 快速写 PNG（无损），用户直接导出的 PNG 仍用 `optimize=True`。
 
 所有新渲染的 PNG/JPG 写入（普通单图/批量、CLI、独立去抖动、GIF 和视频帧）统一经过 [export_metadata.py](../birdstamp/export_metadata.py) 的 `save_export_image`，必须传入实际 `source_path`；有效 PNG 成品或同尺寸源帧可配对复制完整图片字节和独立 XMP。ExifTool 从原文件复制 EXIF 块及可写元数据，包含 MakerNotes/未知 EXIF 标签；随后单独校正成片方向与尺寸，清除旧 IFD1 目录并按成片像素重建缩略图；即使源 EXIF 的缩略图目录截断，也不解析或沿用该损坏目录，其他 EXIF、未知标签及 MakerNotes 仍按原有完整复制路径保留。不能用模板筛选后的元数据字典重建 EXIF。临时文件完成图片和 EXIF 后才替换目标，元数据失败不冒充成功、不覆盖已有完整目标，也禁止覆盖原图。使用共享 ExifTool runner（超时、Windows 隐藏窗口、应用关闭/atexit 清理）；中文内容通过文件复制保留，不拼入命令行。原图没有 EXIF 时可正常导出。源帧缓存版本更新后不会复用旧的无 EXIF 缓存。
 
@@ -276,7 +291,7 @@ RAW 源图的去抖动分析、成片预览和导出统一优先读取长边至�
 
 [export_image_pair.py](../birdstamp/export_image_pair.py) 负责图片/XMP 的配对提交和完整帧复制；两文件都暂存成功后提交，任一步失败恢复旧配对，恢复失败保留并报告副本路径。禁止输出与原图同目录同 stem，避免另一图片扩展名覆盖源 XMP。普通单张/批量、CLI、去抖动和 GIF/视频中间帧全部共用该策略；去抖动不再额外复制未经几何校正的源侧车。发送或移动成片时需携带同名 XMP。GIF/视频最终容器不保存逐照片元数据，保留的 PNG 帧各带 XMP。源帧缓存版本 18 排除旧内嵌 XMP 成片；缓存记录和已导出图片索引同时校验 sidecar 指纹，丢失/修改时重新准备该帧。拼图由多张照片组成，继续不冒用其中一张的拍摄元数据。回归见 [test_export_metadata.py](../tests/test_export_metadata.py)、[test_export_sidecar_policy.py](../tests/test_export_sidecar_policy.py)。
 
-`_build_batch_image_targets` 在启动并行写入前分配所有文件名：使用 NFC 规范化加 `casefold` 判断本批同名目标，依次追加 `_2`、`_3`。这避免不同目录的 `a.jpg`、`A.jpg` 或 Unicode 等价名称写到同一目标；它解决本批目标互撞，不提供跨进程文件锁。普通图片并行度沿用视频导出的 CPU/图像像素内存预算；GIF 中间 PNG 帧使用整组图片导出的可用逻辑核心及内存预算，实际线程数仍受待导出帧数限制。成功的普通 PNG/JPG 导出由 [exported_image_index.py](../birdstamp/exported_image_index.py) 记录到用户配置缓存目录，索引上限 50,000 个签名；视频/GIF 可跨输出目录按 PNG 优先、JPG 补帧的顺序复用，文件状态或处理输入变化时退回原图渲染。旧导出图和独立去抖动序列没有可验证的普通管线签名，不进入索引。
+`_build_batch_image_targets` 在启动并行写入前分配所有文件名：使用 NFC 规范化加 `casefold` 判断本批同名目标，依次追加 `_2`、`_3`。这避免不同目录的 `a.jpg`、`A.jpg` 或 Unicode 等价名称写到同一目标；它解决本批目标互撞，不提供跨进程文件锁。普通图片和 GIF 中间 PNG 帧共用 `resolve_sequence_export_workers` 的逻辑核心和可用内存预算，实际并发仍受待导出帧数限制。成功的普通 PNG/JPG 导出由 [exported_image_index.py](../birdstamp/exported_image_index.py) 记录到用户配置缓存目录，索引上限 50,000 个签名。普通图片再次导出只复用同格式且图片和 XMP 均通过验证的文件对，跳过本批其他任务的目标。视频/GIF 可跨输出目录按 PNG 优先、JPG 补帧的顺序复用，文件状态或处理输入变化时退回原图渲染。旧导出图和独立去抖动序列没有可验证的普通管线签名，不进入索引。
 
 ### 两级帧缓存和视频生命周期
 
@@ -313,9 +328,9 @@ RAW 源图的去抖动分析、成片预览和导出统一优先读取长边至�
 - 重复播放：`GifExportOptions.repeat_fps`（`build_gif_frame_timing` 的 `repeat_fps`）在主 FPS 那一遍之后，按各自 FPS 把完整序列再追加若干遍，例如 15 张照片按 20 → 10 → 5 FPS 得到 45 个编码帧。每遍独立按上述规则量化/采样，`GifFrameTiming.segment_fps` 记录各遍 FPS，`effective_fps` 为整段平均值；`input_frame_count` 仍是输入图片数。编码准备时同一输入帧只解码、缩放和量化一次，准备缓存不随遍数增长。面板「重复播放」逐行添加（默认取上一遍 FPS 的一半，最多 16 遍），随导出偏好和工作区的 `gif_repeat_fps` 保存，旧工作区恢复为只播放一遍；CLI 用可重复的 `--repeat-fps`。回归见 [test_gif_timing.py](../tests/test_gif_timing.py)、[test_gif_export_panel.py](../tests/test_gif_export_panel.py)。
 - `GifExportProgress` 的 `current` / `total` 使用计划编码帧数，另有 `input_frame_count`、`encoded_frame_count`、`requested_fps`、`effective_fps`、`duration_ms` 和变体序号。非 GUI 调用方也应展示实际 FPS 与时长；GUI 的进度和完成摘要已展示这些信息。
 
-GIF 的 `_prepare_gif_palette_frames` 按源路径去重，在有界线程池中完成 PNG 解码、尺寸归一化和 Pillow 默认的自适应 256 色量化，再按原时间表编码。每个变体只缓存每张源图的 P 帧（1 字节/像素），重复播放复用该帧，不重复量化；RGB 临时图处理后立即关闭。线程数取可用 CPU、8 线程上限、独立帧数和内存预算的最小值；预算为当前可用内存的四分之一、最多 2 GiB，探测失败用 512 MiB，按最大输入或输出画幅每像素 24 字节估算，因此微信小图也计入原 PNG 解码成本。进度在协调线程按已完成路径对应的时间表帧数累计；失败停止提交、等待在途任务并关闭已完成/未交接图像。GUI 和 CLI 共用该入口，不新增参数。回归 [test_gif_preparation.py](../tests/test_gif_preparation.py) 比较旧 RGB 编码与新 P 帧编码的完整 GIF 字节，并覆盖真实并发、重复量化次数、内存预算和异常清理。
+GIF 的 `_gif_output_batches` 按可用 CPU 和各版本整段调色板内存估计值分批，每批最多四个版本。`_encode_output_batch` 对每条源路径只解码一次，相同画幅共享量化工作，各版本用独立调色板副本并行编码。协调线程按主文件、微信版和各个缩小版本的原顺序替换目标。微信版超过大小限制时只缩小该版本重试。单版本的 `_prepare_gif_palette_frames` 按源路径去重，在有界线程池中完成 PNG 解码、尺寸归一化和 Pillow 默认的自适应 256 色量化，再按原时间表编码。每个变体只缓存每张源图的 P 帧（1 字节/像素），重复播放复用该帧，不重复量化；RGB 临时图处理后立即关闭。线程数取可用 CPU、8 线程上限、独立帧数和内存预算的最小值；预算为当前可用内存的四分之一、最多 2 GiB，探测失败用 512 MiB，按最大输入或输出画幅每像素 24 字节估算，因此微信小图也计入原 PNG 解码成本。进度在协调线程按已完成路径对应的时间表帧数累计；失败停止提交、等待在途任务并关闭已完成/未交接图像。GUI 和 CLI 共用该入口，不新增参数。回归 [test_gif_preparation.py](../tests/test_gif_preparation.py) 比较旧 RGB 编码与新 P 帧编码的完整 GIF 字节，并覆盖真实并发、重复量化次数、内存预算和异常清理。
 
-当前 Pillow GIF 编码仍会在内存中保留一个变体的全部采样调色板帧，尚非流式编码；在途预算不代表整段 GIF 的总内存上限，编码器内部仍会为重复段创建帧副本。编码器可能合并相同帧，播放器也可能施加自身最小时长；上述进度表达导出的时间计划，不能用来假设文件必然包含同等数量的独立帧记录或所有播放器具有相同播放策略。日志 `gif export` 分开记录作业准备、渲染/帧缓存、GIF 编码耗时，`gif encode` 记录每个尺寸变体的量化准备和最终写入耗时、线程数及独立帧数，用于区分 HIF 解码/渲染与后续编码瓶颈。
+当前 Pillow GIF 编码会在内存中保留本批变体的全部采样调色板帧。在途预算不代表整段 GIF 的总内存上限，编码器内部仍会为重复段创建帧副本。编码器可能合并相同帧，播放器也可能施加自身最小时长；上述进度表达导出的时间计划，不能用来假设文件必然包含同等数量的独立帧记录或所有播放器具有相同播放策略。日志 `gif export` 分开记录作业准备、渲染/帧缓存、GIF 编码耗时，`gif encode` 记录单版本路径的量化准备和最终写入耗时、线程数及独立帧数，用于区分 HIF 解码/渲染与后续编码瓶颈。
 
 “缩小版本”首位的“微信表情”默认开启，默认值读取 `editor_options.json.default_gif_wechat_sticker`；选择随导出偏好和工作区的 `gif_wechat_sticker` 保存，旧工作区使用配置默认值。核心 `GifExportOptions.wechat_sticker` 为可选附加输出，不改变主 GIF 和比例版本；生成 `__wechat.gif`，初始长边最多 480 像素、不放大小图。`_save_wechat_gif_variant` 开启调色板优化，实际编码并检查文件大小；超出 5,000,000 字节时按面积估算下一轮尺寸、等比缩小重试，保留相同帧顺序和时间计划。只有通过大小检查的临时文件才原子替换目标，失败清理临时目录并保留原有微信版本；即使缩到 1×1 仍超限则明确报错，要求减少照片。体积限制采用十进制 5 MB，以同时满足 5 MiB 的上限。回归见 [test_gif_wechat.py](../tests/test_gif_wechat.py) 与 [test_gif_export_panel.py](../tests/test_gif_export_panel.py)。CLI 可用 `python -m birdstamp gif frame1.png frame2.png -o clip.gif --wechat` 对已渲染帧使用同一编码算法（按传入顺序，CLI 默认不附加微信版本）。
 

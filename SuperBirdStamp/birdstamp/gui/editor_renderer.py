@@ -28,6 +28,11 @@ from birdstamp.overlays.safe_area import normalize_platform, guide_box
 from birdstamp.overlays.model import clone_override, effective_payload
 from birdstamp import perf as birdstamp_perf
 from birdstamp.crop_resolution import CropPixelContext
+from birdstamp.export_preview import (
+    PREVIEW_BIRD_BOX, PREVIEW_SIGNATURE, TemplatePreview, capture_template_fields,
+    decode_native_source, matches_native_source, overlay_options,
+)
+from birdstamp.export_stage.constants import DEFAULT_PIPELINE_STAGE_ORDER
 from birdstamp.constants import DEFAULT_TEMPLATE_NAME
 from birdstamp.gui import editor_core, editor_options, editor_template, editor_utils, template_context as _template_context
 from birdstamp.gui.edit_modes import EDIT_MODE_CROP_ADJUST, EDIT_MODE_NONE, EDIT_MODE_REFERENCE_REGION
@@ -364,7 +369,7 @@ class _BirdStampRendererMixin:
             return cached.copy()
 
         with birdstamp_perf.span("decode", path=str(path)):
-            image = decode_image(path, decoder="auto")
+            image = decode_native_source(path, decode_image)
         self._store_source_image_cache(signature, image)
         counts[signature] = int(counts.get(signature, 0)) + 1
         birdstamp_perf.plog(
@@ -430,6 +435,31 @@ class _BirdStampRendererMixin:
         label = {'raw': '显示 RAW', 'denoised': '显示降噪'}.get(info.get(PREVIEW_SOURCE_MODE_KEY), default_label)
         message = info.get(PREVIEW_SOURCE_MESSAGE_KEY)
         return f'{label} · {message}' if message else label
+
+    def _snapshot_export_preview(self, path, resolved_key=None):
+        """只向作业交接独立的原生像素。快速帧、强制 RAW 和降噪预览不能污染导出。"""
+        # 仅对路径相符的候选图查询文件状态，兼容当前照片在列表和视口中使用不同路径别名。
+        prefix = (resolved_key or _path_key(path)) + ':'
+
+        def matches(image, size):
+            signature = image.info.get(PREVIEW_SIGNATURE) if image is not None else None
+            return (isinstance(signature, str) and signature.casefold().startswith(prefix)
+                    and matches_native_source(image, path, size))
+
+        current = self.current_source_image
+        if not self._preview_is_quick and matches(current, self.current_source_full_size):
+            overlay = getattr(self, '_export_overlay', None)
+            if overlay is not None and (overlay.image is not self.last_rendered
+                                        or overlay.source_signature != current.info[PREVIEW_SIGNATURE]):
+                overlay = None
+            return current.copy(), overlay
+        for signature, cached in self._preview_image_cache.items():
+            if matches(cached, self._preview_source_size_cache.get(signature)):
+                return cached.copy(), None
+        for cached in self._source_image_cache.values():
+            if matches(cached, cached.size):
+                return cached.copy(), None
+        return None, None
 
     def _preview_decode_max_long_edge(self) -> int:
         return _PREVIEW_DECODE_MAX_LONG_EDGE
@@ -533,6 +563,12 @@ class _BirdStampRendererMixin:
         from birdstamp.gui.bird_detect_worker import BirdDetectWorker
 
         new_worker = BirdDetectWorker(signature, source_image, parent=self)
+        # 识别结果属于相机坐标。只有默认原生图、且没有传感器裁边转换时才与导出坐标完全相同。
+        self._bird_detect_native_signature = (
+            source_image.info.get(PREVIEW_SIGNATURE)
+            if source_image.info.get(PREVIEW_SOURCE_MODE_KEY) == 'default'
+            and source_image.info.get(RAW_FOCUS_CROP_KEY) is None else None
+        )
         new_worker.result_ready.connect(self._on_async_bird_box_ready)
         new_worker.finished.connect(self._on_async_bird_detect_finished)
         new_worker.finished.connect(new_worker.deleteLater)
@@ -543,6 +579,12 @@ class _BirdStampRendererMixin:
         if self.sender() is not getattr(self, "_bird_detect_worker", None) or getattr(self, "_bird_detect_shutdown", False):
             return
         self._bird_box_cache[signature] = bird_box  # type: ignore[assignment]
+        native = getattr(self, '_bird_detect_native_signature', None)
+        if native and bird_box is not None:
+            # 框随已验证的像素一同淘汰。未检测到鸟时仍允许导出重试。
+            for image in (self.current_source_image, *self._preview_image_cache.values()):
+                if image is not None and image.info.get(PREVIEW_SIGNATURE) == native:
+                    image.info[PREVIEW_BIRD_BOX] = bird_box
         if self.current_path is None or self._source_signature(self.current_path) != signature:
             return
         settings = self._render_settings_for_path(self.current_path, prefer_current_ui=True)
@@ -1496,24 +1538,35 @@ class _BirdStampRendererMixin:
         for tag, key in (("ImageWidth", "width"), ("ImageHeight", "height"), ("HasAlpha", "has_alpha")):
             if key in properties:
                 raw_metadata.setdefault(tag, properties[key])
-        return _render_template_overlay_in_crop_region(
-            preview_base,
-            raw_metadata=raw_metadata,
-            metadata_context=metadata_context,
-            photo_info=photo_info,
-            template_payload=template_payload,
-            crop_box=crop_box,
-            draw_banner=_parse_bool_value(settings.get("draw_banner"), True),
-            draw_text=_parse_bool_value(settings.get("draw_text"), True),
-            draw_images=_parse_bool_value(settings.get("draw_images"), True),
-            text_scale=normalize_text_scale(settings.get("text_scale")),
-            platform_safe_area=normalize_platform(settings.get("platform_safe_area")),
-            layout_size=layout_size,
-            scene_callback=(lambda _region, scene: self._capture_overlay_scene(
-                preview_base, scene, crop_box, settings, raw_metadata,
-                getattr(self, '_overlay_render_pad', (0,0,0,0))))
-                if getattr(self, '_current_edit_mode_id', lambda: 'none')() == 'overlay' else None,
-        )
+        with capture_template_fields() as fields:
+            rendered = _render_template_overlay_in_crop_region(
+                preview_base,
+                raw_metadata=raw_metadata,
+                metadata_context=metadata_context,
+                photo_info=photo_info,
+                template_payload=template_payload,
+                crop_box=crop_box,
+                draw_banner=_parse_bool_value(settings.get("draw_banner"), True),
+                draw_text=_parse_bool_value(settings.get("draw_text"), True),
+                draw_images=_parse_bool_value(settings.get("draw_images"), True),
+                text_scale=normalize_text_scale(settings.get("text_scale")),
+                platform_safe_area=normalize_platform(settings.get("platform_safe_area")),
+                layout_size=layout_size,
+                scene_callback=(lambda _region, scene: self._capture_overlay_scene(
+                    preview_base, scene, crop_box, settings, raw_metadata,
+                    getattr(self, '_overlay_render_pad', (0,0,0,0))))
+                    if getattr(self, '_current_edit_mode_id', lambda: 'none')() == 'overlay' else None,
+            )
+        signature = source.info.get(PREVIEW_SIGNATURE) if source is not None else None
+        if (signature and layout_size is not None and not getattr(self, '_preview_is_quick', False)
+                and not settings.get('draw_focus')
+                and getattr(self, '_current_edit_mode_id', lambda: 'none')() != 'overlay'
+                and normalize_pipeline_stage_order(settings.get(PIPELINE_STAGE_ORDER_KEY)) == DEFAULT_PIPELINE_STAGE_ORDER):
+            # 记录实际绘制时的模板与取值，不重读模板，也不包含 Qt 画布的辅助线。
+            self._export_overlay = TemplatePreview(
+                rendered, signature, template_payload, overlay_options(settings), tuple(fields),
+                (crop_box, self._overlay_render_pad), layout_size)
+        return rendered
 
     def _build_processed_image(
         self,
@@ -1719,6 +1772,7 @@ class _BirdStampRendererMixin:
                     raise RuntimeError("缺少当前原图数据")
                 settings = self._render_settings_for_path(self.current_path, prefer_current_ui=True)
                 self._template_overlay_deferred = False
+                self._export_overlay = None
                 if hasattr(self, "_sync_overlay_panel"):
                     self._sync_overlay_panel(settings)
                 preview_settings = self._preview_render_settings(settings)

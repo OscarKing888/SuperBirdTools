@@ -14,6 +14,7 @@ from typing import Any
 from PIL import Image, ImageColor, ImageDraw
 
 from birdstamp.config import get_config_path, resolve_bundled_path
+from birdstamp.export_preview import record_template_field
 from birdstamp.constants import DEFAULT_TEMPLATE_NAME, LEGACY_DEFAULT_TEMPLATE_NAME
 from birdstamp.render.text_scale import normalize_text_scale
 from birdstamp.render.text_effects import normalize_text_effects, effect_geometry, styled_text_layer
@@ -304,9 +305,10 @@ def _normalize_template_field(data: dict[str, Any], index: int) -> dict[str, Any
 def _resolve_template_field_text(provider, photo_info: PhotoInfo) -> str:
     """模板渲染文本优先取实际内容，空值时回退到 provider caption。"""
     text = clean_text(provider.get_text_content(photo_info))
-    if text:
-        return text
-    return clean_text(provider.get_display_caption(photo_info))
+    if not text:
+        text = clean_text(provider.get_display_caption(photo_info))
+    record_template_field(provider, text)
+    return text
 
 
 def _default_template_field() -> dict[str, Any]:

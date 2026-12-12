@@ -10,7 +10,7 @@ from PyQt6.QtGui import QImage
 
 from birdstamp.export_stage.sequence_preview import prepare_sequence_preview, render_sequence_preview_frame
 from birdstamp.export_stage.sequence_photo_error import SequencePhotoError, sequence_photo_errors
-from .sequence_preview_cache import quick_frame_edge
+from .sequence_preview_cache import SHARP_FRAME_KEY, quick_frame_edge, sharp_frame_key
 from birdstamp.image_dejitter.sequence_geometry import render_aligned_thumbnail
 from birdstamp.image_dejitter.rigid_alignment import render_alignment
 from .sequence_preview_frame import SequencePreviewFrame
@@ -132,6 +132,7 @@ class EditorSequencePreviewWorker(QThread):
                 finally:
                     if rgb is not image:
                         rgb.close()
+            qimage.setText(SHARP_FRAME_KEY, sharp_frame_key(sequence, self.path))
             frame = SequencePreviewFrame(self.path, qimage, context.source_size, output_size, context.crop_plan,
                                          alignment=sequence.alignments.get(path_key(self.path)),canvas_box=sequence.canvas_box)
             if not self.cancel_event.is_set():
@@ -180,13 +181,37 @@ class EditorSequenceExportWorker(QThread):
     progress_counts = pyqtSignal(int, int, int, str)
     failed = pyqtSignal(int, str)
 
-    def __init__(self, *, token, sequence, destination, output_format, intersection_only=False, parent=None):
+    def __init__(self, *, token, sequence, destination, output_format, intersection_only=False,
+                 sharp_frames=None, cache=None, parent=None):
         super().__init__(parent)
         self.token, self.sequence = token, sequence
         self.destination, self.output_format = destination, output_format
         self.intersection_only = intersection_only
         self.cancel_event = threading.Event()
         self.exported_paths = ()
+        # 清晰帧为只读 QImage，保留快照引用，绝不借用快速帧或带画布辅助线的截图。
+        self.sharp_frames = dict(sharp_frames or {})
+        self.cache = cache
+
+    def _load_export_preview(self, path):
+        key = path_key(path)
+        frame = self.sharp_frames.get(key)
+        if frame is None and self.cache:
+            frame = self.cache.load_sharp(self.sequence, path)
+        if (frame is None or frame.path != path or frame.output_size != self.sequence.output_size
+                or frame.source_size != self.sequence.source_sizes[key]
+                or frame.crop_plan != self.sequence.frame_crop_plan(key)
+                or frame.canvas_box != self.sequence.canvas_box
+                or frame.alignment != self.sequence.alignments.get(key)):
+            return None
+        image = frame.image
+        if (image.isNull() or (image.width(), image.height()) != self.sequence.output_size
+                or image.text(SHARP_FRAME_KEY) != sharp_frame_key(self.sequence, path)):
+            return None
+        rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+        # Qt 每行按 4 字节对齐，奇数宽度也必须按真实步长复制。
+        return Image.frombytes('RGB', frame.output_size, rgb.constBits().asstring(rgb.sizeInBytes()),
+                               'raw', 'RGB', rgb.bytesPerLine(), 1)
 
     def cancel(self):
         self.cancel_event.set()
@@ -197,7 +222,7 @@ class EditorSequenceExportWorker(QThread):
         try:
             folder = export_aligned_sequence(
                 self.sequence, self.destination, output_format=self.output_format,
-                intersection_only=self.intersection_only,
+                intersection_only=self.intersection_only, preview_loader=self._load_export_preview,
                 cancel_event=self.cancel_event,
                 progress=lambda text: self.progress.emit(self.token, text),
                 progress_counts=lambda current, total, stage: self.progress_counts.emit(

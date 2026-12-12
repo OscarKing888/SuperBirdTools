@@ -166,7 +166,8 @@ class ExportActionBar(QFrame):
         self.actions = _CurrentExportActions(self.options)
         layout.addWidget(self.actions, 1)
         self.actions.add_task(editor.image_export_actions, editor.image_export_progress)
-        self.actions.add_task(editor.video_export_panel.export_actions, editor.video_export_panel.status_label)
+        self.actions.add_task(editor.video_export_panel.export_actions, editor.video_export_panel.status_label,
+                              editor.video_export_panel.progress)
         dejitter = QWidget()
         row = QHBoxLayout(dejitter)
         row.setContentsMargins(0, 0, 0, 0)
@@ -231,6 +232,8 @@ class ExportActionBar(QFrame):
     def sync_running_tasks(self):
         e = self.editor
         running = set()
+        if getattr(e, '_image_export_is_busy', False):
+            running.add(0)
         if e.video_export_panel._busy:
             running.add(1)
         if (e._sequence_progress_kind is not None and e._sequence_worker is not None
@@ -240,6 +243,8 @@ class ExportActionBar(QFrame):
             running.add(3)
         if e.seamless_split.exporting():
             running.add(4)
+        # 运行时由进度条显示实际任务范围，给大字号下的计数和取消按钮留出空间。
+        self.scope.setVisible(not running)
         self.actions.show_tasks(self._active_page, running)
         self.sync_dejitter_cancel()
 

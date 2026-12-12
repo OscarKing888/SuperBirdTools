@@ -1599,7 +1599,6 @@ class BirdStampEditorWindow(
         self.image_export_progress.setMinimum(0)
         self.image_export_progress.setMaximum(1)
         self.image_export_progress.setValue(0)
-        self.image_export_progress.setFixedHeight(18)
         self.image_export_progress.setTextVisible(True)
         self.image_export_progress.setFormat("图片导出 0/0")
         self.image_export_progress.hide()
@@ -5248,6 +5247,7 @@ class BirdStampEditorWindow(
             self.current_raw_metadata = {}
             self.current_metadata_context = {}
             self.current_file_label.setText("当前照片: 未选择")
+            self._export_overlay = None
             self.last_rendered = None
             self._show_placeholder_preview()
 
@@ -5299,6 +5299,7 @@ class BirdStampEditorWindow(
         self.current_raw_metadata = {}
         self.current_metadata_context = {}
         self.current_file_label.setText("当前照片: 未选择")
+        self._export_overlay = None
         self.last_rendered = None
         if show_placeholder:
             self._show_placeholder_preview()
@@ -5552,6 +5553,7 @@ class BirdStampEditorWindow(
             self.current_source_full_size = None
             self._preview_is_quick = False
             self._crop_drag_active = False
+            self._export_overlay = None
             self.last_rendered = None
             self.preview_pixmap = None
             self.preview_overlay_state = EditorPreviewOverlayState()
@@ -5870,44 +5872,32 @@ class BirdStampEditorWindow(
         precompute_crop_plans: bool = True,
     ) -> list[VideoFrameJob]:
         jobs: list[VideoFrameJob] = []
-        current_key = _path_key(self.current_path) if self.current_path is not None else ""
-        current_render_settings = self._build_current_render_settings()
+        source_paths = tuple(paths)
         total = len(paths)
-        metadata_by_key = self._load_raw_metadata_batch(paths)
         if callable(progress_callback):
             progress_callback(0, total)
-        for index, path in enumerate(paths, start=1):
-            raw_metadata = dict(metadata_by_key.get(_path_key(path)) or self._load_raw_metadata(path))
-            photo_info = self._photo_info_for_display(path, raw_metadata=raw_metadata)
-            metadata_context = _build_metadata_context(photo_info, raw_metadata)
-            is_current_path = bool(current_key and _path_key(path) == current_key)
-            if is_current_path and prefer_current_ui_for_current_path:
-                settings = self._clone_render_settings(current_render_settings)
-            else:
-                settings = self._clone_render_settings(self._render_settings_for_path(path, prefer_current_ui=False))
-            # 导出图像时，全局导出开关跟随当前界面；每张照片只保留模板/裁切重载。
-            self._apply_global_export_settings_to_render_settings(settings)
-
-            source_image = None
-
-            jobs.append(
-                VideoFrameJob(
-                    path=path,
-                    settings=settings,
-                    raw_metadata=raw_metadata,
-                    metadata_context=metadata_context,
-                    photo_info=photo_info,
-                    source_image=source_image,
-                    source_paths=tuple(paths),
-                )
-            )
-            if callable(progress_callback):
-                progress_callback(index, total)
-        if precompute_crop_plans and crop_plan_precompute_required(current_render_settings):
+        # 快照仅保留编辑器状态。完整元数据和字段由写出线程一次性固定，无需 GUI 预读。
+        seeds = self._iter_export_job_seeds(paths, prefer_current_ui_for_current_path)
+        try:
+            for index, (key, seed) in enumerate(seeds, 1):
+                info = seed.photo_info or _template_context.ensure_editor_photo_info(
+                    seed.path, raw_metadata=seed.raw_metadata)
+                source, overlay = self._snapshot_export_preview(seed.path, key)
+                jobs.append(VideoFrameJob(
+                    path=seed.path, settings=seed.settings, raw_metadata=seed.raw_metadata,
+                    metadata_context=self._fast_metadata_context(info, seed.raw_metadata),
+                    photo_info=info, source_image=source, preview_overlay=overlay, source_paths=source_paths,
+                ))
+                if callable(progress_callback):
+                    progress_callback(index, total)
+        except BaseException:
+            self._close_render_job_sources(jobs)
+            raise
+        if precompute_crop_plans and any(crop_plan_precompute_required(job.settings) for job in jobs):
             if callable(progress_callback):
                 progress_callback(0, total)
             # 预计算会逐张完整解码原图并做鸟体识别；放到后台线程，GUI 线程只应用进度。
-            # 作业不携带 GUI 持有的位图（source_image 为 None），后台只读原图文件。
+            # 作业持有的像素与 GUI 独立。
             runner = getattr(self, "_run_blocking_task_off_gui_thread", None)
             if callable(runner):
                 runner(
@@ -5928,7 +5918,9 @@ class BirdStampEditorWindow(
 
     def _build_video_export_job_seeds(self, paths: list[Path], *, reuse_sequence_plans: bool = True) -> list[VideoExportJobSeed]:
         """Capture Qt-owned state quickly; metadata/context work stays in the worker."""
-        seeds: list[VideoExportJobSeed] = []
+        return [seed for _, seed in self._iter_export_job_seeds(paths, True)]
+
+    def _iter_export_job_seeds(self, paths, prefer_current_ui):
         current_key = _path_key(self.current_path) if self.current_path is not None else ""
         current_render_settings = self._build_current_render_settings()
         for path in paths:
@@ -5944,7 +5936,7 @@ class BirdStampEditorWindow(
                     break
             raw_metadata.setdefault("SourceFile", str(path))
 
-            if current_key and key == current_key:
+            if prefer_current_ui and current_key and key == current_key:
                 settings = self._clone_render_settings(current_render_settings)
             else:
                 settings = self._clone_render_settings(
@@ -5967,16 +5959,13 @@ class BirdStampEditorWindow(
                     crop_box=getattr(existing_photo_info, "crop_box", None),
                     editor_row_number=getattr(existing_photo_info, "editor_row_number", None),
                 )
-            seeds.append(
-                VideoExportJobSeed(
-                    path=path,
-                    settings=settings,
-                    raw_metadata=raw_metadata,
-                    metadata_complete=_is_complete_list_metadata(raw_metadata),
-                    photo_info=photo_info_snapshot,
-                )
+            yield key, VideoExportJobSeed(
+                path=path,
+                settings=settings,
+                raw_metadata=raw_metadata,
+                metadata_complete=_is_complete_list_metadata(raw_metadata),
+                photo_info=photo_info_snapshot,
             )
-        return seeds
 
     def _cleanup_video_export_worker(self, worker: VideoExportWorker | None = None) -> None:
         current = self._video_export_worker
@@ -6049,7 +6038,7 @@ class BirdStampEditorWindow(
         self._set_status(message)
 
     def _start_video_export(self, request: VideoExportRequest) -> None:
-        if self._video_export_worker is not None and self._video_export_worker.isRunning():
+        if self._video_export_worker is not None:
             self._set_status("已有视频导出任务在运行。")
             return
 
@@ -6115,7 +6104,7 @@ class BirdStampEditorWindow(
                 return
             self._video_export_last_output_dir = output_path.parent
             self._save_video_export_last_output_dir(output_path.parent)
-            job_seeds = self._build_video_export_job_seeds(paths)
+            jobs = self._build_export_render_jobs(paths, precompute_crop_plans=False)
         except Exception as exc:
             self._show_error("视频导出参数无效", str(exc))
             return
@@ -6125,14 +6114,15 @@ class BirdStampEditorWindow(
         self._pending_video_export_summary = summary
 
         worker = VideoExportWorker(
-            jobs=[],
+            jobs=jobs,
             options=options,
             template_paths=dict(self.template_paths),
             dirty_path_keys=dirty_path_keys,
-            job_seeds=job_seeds,
+            owns_job_sources=True,
             parent=self,
         )
         worker.progressTextChanged.connect(self._on_video_export_progress)
+        worker.progressChanged.connect(self.video_export_panel.set_export_progress)
         worker.exportSucceeded.connect(self._on_video_export_succeeded)
         worker.exportCancelled.connect(self._on_video_export_cancelled)
         worker.exportFailed.connect(self._on_video_export_failed)
@@ -6141,8 +6131,8 @@ class BirdStampEditorWindow(
         self._video_export_worker = worker
         self._video_export_started_at = time.perf_counter()
 
-        self.video_export_panel.set_busy(True, status_text=f"后台准备视频，共 {len(job_seeds)} 帧。")
-        self._set_status(f"后台准备视频，共 {len(job_seeds)} 帧。")
+        self.video_export_panel.set_busy(True, status_text=f"后台准备视频，共 {len(jobs)} 帧。")
+        self._set_status(f"后台准备视频，共 {len(jobs)} 帧。")
         worker.start()
 
 

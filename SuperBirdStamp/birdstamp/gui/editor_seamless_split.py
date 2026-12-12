@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 from PIL import Image, ImageOps
 from PyQt6.QtCore import QObject, QSignalBlocker, QThread, QTimer, Qt, pyqtSignal
@@ -21,7 +21,7 @@ from app_common.toggle_button import ToggleToolButton
 from birdstamp.decoders.image_decoder import decode_image_for_preview, read_decoded_image_size
 from birdstamp.image_pipeline import ImageProcContext
 from birdstamp.seamless_split import (
-    SplitCancelled, SplitCanvasStage, SplitOptions, SplitExportJob, check_cancel, export_split, export_split_batch,
+    SplitCancelled, SplitCanvasStage, SplitOptions, SplitPreview, SplitExportJob, check_cancel, export_split, export_split_batch,
     normalized_crop, preview_size, slice_boxes, resolve_split_ratio, split_dimensions,
     FIXED_SPLIT_RATIOS, XHS_FULLSCREEN_RATIO, DEFAULT_FULLSCREEN_CALIBRATION,
     PHONE_RESOLUTION_PRESETS, phone_resolution_preset, phone_split_dimensions,
@@ -65,12 +65,13 @@ def load_preview(path):
 class SplitWorker(QThread):
     progress = pyqtSignal(int, int)
 
-    def __init__(self, path, options, crop, generation, *, source=None, source_size=None, stamp=None, output=None, page_index=None, jobs=None, parent=None):
+    def __init__(self, path, options, crop, generation, *, source=None, source_size=None, stamp=None, output=None, page_index=None, jobs=None, preview=None, parent=None):
         super().__init__(parent)
         self.path, self.options, self.crop, self.generation = path, options, crop, generation
         self.source, self.source_size, self.output = source, source_size, output
         self.stamp = stamp
         self.page_index = page_index
+        self.preview = preview
         self.jobs = tuple(jobs) if jobs is not None else None
         self.completed = []
         self.cancelled = Event()
@@ -86,13 +87,32 @@ class SplitWorker(QThread):
         canvas = None
         try:
             check_cancel(self.cancelled.is_set)
-            if self.output is not None and self.jobs is not None:
-                self.result = export_split_batch(self.jobs, self.options, cancel=self.cancelled.is_set,
-                                                 progress=self.progress.emit, published=self.completed.append)
-                return
             if self.output is not None:
-                self.result = export_split(self.path, self.options, self.output, self.crop,
-                                           page_index=self.page_index, cancel=self.cancelled.is_set, progress=self.progress.emit)
+                def report(done, total):
+                    # 单张导出在暂存后仍可取消，目录发布成功再显示满格。
+                    if done < total:
+                        self.progress.emit(done, total)
+
+                if self.jobs is not None:
+                    total = len(self.jobs) * self.options.count
+                    staged = 0
+                    lock = Lock()
+
+                    def slice_staged():
+                        # 后面的照片可能先完成。累计实际写完的文件对，不等待前一张照片发布。
+                        nonlocal staged
+                        with lock:
+                            staged += 1
+                            report(staged, total)
+
+                    self.result = export_split_batch(self.jobs, self.options, cancel=self.cancelled.is_set,
+                                                     slice_staged=slice_staged, published=self.completed.append,
+                                                     preview=self.preview)
+                else:
+                    self.result = export_split(self.path, self.options, self.output, self.crop, preview=self.preview,
+                                               page_index=self.page_index, cancel=self.cancelled.is_set, progress=report)
+                    total = self.options.count if self.page_index is None else 1
+                self.progress.emit(total, total)
                 return
             stamp = source_stamp(self.path)
             if self.source is not None and self.stamp != stamp:
@@ -117,6 +137,8 @@ class SplitWorker(QThread):
             if not self.cancelled.is_set():
                 self.error = str(exc)
         finally:
+            if self.preview is not None:
+                self.preview.canvas.close()
             if self.source is not None:
                 self.source.close()
                 self.source = None
@@ -554,7 +576,9 @@ class SeamlessSplitEditor(QObject):
         if worker.jobs is not None:
             total = len(worker.jobs) * worker.options.count
         self.progress.setRange(0, total)
+        self.progress.setFormat('写入切片 %v/%m · %p%' if worker.output else '准备预览')
         self.progress.setValue(0)
+        self.status.setVisible(worker.output is None)
         self.progress.show()
         self._update_actions()
         worker.start()
@@ -576,6 +600,8 @@ class SeamlessSplitEditor(QObject):
                 self._release_images()
                 self.source, self.source_size, self.canvas_image, crop, self.source_stamp = result
                 self.crops[path_key(self.path)] = crop
+                self._canvas_options = worker.options
+                self._canvas_crop = crop
                 self._valid = True
                 self._display(fit=self._fit_next)
                 self._fit_next = False
@@ -601,6 +627,7 @@ class SeamlessSplitEditor(QObject):
             self.status.setText(f'已取消。已保留 {len(worker.completed)} 张照片的完整结果。')
             self.status.setToolTip('\n'.join(map(str, worker.completed)))
         self.progress.hide()
+        self.status.show()
         worker.deleteLater()
         self._update_actions()
         if self.pending and not self.closed:
@@ -806,7 +833,13 @@ class SeamlessSplitEditor(QObject):
                 return
         self.status.setToolTip('')
         self.status.setText(f'正在导出列表中的 {len(jobs)} 张照片…' if jobs is not None else f'正在导出第 {page_index + 1} 张…')
-        self._start_worker(SplitWorker(self.path, self.options(), self.crop(), self.generation,
+        preview = None
+        # 缩略底图即使放大到输出大小，也不能代替原图采样；透明素材仍沿原有导出解码路径。
+        if (self.canvas_image.size == self._canvas_options.size
+                and self.source.size == self.source_size and self.source.mode == 'RGB'):
+            preview = SplitPreview(self.path, self.source_stamp, self._canvas_options,
+                                   self._canvas_crop, self.canvas_image.copy())
+        self._start_worker(SplitWorker(self.path, self.options(), self.crop(), self.generation, preview=preview,
                                       output=Path(directory), page_index=page_index, jobs=jobs, parent=self))
 
     def cancel(self):

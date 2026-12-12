@@ -55,6 +55,14 @@ class ImageProcTemplateOverlayStage(ImageProcStage):
         photo_source = context.photo_info or context.source_path or "."
         photo_info = _template_context.ensure_photo_info(photo_source, raw_metadata=raw_metadata)
         metadata_context = dict(context.metadata_context or {}) or core._build_metadata_context(photo_info, raw_metadata)
+        preview = context.precomputed.get("preview_overlay")
+        if preview is not None:
+            cached = preview.reuse(context, settings, template_payload, photo_info)
+            if cached is not None:
+                context.image = cached
+                context.photo_info = photo_info
+                context.metadata_context = metadata_context
+                return context
         context.image = core._render_template_overlay(
             context.image,
             raw_metadata=raw_metadata,

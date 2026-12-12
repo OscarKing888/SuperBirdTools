@@ -28,6 +28,17 @@ CACHE_VERSION = 6
 _log = get_logger('birdstamp.sequence_cache')
 
 
+SHARP_FRAME_KEY = 'BirdStampSharpFrame'
+
+
+def sharp_frame_key(sequence, path):
+    # 磁盘目录和画幅相同仍可能拿错帧。将序列、照片及实际对齐参数一起标记在缓存 PNG 中。
+    key = path_key(path)
+    identity = (sequence.input_key, key, sequence.frame_crop_plan(key), sequence.canvas_box,
+                sequence.alignments.get(key), sequence.output_size)
+    return hashlib.sha256(repr(identity).encode('utf-8')).hexdigest()
+
+
 def quick_frame_edge(count):
     """新建和恢复缓存共用同一上限，每张照片分配原图、成片各一份。"""
     budget = editor_options.DEJITTER_QUICK_CACHE_BYTES // (8 * max(1, count))
@@ -247,6 +258,9 @@ class SequencePreviewCache:
             if not image_path.exists():
                 return None
             image = self._read_image(image_path, editor_options.DEJITTER_PREVIEW_CACHE_BYTES)
+            if ((image.width(), image.height()) != sequence.output_size
+                    or image.text(SHARP_FRAME_KEY) != sharp_frame_key(sequence, path)):
+                return None
             os.utime(image_path, None)
             key = path_key(path)
             size = sequence.source_sizes[key]

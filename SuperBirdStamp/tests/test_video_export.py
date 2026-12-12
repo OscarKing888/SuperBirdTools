@@ -290,7 +290,9 @@ def test_raw_avi_export_round_trips_colors_and_orientation_with_real_ffmpeg(tmp_
 
     options = VideoExportOptions(output_path=tmp_path / "clip.avi", container="raw", fps=25)
     command = build_ffmpeg_command(ffmpeg_path, frames_dir, options)
-    _run_ffmpeg_command(command, cancel_event=None)
+    encoded = []
+    _run_ffmpeg_command(command, cancel_event=None, frame_callback=encoded.append)
+    assert encoded == [1]
     output_path = tmp_path / "clip.avi"
     assert output_path.is_file()
 

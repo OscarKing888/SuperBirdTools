@@ -145,8 +145,10 @@ def test_export_video_encodes_repeat_timeline_and_keeps_frame_cache(tmp_path, mo
         ))
     captured = {}
 
-    def fake_run(cmd, *, cancel_event=None, cancel_message=""):
+    def fake_run(cmd, *, cancel_event=None, cancel_message="", frame_callback=None):
         pattern = Path(cmd[cmd.index("-i") + 1])
+        if frame_callback:
+            frame_callback(3)
         captured["fps"] = cmd[cmd.index("-framerate") + 1]
         captured["dir"] = pattern.parent
         captured["colors"] = [
@@ -171,6 +173,9 @@ def test_export_video_encodes_repeat_timeline_and_keeps_frame_cache(tmp_path, mo
     assert not captured["dir"].exists()
     frames_dir = captured["dir"].parent / "frames"
     assert len(list(frames_dir.glob("frame_*.png"))) == 2
+    assert any("重复播放帧 14/14" in message for message in progress)
+    assert any("正在编码视频 0/14" in message for message in progress)
+    assert any("正在编码视频 3/14" in message for message in progress)
     assert "20 → 10 → 5 FPS" in progress[-1]
 
     # 去掉重复播放后复用同一渲染缓存，并直接编码原序列。

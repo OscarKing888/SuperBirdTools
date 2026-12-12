@@ -13,6 +13,7 @@ from birdstamp.decoders.preview_source import (
     load_denoised_preview, normalize_preview_source_mode, set_preview_source_info,
 )
 from birdstamp import perf
+from birdstamp.export_preview import decode_native_source
 from .editor_shared_thumb_cache import THUMB_EDGE, read_thumbnail, write_thumbnail
 
 
@@ -108,7 +109,7 @@ class EditorPreviewAction(WorkerAction):
                     if edge == 0:
                         image = (decode_image_for_preview(self.path, max_long_edge=2**31 - 1,
                                                          decoder="auto", show_raw=True)
-                                 if show_raw else decode_image(self.path, decoder="auto"))
+                                 if show_raw else decode_native_source(self.path, decode_image))
                     else:
                         kwargs = {"show_raw": True} if show_raw else {}
                         image = decode_image_for_preview(self.path, max_long_edge=edge, decoder="auto", **kwargs)

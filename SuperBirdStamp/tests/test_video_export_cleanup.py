@@ -95,3 +95,30 @@ def test_cancel_returns_actual_preserved_frames_from_incomplete_helper(export_jo
     else:
         assert not commands
         assert error.value.partial_output_path is None
+
+
+@pytest.mark.parametrize('stage', ['timeline', 'encoded'])
+def test_repeat_cancel_before_publish_keeps_existing_output_and_removes_links(export_job, monkeypatch, stage):
+    from threading import Event
+
+    job, output = export_job
+    cancelled, events = Event(), []
+
+    def progress(event):
+        events.append(event)
+        if stage == 'timeline' and event.phase == 'timeline' and event.current:
+            cancelled.set()
+
+    def encode(command, **kwargs):
+        Path(command[-1]).write_bytes(b'new video')
+        if stage == 'encoded':
+            cancelled.set()
+
+    monkeypatch.setattr(export_stage, '_run_ffmpeg_command', encode)
+    with pytest.raises(VideoExportCancelledError) as error:
+        export_stage.export_video([job], VideoExportOptions(output_path=output, repeat_fps=(5,)),
+                                  progress_callback=progress, cancel_event=cancelled)
+    assert output.read_bytes() == b'previous successful export'
+    assert not list(output.parent.rglob('repeat_timeline'))
+    assert error.value.preserved_frames_dir.is_dir()
+    assert all(event.fraction < 1 for event in events)

@@ -41,7 +41,7 @@ from birdstamp.export_frame_cache import (
     update_frame_manifest_record,
     write_frame_manifest,
 )
-from birdstamp.exported_image_index import ExportedImageIndex, materialize_exported_image
+from birdstamp.exported_image_index import ExportedImageIndex, ImageExportReuse, materialize_exported_image
 from birdstamp.gui import editor_options
 from birdstamp.gif_export import (
     DEFAULT_GIF_BACKGROUND_COLOR,
@@ -54,10 +54,10 @@ from birdstamp.export_stage import (
     EXPORT_STAGE_GIF_ID,
     EXPORT_STAGE_VIDEO_ID,
     VideoFrameJob,
+    VideoExportCancelledError,
     build_template_signature_state,
     estimate_video_job_max_pixels,
     render_video_frame,
-    resolve_video_render_workers,
     source_frame_signature_for_job,
 )
 from birdstamp.export_stage.sequence_export_workers import resolve_sequence_export_workers
@@ -75,6 +75,8 @@ class _ImageExportTask:
     # 避免 optimize=True 在 1920 px 帧上耗时约 9 s。用户可见的 PNG 导出不受影响。
     fast_png: bool = False
     reuse_source: Path | None = None
+    image_reuse: ImageExportReuse | None = None
+    template_state: dict | None = None
 
 
 class _ImageExportAction(WorkerAction):
@@ -224,6 +226,7 @@ class _BirdStampExporterMixin:
         label: str,
         phase_text: str | None = None,
         worker_count: int | None = None,
+        fraction: float = 0.0,
     ) -> None:
         progress = getattr(self, "image_export_progress", None)
         total_value = max(0, int(total))
@@ -236,8 +239,9 @@ class _BirdStampExporterMixin:
         self._image_export_active_worker_count = active_worker_count
         if progress is not None:
             try:
-                progress.setMaximum(max(1, total_value))
-                progress.setValue(current_value)
+                # 文案显示当前阶段的真实计数，条形只表示整次任务。微信版重试不能倒退。
+                progress.setRange(0, 10000)
+                progress.setValue(max(progress.value(), min(10000, int(fraction * 10000))))
                 progress.setFormat(
                     self._format_image_export_progress_text(
                         current_value,
@@ -245,13 +249,14 @@ class _BirdStampExporterMixin:
                         label=label,
                         phase_text=phase_text,
                         worker_count=active_worker_count,
-                    )
+                    ) + " · %p%"
                 )
                 if total_value > 0:
                     progress.show()
             except Exception:
                 pass
-        self._set_image_export_busy(True)
+        if not getattr(self, "_image_export_is_busy", False):
+            self._set_image_export_busy(True)
         self._process_image_export_ui_events()
 
     def _reset_image_export_progress(self, *, expected_token: int | None = None) -> None:
@@ -282,6 +287,8 @@ class _BirdStampExporterMixin:
         token = int(getattr(self, "_image_export_progress_token", 0) or 0) + 1
         self._image_export_progress_token = token
         self._image_export_hide_timer.stop()
+        self.image_export_progress.setValue(0)
+        self._gif_output_progress = {}
         self._set_image_export_progress(0, total, label=label, phase_text=phase_text, worker_count=worker_count)
         return token
 
@@ -293,7 +300,10 @@ class _BirdStampExporterMixin:
         label: str,
         token: int,
     ) -> None:
-        self._set_image_export_progress(current, total, label=label)
+        if token != self._image_export_progress_token:
+            return
+        self._set_image_export_progress(current, total, label=label, worker_count=0,
+                                        fraction=current / max(1, total))
         self._set_image_export_busy(False)
         if token == self._image_export_progress_token:
             self._image_export_hide_timer.start(_IMAGE_EXPORT_PROGRESS_HIDE_DELAY_MS)
@@ -367,15 +377,18 @@ class _BirdStampExporterMixin:
 
         target = self._normalized_image_export_target(Path(file_path), default_suffix=suffix)
         started_at = time.perf_counter()
-        jobs = self._build_export_render_jobs([self.current_path], prefer_current_ui_for_current_path=True)
+        token = self._begin_image_export_progress(total=1, label="导出当前", phase_text="准备中", worker_count=0)
         try:
+            jobs = self._build_export_render_jobs([self.current_path], prefer_current_ui_for_current_path=True)
             ok_paths, _failed = self._export_render_jobs_to_images(jobs, [target], label="导出当前")
-        except CancelledError:
-            raise
+            self._remember_exported_images(jobs, [target], ok_paths)
+            self._finish_image_export_progress(current=1, total=1, label="导出当前", token=token)
         except Exception as exc:
+            self._reset_image_export_progress(expected_token=token)
+            if isinstance(exc, CancelledError):
+                raise
             self._show_error("导出失败", str(exc))
             return
-        self._remember_exported_images(jobs, [target], ok_paths)
         self._clear_photo_export_dirty([self.current_path])
 
         remembered_target_dir = target.parent.resolve(strict=False)
@@ -440,7 +453,8 @@ class _BirdStampExporterMixin:
         self._set_status(f"批量导出准备中: 0/{len(paths)}")
 
         def _on_prepare_progress(current: int, total: int) -> None:
-            self._set_image_export_progress(current, total, label="批量导出", phase_text="准备中", worker_count=0)
+            self._set_image_export_progress(current, total, label="批量导出", phase_text="准备中", worker_count=0,
+                                            fraction=.05 * current / total)
             self._set_status(f"批量导出准备中: {current}/{total}")
             self._check_image_export_cancelled()
 
@@ -452,9 +466,14 @@ class _BirdStampExporterMixin:
             )
             ok_paths, failed = self._export_render_jobs_to_images(jobs, targets, label="批量导出")
             self._remember_exported_images(jobs, targets, ok_paths)
-        except Exception:
+            self._finish_image_export_progress(current=len(ok_paths), total=len(paths),
+                                               label="批量导出成功" if failed else "批量导出", token=prepare_token)
+        except Exception as exc:
             self._reset_image_export_progress(expected_token=prepare_token)
-            raise
+            if isinstance(exc, CancelledError):
+                raise
+            self._show_error("批量导出失败", str(exc))
+            return
 
         if failed:
             preview = "\n".join(failed[:8])
@@ -508,14 +527,25 @@ class _BirdStampExporterMixin:
         message = str(getattr(progress, "message", "") or "").strip()
         current = max(0, int(getattr(progress, "current", 0) or 0))
         total = max(0, int(getattr(progress, "total", 0) or 0))
+        stages = getattr(self, "_gif_output_progress", None)
+        if stages is None:
+            stages = self._gif_output_progress = {}
         if phase == "scan":
-            self._set_image_export_progress(current, total, label="GIF 合成", phase_text="检查帧尺寸")
+            stages.clear()
+            label = "检查帧尺寸"
         else:
-            output_index = max(1, int(getattr(progress, "output_index", 1) or 1))
-            self._set_image_export_progress(
-                current, total, label="GIF 合成",
-                phase_text=f"编码 {output_index}/{max(1, total_outputs)}",
-            )
+            index = max(1, int(progress.output_index))
+            # 准备调色板结束后，Pillow 仍需编码。只有原子替换完成才记为一个完整输出。
+            value = 1.0 if phase == "done" else .75 * current / max(1, total)
+            stages[index] = max(stages.get(index, 0), value)
+            action = "已保存" if phase == "done" else ("写入" if current == total else "量化")
+            saved = sum(value == 1 for value in stages.values())
+            label = (f"已保存 {saved}/{total_outputs} 份 ·" if phase == "done"
+                     else f"{action}第 {index}/{total_outputs} 份 ·")
+        self._set_image_export_progress(
+            current, total, label="GIF ", phase_text=label, worker_count=0,
+            fraction=.55 + .44 * sum(stages.values()) / max(1, total_outputs),
+        )
         if message:
             self._set_status(message)
 
@@ -527,7 +557,16 @@ class _BirdStampExporterMixin:
         persistent: bool,
     ) -> tuple[list[Path], Path]:
         from birdstamp.export_snapshot import prepare_export_jobs
-        self._run_blocking_task_off_gui_thread(prepare_export_jobs, jobs, refresh=True)
+        def metadata_progress(done, count):
+            self._set_image_export_progress(done, count, label="GIF 元数据", worker_count=0,
+                                            fraction=.03 + .12 * done / count)
+
+        try:
+            self._run_blocking_task_off_gui_thread(
+                prepare_export_jobs, jobs, refresh=True, progress_handler=metadata_progress,
+                cancel_event=getattr(self, "_image_cancel_event", None))
+        except VideoExportCancelledError as exc:
+            raise CancelledError() from exc
         total = len(jobs)
         bucket_key = build_source_frame_bucket_key(
             global_export_settings=global_export_settings_from_settings(jobs[0].settings if jobs else {})
@@ -560,6 +599,9 @@ class _BirdStampExporterMixin:
         )
 
         for index, job in enumerate(jobs, start=1):
+            if index == 1 or index % 16 == 0:
+                self._process_image_export_ui_events()
+                self._check_image_export_cancelled()
             source_signature = path_signature(job.path)
             frame_signature = source_frame_signature_for_job(
                 job,
@@ -596,7 +638,10 @@ class _BirdStampExporterMixin:
         _LOG.info("gif frame cache total=%s cached_frames=%s pending_frames=%s export_candidates=%s "
                   "persistent=%s cache=%s",
                   total, reused_count, len(missing_jobs), len(reuse_sources), persistent, cache_plan.cache_dir)
+        self._gif_reused_frames = reused_count
         if reused_count > 0:
+            self._set_image_export_progress(reused_count, total, label="GIF 复用帧", worker_count=0,
+                                            fraction=.15 + .4 * reused_count / total)
             self._set_status(f"GIF 导出复用缓存帧 {reused_count}/{total}")
 
         if missing_jobs:
@@ -655,7 +700,8 @@ class _BirdStampExporterMixin:
         self._set_status(f"GIF 导出准备中: 0/{len(paths)}")
 
         def _on_prepare_progress(current: int, total: int) -> None:
-            self._set_image_export_progress(current, total, label="GIF 导出", phase_text="准备中", worker_count=0)
+            self._set_image_export_progress(current, total, label="GIF 导出", phase_text="准备中", worker_count=0,
+                                            fraction=.03 * current / total)
             self._set_status(f"GIF 导出准备中: {current}/{total}")
             self._check_image_export_cancelled()
 
@@ -735,7 +781,9 @@ class _BirdStampExporterMixin:
         variant_paths = build_gif_variant_output_paths(output_path.with_suffix(".gif"), scale_factors)
         total_outputs = 1 + len(variant_paths) + int(wechat_sticker)
         timing = build_gif_frame_timing(len(frame_paths), fps, repeat_fps or (), repeat_reverse or ())
-        progress_token = self._begin_image_export_progress(total=timing.encoded_frame_count, label="GIF 合成", phase_text="编码中")
+        progress_token = (self._image_export_progress_token if getattr(self, "_image_export_is_busy", False)
+                          else self._begin_image_export_progress(total=timing.encoded_frame_count,
+                                                                 label="GIF 合成", phase_text="编码中"))
         try:
             options = GifExportOptions(
                 output_path=output_path,
@@ -870,6 +918,9 @@ class _BirdStampExporterMixin:
         self._check_image_export_cancelled()
         prepare_export_job(task.job)
         self._check_image_export_cancelled()
+        if task.image_reuse is not None and task.image_reuse.reuse(
+                task.job, task.target_path, template_paths, task.template_state):
+            return task.target_path
         if task.fast_png and task.reuse_source is not None:
             if materialize_exported_image(
                 task.reuse_source, task.target_path, original=task.job.path,
@@ -901,8 +952,9 @@ class _BirdStampExporterMixin:
                 continue
             try:
                 source_image.close()
-            except Exception:
-                pass
+            finally:
+                job.source_image = None
+                job.preview_overlay = None
 
     def _export_render_jobs_to_images(
         self,
@@ -919,29 +971,44 @@ class _BirdStampExporterMixin:
         if not jobs:
             return ([], [])
 
+        template_paths = dict(getattr(self, "template_paths", {}) or {})
+        reuse = template_state = None
+        if not fast_png:
+            dirty_getter = getattr(self, "_dirty_photo_path_keys", None)
+            dirty = set(dirty_getter([job.path for job in jobs])) if callable(dirty_getter) else set()
+            reuse = ImageExportReuse(targets, dirty)
+            template_state = build_template_signature_state(jobs, template_paths)
         tasks = [
             _ImageExportTask(
                 job=job, target_path=target, fast_png=fast_png,
                 reuse_source=(reuse_sources or {}).get(target),
+                image_reuse=reuse, template_state=template_state,
             )
             for job, target in zip(jobs, targets)
         ]
-        template_paths = dict(getattr(self, "template_paths", {}) or {})
         bird_box_cache: dict[str, tuple[float, float, float, float] | None] = {}
         bird_box_lock = threading.Lock()
         total = len(tasks)
-        # GIF 帧是逐张独立的图片任务，沿用整组图片的 CPU/内存预算，
-        # 不受视频渲染的 8 线程上限及未知尺寸时的 4 线程回退限制。
-        resolve_workers = resolve_sequence_export_workers if fast_png else resolve_video_render_workers
-        worker_count = resolve_workers(
+        # 普通批量和 GIF 中间帧都是独立图片，按逻辑核心和可用内存计算同一份预算。
+        worker_count = resolve_sequence_export_workers(
             0,
             total,
             max_frame_pixels=estimate_video_job_max_pixels(jobs),
         )
         ok_paths: list[Path] = []
         failed: list[str] = []
-        progress_token = self._begin_image_export_progress(total=total, label=label, worker_count=worker_count)
+        owns_progress = not getattr(self, "_image_export_is_busy", False)
+        if owns_progress:
+            progress_token = self._begin_image_export_progress(total=total, label=label, worker_count=worker_count)
+        reused = getattr(self, "_gif_reused_frames", 0) if fast_png else 0
 
+        def report():
+            done = reused + len(ok_paths)
+            count = reused + total
+            fraction = (.15 + .4 * done / count) if fast_png else (.05 + .94 * done / count)
+            self._set_image_export_progress(done, count, label=label, worker_count=worker_count, fraction=fraction)
+
+        report()
         self._set_status(f"{label}开始: 0/{total}，线程数 {worker_count}")
         try:
             # 线程池至少 3 个线程；按 worker_count 限制在途 action，实际并发即为内存预算值。
@@ -988,24 +1055,23 @@ class _BirdStampExporterMixin:
                         except Exception as exc:
                             failed.append(f"{task.job.path.name}: {exc}")
                         completed += 1
-                        self._set_image_export_progress(completed, total, label=label, worker_count=worker_count)
+                        report()
                         self._set_status(f"{label}进行中: {completed}/{total}，线程数 {worker_count}")
                     _submit_tasks()
             finally:
                 pool.shutdown()
+            self._check_image_export_cancelled()
+            if total == 1 and failed:
+                raise RuntimeError(failed[0])
+            if owns_progress:
+                self._finish_image_export_progress(current=len(ok_paths), total=total, label=label, token=progress_token)
+            return (ok_paths, failed)
+        except Exception:
+            if owns_progress:
+                self._reset_image_export_progress(expected_token=progress_token)
+            raise
         finally:
             self._close_render_job_sources(jobs)
-            self._finish_image_export_progress(
-                current=len(ok_paths) + len(failed),
-                total=total,
-                label=label,
-                token=progress_token,
-            )
-
-        self._check_image_export_cancelled()
-        if total == 1 and failed:
-            raise RuntimeError(failed[0])
-        return (ok_paths, failed)
 
     def _save_image(self, image: Image.Image, path: Path, *, fast_png: bool = False, source_path: Path,
                     xmp_snapshot: bytes | None = None) -> None:

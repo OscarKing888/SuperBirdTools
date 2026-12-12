@@ -16,7 +16,10 @@ from PyQt6.QtWidgets import (
 from app_common.collapsible_section import CollapsibleSection
 from app_common.image_formats import SUPPORTED_IMAGE_EXTENSIONS
 from app_common.preview_canvas import PreviewWithStatusBar
-from birdstamp.collage import CollageCancelled, CollageOptions, PRESETS, MAX_EDGE, MAX_IMAGES, export_collage, render_collage
+from birdstamp.collage import (
+    CollageCancelled, CollageOptions, CollagePreview, PRESETS, MAX_EDGE, MAX_IMAGES,
+    collage_signature, export_collage, render_collage,
+)
 from birdstamp.overlays.model import document
 from birdstamp.overlays.render import build_scene, compose_scene
 from birdstamp.workspace import resolve_workspace_path, serialize_workspace_path
@@ -40,10 +43,12 @@ RESOLUTIONS = ((1080, '标准'), (1440, '高清'), (2160, '超清'))
 class CollageWorker(QThread):
     progress = pyqtSignal(int, int)
 
-    def __init__(self, paths, options, generation, *, output=None, overlays=None, parent=None):
+    def __init__(self, paths, options, generation, *, output=None, overlays=None, preview=None, parent=None):
         super().__init__(parent)
         self.paths, self.options, self.generation = tuple(paths), options, generation
         self.output, self.overlays = output, deepcopy(overlays)
+        self.preview = preview
+        self.signature = None
         self.cancelled = Event()
         self.result = None
         self.error = None
@@ -52,13 +57,20 @@ class CollageWorker(QThread):
         try:
             kwargs = dict(cancel=self.cancelled.is_set, progress=self.progress.emit)
             if self.output is None:
+                self.signature = collage_signature(self.paths, self.options)
                 self.result = render_collage(self.paths, self.options, preview_edge=1600, **kwargs)
+                if self.signature != collage_signature(self.paths, self.options):
+                    self.signature = None
             else:
-                self.result = export_collage(self.paths, self.options, self.output, overlays=self.overlays, **kwargs)
+                self.result = export_collage(self.paths, self.options, self.output, overlays=self.overlays,
+                                             preview=self.preview, **kwargs)
         except CollageCancelled:
             pass
         except Exception as exc:
             self.error = str(exc)
+        finally:
+            if self.preview is not None:
+                self.preview.image.close()
 
 
 class CollageEditor(QObject):
@@ -75,6 +87,7 @@ class CollageEditor(QObject):
         self.restoring = False
         self._legacy_cell_size = None
         self.base = self.plan = None
+        self._preview_signature = self._export_preview = None
         self.last_output = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -346,6 +359,11 @@ class CollageEditor(QObject):
         self._refresh_files()
         self._settings_changed()
 
+    def _clear_export_preview(self):
+        if self._export_preview is not None:
+            self._export_preview.image.close()
+            self._export_preview = None
+
     def _settings_changed(self, *_args, preserve_legacy=False):
         if self.restoring or self.closed:
             return
@@ -356,6 +374,7 @@ class CollageEditor(QObject):
         self.cell_summary.setText('正在计算…' if self.paths else '单格尺寸自动计算')
         self.session.cancel()
         self.session.clear()
+        self._clear_export_preview()
         if self.base is not None:
             self.base.close()
         self.base = self.plan = None
@@ -384,8 +403,10 @@ class CollageEditor(QObject):
         self.worker = worker
         worker.progress.connect(self._progress)
         worker.finished.connect(self._finished)
-        self.progress.setRange(0, len(worker.paths))
+        self.progress.setRange(0, len(worker.paths) + (2 if worker.output else 0))
+        self.progress.setFormat(f'合成素材 %v/{len(worker.paths)} · %p%')
         self.progress.setValue(0)
+        self.status.setVisible(worker.output is None)
         self.progress.show()
         self.page.setEnabled(worker.output is None)
         self._update_actions()
@@ -394,6 +415,9 @@ class CollageEditor(QObject):
     def _progress(self, done, total):
         if self.sender() is self.worker and self.worker.generation == self.generation and not self.closed:
             self.progress.setRange(0, total)
+            if self.worker.output and done >= len(self.worker.paths):
+                stage = '已保存' if done == total else '写入拼图' if done == total - 1 else '合成叠加层'
+                self.progress.setFormat(f'{stage} · %p%')
             self.progress.setValue(done)
 
     def _finished(self):
@@ -417,6 +441,7 @@ class CollageEditor(QObject):
                     self._settings_changed()
                 else:
                     self.base, self.plan = result
+                    self._preview_signature = worker.signature
                     sizes = {(right - x, bottom - y) for x, y, right, bottom in self.plan.boxes}
                     if len(sizes) == 1:
                         width, height = next(iter(sizes))
@@ -443,6 +468,7 @@ class CollageEditor(QObject):
         elif current and not self.pending:
             self.status.setText('已取消。调整参数可重新生成拼图。')
         self.progress.hide()
+        self.status.show()
         self.page.setEnabled(True)
         worker.deleteLater()
         self._update_actions()
@@ -452,6 +478,7 @@ class CollageEditor(QObject):
     def _render_overlays(self, *, fit=False):
         if self.base is None or self.closed:
             return
+        self._clear_export_preview()
         try:
             scene = build_scene(self.panel.doc, self.plan.size)
             try:
@@ -462,8 +489,13 @@ class CollageEditor(QObject):
             self.session.capture(self.base, scene)
             try:
                 self.preview.set_source_pixmap(pil_to_qpixmap(rendered), preserve_view=not fit, preserve_scale=not fit)
+                # 只持有当前一张原生尺寸成片，画布上的选框和辅助线不进入 PIL 像素。
+                if self._preview_signature is not None and rendered.size == self.plan.size:
+                    self._export_preview = CollagePreview(self._preview_signature, deepcopy(self.panel.doc), rendered)
+                    rendered = None
             finally:
-                rendered.close()
+                if rendered is not None:
+                    rendered.close()
             self.preview.set_original_size(*self.plan.size)
             if fit:
                 self.preview.canvas.fit_to_window()
@@ -525,8 +557,11 @@ class CollageEditor(QObject):
         self.panel.flush_text()
         self.session.cancel()
         self.status.setText('正在导出拼图…')
+        preview = self._export_preview
+        if preview is not None:
+            preview = CollagePreview(preview.signature, preview.overlays, preview.image.copy())
         self._start_worker(CollageWorker(self.paths, self.options(), self.generation,
-                                        output=Path(target), overlays=self.panel.doc, parent=self))
+                                        output=Path(target), overlays=self.panel.doc, preview=preview, parent=self))
 
     def cancel(self):
         self.timer.stop()
@@ -582,6 +617,7 @@ class CollageEditor(QObject):
             self.cancel()
             self.session.cancel()
             self.session.clear()
+            self._clear_export_preview()
             if self.base is not None:
                 self.base.close()
             self.base = self.plan = None

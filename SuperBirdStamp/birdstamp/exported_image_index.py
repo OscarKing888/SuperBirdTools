@@ -15,9 +15,12 @@ from typing import Iterable
 
 from PIL import Image
 
+from app_common.image_output_paths import portable_key
 from birdstamp.config import get_config_path
 from birdstamp.export_frame_cache import hash_payload, normalized_path_text, path_signature
-from birdstamp.export_image_pair import copy_export_image, sidecar_signature
+from birdstamp.export_image_pair import (
+    check_export_destination, copy_export_image, sidecar_for, sidecar_signature,
+)
 
 
 INDEX_VERSION = 1
@@ -74,9 +77,10 @@ class ExportedImageIndex:
         *,
         source: Path,
         frame_signature: str,
+        formats: tuple[str, ...] = ("png", "jpg"),
     ) -> Path | None:
         source_signature = path_signature(source)
-        for image_format in ("png", "jpg"):
+        for image_format in formats:
             for item in records.get(_key(source, source_signature, frame_signature, image_format), ()):
                 if not isinstance(item, dict):
                     continue
@@ -132,6 +136,39 @@ class ExportedImageIndex:
                 os.replace(temp_name, self.path)
             finally:
                 Path(temp_name).unlink(missing_ok=True)
+
+
+class ImageExportReuse:
+    """同格式的普通成片可以直接使用完整文件对。禁止读取本批其他任务的写入目标。"""
+
+    def __init__(self, targets, dirty_keys):
+        self.index = ExportedImageIndex()
+        self.records = self.index.load()
+        self.dirty_keys = dirty_keys
+        self.targets = {portable_key(str(path.resolve().with_suffix('.xmp'))) for path in targets}
+
+    def reuse(self, job, target, template_paths, template_state):
+        from birdstamp.export_stage import source_frame_signature_for_job
+
+        if not self.records or str(job.path.resolve()).casefold() in self.dirty_keys:
+            return False
+        candidate = self.index.find(
+            self.records, source=job.path, formats=(_format(target),),
+            frame_signature=source_frame_signature_for_job(
+                job, template_paths=template_paths, template_signature_state=template_state),
+        )
+        if candidate is None or not sidecar_for(candidate).is_file():
+            return False
+        check_export_destination(job.path, target)
+        if candidate.resolve() == target.resolve():
+            return True
+        if portable_key(str(candidate.resolve().with_suffix('.xmp'))) in self.targets:
+            return False
+        try:
+            copy_export_image(candidate, target, require_sidecar=True)
+        except OSError:
+            return False
+        return True
 
 
 def materialize_exported_image(exported: Path, target: Path, *, original: Path,
