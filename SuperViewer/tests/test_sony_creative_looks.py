@@ -87,12 +87,13 @@ def test_exported_sidecar_bakes_look_and_preserves_chinese(tmp_path, monkeypatch
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""
 xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:LuminanceSmoothing="80"
 xmlns:sp="https://superbirdtools.local/xmp/superpicky/1.0/" sp:photo_edit_state="active" sp:brand_lut="old" sp:brand_lut_strength="27"
+sp:denoise_detail_preset="previous" sp:denoise_luma_strength="30" sp:denoise_detail_recipe="previous"
 xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>'''
     monkeypatch.setattr(shared, "read_export_xmp", lambda _: payload.replace(b"TITLE", "镜头盖".encode()))
     data = worker.output_sidecar(source, dict(look="FL", mode="acr"), 200, 100)
     assert "镜头盖" in data.decode() and b"photo_edit_state" not in data and b"LuminanceSmoothing" not in data
     doc = ET.fromstring(data)
-    assert b"brand_lut" not in data
+    assert b"brand_lut" not in data and b"denoise_" not in data
     assert doc.find(".//{*}sony_creative_look").text == "FL"
     assert doc.find(".//{*}Orientation").text == "1"
     assert doc.find(".//{*}ImageWidth").text == "200"
@@ -105,6 +106,7 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert doc.find(".//{*}sony_creative_look") is None
     assert doc.find(".//{*}denoise_source_path").text == str(source)
     assert doc.find(".//{*}denoise_detail_preset").text == worker.PRESET_ID
+    assert doc.find(".//{*}sony_look_input").text == "denoise"
     assert doc.find(".//{*}brand_lut").text == "bird_c" and b'"old"' not in data
     assert doc.find(".//{*}brand_lut_strength").text == "100"
     assert json.loads(doc.find(".//{*}denoise_detail_recipe").text) == worker.detail_recipe().to_dict()
@@ -113,6 +115,13 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert doc.find(".//{*}denoise_chroma_strength").text == "98"
     assert doc.find(".//{*}brand_lut").text == "bird_c"
     assert doc.find(".//{*}sony_creative_look") is None
+    record.update(look="FL", brand_lut_strength=35)
+    doc = ET.fromstring(worker.output_sidecar(source, record, 200, 100))
+    assert doc.find(".//{*}sony_creative_look").text == "FL"
+    assert doc.find(".//{*}denoise_luma_strength").text == "60"
+    assert doc.find(".//{*}denoise_chroma_strength").text == "98"
+    assert doc.find(".//{*}denoise_detail_preset") is None
+    assert doc.find(".//{*}brand_lut_strength").text == "35"
 
 
 def test_capture_identity_uses_timestamp_even_with_identical_composition(monkeypatch):
@@ -328,10 +337,24 @@ def test_no_look_reuses_full_prediction_across_channel_strengths(tmp_path, monke
     worker.render(raw, worker.NO_LOOK, "denoise", tmp_path, stage_cache=cache, detail_preset=True, write_proxy=False)
     np.testing.assert_array_equal(np.load(tmp_path / "pixels.npy"), np.bitwise_not(pure))
     assert json.loads((tmp_path / "result.json").read_text())["denoise_detail_preset"] == worker.PRESET_ID
+    # 切换品牌时可以复用增强结果，但勾选状态与强度也必须匹配。
+    styled = tmp_path / "叠加品牌"
+    styled.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "apply_detail_preset", lambda *a, **k: pytest.fail("不能重复增强"))
+        patch.setattr(worker, "apply_brand_lut", lambda pixels, *a, **k: np.bitwise_not(pixels))
+        worker.render(raw, worker.NO_LOOK, "denoise", styled, detail_preset=True, write_proxy=False,
+                      brand_lut="bird_n", keep_brand_base=True, reuse_base=tmp_path)
+    np.testing.assert_array_equal(np.load(styled / "brand-base.npy"), np.bitwise_not(pure))
+    assert json.loads((styled / "result.json").read_text(encoding="utf-8"))["denoise_strengths"] == [60, 98]
     worker.render(raw, worker.NO_LOOK, "denoise", tmp_path, stage_cache=cache, luma_strength=60,
-                  chroma_strength=98, write_proxy=False)
+                  chroma_strength=98, write_proxy=False, reuse_base=styled)
     np.testing.assert_array_equal(np.load(tmp_path / "pixels.npy"), pure)
     assert "denoise_detail_preset" not in json.loads((tmp_path / "result.json").read_text())
+    worker.render(raw, worker.NO_LOOK, "denoise", styled, stage_cache=cache, luma_strength=45,
+                  chroma_strength=98, write_proxy=False, reuse_base=tmp_path)
+    np.testing.assert_array_equal(np.load(styled / "pixels.npy"),
+                                  np.rint(blend_prediction(src, pred.copy(), 45, 98) * 65535))
     assert calls == ["raw", "model"]
 
 

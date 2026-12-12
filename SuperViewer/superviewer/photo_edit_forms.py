@@ -288,6 +288,11 @@ class AdjustmentForm(ParameterForm):
                 self.set_values(candidate)
                 self.changed.emit(deepcopy(self.values),True)
             combo.currentIndexChanged.connect(choose)
+            # 导入外部色表后下拉框已在「无」，再次选它也要解除外部 LUT。
+            def clear_external(index):
+                if index == 0 and self.values["asset"]:
+                    choose()
+            combo.activated.connect(clear_external)
             label = QLabel(self)
             label.setWordWrap(True)
             def update_lookup():

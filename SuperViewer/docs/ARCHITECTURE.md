@@ -671,7 +671,11 @@ Camera RAW 的「品牌风格 LUT」与调色页的「颜色查找 LUT → 内�
 
 [内置预设](../../app_common/photo_edit/brand_luts.py)使用文件名作为配方 ID。Camera RAW 还支持导入适用于 SDR sRGB 的本地 `.cube`。[个人 LUT 库](../../app_common/photo_edit/local_luts.py)在用户状态目录的 `LUTs/library.sqlite3` 中保存原始字节和名称，以原文件 SHA-256 生成稳定 ID。在显影子进程中解析并验证成功后写入，重复导入时复用同一项，读取时校验内容。源文件移动、改名以及应用升级后均可复用。
 
-Camera RAW 默认选「无」，在当前机内外观、降噪及细节处理完成后的 SDR sRGB 上执行三线性插值，交互显影在同一工作目录中保留 LUT 前后的 16 位母片。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台分块处理并合并连续拖动请求，主图保持全分辨率。导出的 XMP 记录品牌预设 ID 和百分比，本地色表另存显示名。命令行 `--sony-look import-lut --cube <文件> --folder <工作目录>` 将个人预设 ID 写入工作目录的 `lut-id.txt`。`SUPERVIEWER_LUT_LIBRARY_DIR` 可指定独立的个人库目录。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
+Camera RAW 和调色页导入 `.cube` 共用 `checked_cube_data()`，检查尺寸声明、输入范围和 RGB 列数，再由原生解析器核对数据。支持独立的 1D 或 3D 表，组合表会明确提示。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
+
+Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后的 SDR sRGB 上执行三线性插值。[显影进程](../superviewer/sony_look_worker.py)切换品牌时用 `_reuse_look_base()` 核对输入文件版本、来源和显影参数，只复用 LUT 处理前的 RGB16 底图。首次以 0% 预览时只生成底图，调高后再计算完整 LUT。大图由最多四个线程按行分块处理，每个线程独立写入结果。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台合并连续拖动请求，主图保持全分辨率。
+
+导出的 XMP 记录品牌预设 ID 和百分比，本地色表另存显示名，内置降噪另存亮度和彩噪强度。命令行 `--sony-look import-lut --cube <文件> --folder <工作目录>` 将个人预设 ID 写入工作目录的 `lut-id.txt`。`SUPERVIEWER_LUT_LIBRARY_DIR` 可指定独立的个人库目录。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。
 
 [内置细节增强预设](../../image_denoise/detail_preset.py) 一次选中无机内外观的 60% 亮度、98% 彩噪降噪。开关两侧共用原片与 NAFNet 预测，分别缓存完整显示图与导出母片。勾选后在内存中沿用 sRGB TIFF 的 16 位舍入、色彩管理及全幅照片编辑渲染，取消勾选直接返回相同强度的纯降噪。增强导出的同名 XMP 记录来源、强度和已烘焙的预设配方。
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。

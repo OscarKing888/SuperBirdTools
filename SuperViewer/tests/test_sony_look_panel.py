@@ -33,13 +33,13 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
                     adobe="Adobe AI 降噪缓存", as_shot=as_shot, local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
-               detail_preset=False, brand_lut="", brand_strength=100):
+               detail_preset=False, brand_lut="", brand_strength=100, reuse_base=None):
         calls.append(("render", raw, look, mode, external, strengths, detail_preset, brand_lut))
         paths = [raw, external] if external is not None else [raw]
         assert stage_cache.is_dir()
         red = 191 if detail_preset else 148 if look == "FL" else 85
         pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
-        if brand_lut:
+        if brand_lut and brand_strength:
             np.save(folder / "brand-base.npy", pixels)
             if brand_lut.startswith("local-"):
                 pixels = apply_brand_lut(pixels, brand_lut)
@@ -48,7 +48,8 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
                 pixels[..., 0] = red_values[brand_lut] * 257
         np.save(folder / "pixels.npy", pixels)
         (folder / "result.json").write_text(json.dumps(dict(inputs=fingerprint(paths), width=64, height=48,
-                                                            detail="", brand_base=bool(brand_lut))))
+                                                            detail="", brand_base=bool(brand_lut and brand_strength),
+                                                            brand_lut_strength=100 if brand_strength else 0)))
         return task.read_look_preview(folder, cancelled, brand_strength=brand_strength)
 
     def export(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut="", brand_strength=100):
@@ -191,7 +192,8 @@ def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path,
     assert section.brand.currentData() == key and section.brand_strength.value() == 35
 
 
-def test_import_finishing_after_switch_adds_to_library_without_changing_viewport(window, tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["viewport", "reselect"])
+def test_import_finishing_after_switch_respects_last_selection(window, tmp_path, monkeypatch, action):
     section, photo, _ = _open(window, tmp_path, monkeypatch)
     started, release = threading.Event(), threading.Event()
     key = "local-" + "a" * 64
@@ -206,11 +208,80 @@ def test_import_finishing_after_switch_adds_to_library_without_changing_viewport
     section.import_button.click()
     try:
         _wait_until(started.is_set)
-        section.set_target(photo, "B")
+        assert not section.export_button.isEnabled()
+        if action == "viewport":
+            section.set_target(photo, "B")
+        else:
+            section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+            section.brand.setCurrentIndex(section.brand.findData(""))
     finally:
         release.set()
     _wait_until(lambda: section._import_job is None and section.raw is not None)
     assert section.brand.currentData() == "" and section.brand.findData(key) >= 0
+
+
+def test_failed_brand_clears_previous_preview_and_can_retry_same_choice(window, tmp_path, monkeypatch):
+    section, photo, _ = _open(window, tmp_path, monkeypatch)
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(lambda: "100%" in window.preview_panel._preview_note)
+    originals = []
+    section.original_requested.connect(originals.append)
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            raise ValueError("色表损坏")
+        patch.setattr(ui, "render_look", fail)
+        section.brand.setCurrentIndex(section.brand.findData("land_f"))
+        _wait_until(lambda: "色表损坏" in section.status.text())
+    assert originals == [str(photo)]
+    section.brand.activated.emit(section.brand.currentIndex())
+    _wait_until(lambda: section._selection() in section._results)
+    assert window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 173
+
+
+def test_zero_strength_reuses_base_then_builds_endpoints_once(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch)
+    render = ui.render_look
+    used = []
+
+    def record(*args, **kwargs):
+        used.append((kwargs["brand_strength"], kwargs["reuse_base"]))
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(ui, "render_look", record)
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    section.brand_strength.spin.setValue(0)
+    _wait_until(lambda: " · 0%" in window.preview_panel._preview_note)
+    result = section._results[section._selection()]
+    assert result.base_only
+    section.brand.setCurrentIndex(section.brand.findData("land_f"))
+    _wait_until(lambda: section._selection() in section._results)
+    assert used[-1] == (0, Path(result.workspace.name))
+    zero = section._results[section._selection()]
+    section.brand_strength.spin.setValue(35)
+    _wait_until(lambda: "35%" in window.preview_panel._preview_note)
+    assert used[-1] == (35, Path(zero.workspace.name))
+    section.brand_strength.spin.setValue(0)
+    _wait_until(lambda: " · 0%" in window.preview_panel._preview_note)
+    section.brand_strength.spin.setValue(75)
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1][-2:] == ("land_f", 75)
+    assert [amount for amount, _ in used] == [0, 0, 35]
+
+
+def test_export_after_input_change_refreshes_the_displayed_brand(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    shown = []
+    section.applied.connect(lambda _source, label, _image, percent: shown.append((label, percent)))
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    section.brand_strength.spin.setValue(40)
+    _wait_until(lambda: shown == [("bird_n", 40)])
+    photo.with_suffix(".ARW").write_bytes(b"new raw")
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert shown == [("bird_n", 40), ("bird_n", 40)]
+    assert calls[-1][-2:] == ("bird_n", 40)
+    assert sum(call[0] == "render" for call in calls) == 2
 
 
 def test_default_export_name_uses_a_portable_version_of_the_local_lut_name(tmp_path, monkeypatch):
@@ -518,11 +589,14 @@ def test_detail_preset_is_scoped_to_viewport_and_current_photo(window, tmp_path,
     section, photo, _ = _open(window, tmp_path, monkeypatch)
     section.detail_check.click()
     _wait_until(lambda: section._selection() in section._results)
+    section.preview_check.click()
     section.set_target(photo, "B")
     _wait_until(lambda: section.raw is not None)
     assert not section.detail_check.isChecked()
+    assert section.preview_check.isChecked()
     section.set_target(photo, "")
     _wait_until(lambda: section.raw is not None)
+    assert not section.preview_check.isChecked()
     assert section.detail_check.isChecked() and section._selection().strengths == (60, 98)
     assert section._selection().look == ui.NO_LOOK
     section.set_target(tmp_path / "另一张.ARW", "")

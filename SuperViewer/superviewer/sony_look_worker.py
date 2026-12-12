@@ -331,9 +331,34 @@ def cancelled(folder):
     return (folder / "cancel").exists()
 
 
+def _reuse_look_base(folder, signature):
+    """仅复用 LUT 之前的完整 RGB16 底图，禁止在上一种品牌风格上叠加。"""
+    if not folder:
+        return None
+    folder = Path(folder)
+    try:
+        record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        if (not isinstance(record, dict) or record.get("base_signature") != signature
+                or not isinstance(record.get("base_detail"), str)
+                or not isinstance(record.get("base_diagnostics"), dict)):
+            return None
+        if record.get("brand_base"):
+            path = folder / "brand-base.npy"
+        elif not record.get("brand_lut") or record.get("brand_lut_strength") == 0:
+            path = folder / "pixels.npy"
+        else:
+            return None
+        pixels = np.load(path, mmap_mode="r", allow_pickle=False)
+        if pixels.dtype != np.uint16 or pixels.shape != (record["height"], record["width"], 3):
+            return None
+        return pixels, record["base_detail"], record["base_diagnostics"]
+    except (OSError, ValueError, EOFError, KeyError):
+        return None
+
+
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
            luma_strength=None, chroma_strength=None, detail_preset=False, brand_lut="",
-           brand_strength=100, keep_brand_base=False):
+           brand_strength=100, keep_brand_base=False, reuse_base=None):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
@@ -368,13 +393,22 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     strengths = DenoiseOptions(strength=100 if luma_strength is None else luma_strength,
                                chroma_strength=chroma_strength).strengths()
     denoise = mode == "denoise" and any(strengths)
+    profile = None
     if denoise:
+        from image_denoise.cuda_profile import stage_token
         from image_denoise.models import resolve_model_path
         paths.append(resolve_model_path())
+        profile = stage_token()
     initial = fingerprint(paths)
+    # 同一照片选用不同的外观表、降噪强度、外部成片或新版 HIF 时均需重算底图。
+    settings = [str(raw), initial, look, mode, strengths if mode == "denoise" else None, detail_preset, profile]
+    signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    cached = _reuse_look_base(reuse_base, signature)
     diagnostics = {}
     detail = ""
-    if camera:
+    if cached is not None:
+        pixels, detail, diagnostics = cached
+    elif camera:
         pixels = camera.pixels()
         detail = camera.label
         if camera.hif:
@@ -398,16 +432,18 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     else:
         pixels = native_pixels(raw, look, catalogue(raw), denoise=denoise, strengths=strengths,
                                stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics)
-    if mode == "external":
+    if cached is None and mode == "external":
         from .sony_look_transfer import apply_paired_look
         pixels, detail = apply_paired_look(external, pixels, raw)
-    if mode == "denoise":
+    if cached is None and mode == "denoise":
         detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
         diagnostics["denoise_strengths"] = strengths
         if detail_preset:
             pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
             diagnostics["denoise_detail_preset"] = PRESET_ID
             detail += "，细节增强"
+    base_detail = detail
+    base_diagnostics = diagnostics.copy()
     if brand_lut:
         if keep_brand_base:
             np.save(folder / "brand-base.npy", np.ascontiguousarray(pixels), allow_pickle=False)
@@ -437,6 +473,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         proxy = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
         Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
     manifest = dict(inputs=initial, source=str(raw), look=look, mode=mode, detail=detail,
+                    base_signature=signature, base_detail=base_detail, base_diagnostics=base_diagnostics,
                     width=width, height=height, **diagnostics)
     verify_result_inputs(manifest)
     (folder / "result.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
@@ -450,30 +487,28 @@ def output_sidecar(raw, record, width, height):
     payload = export_xmp_geometry(read_export_xmp(raw), source=raw, size=(width, height))
     sony_ns = "https://superbirdtools.local/xmp/superpicky/1.0/"
     crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
+    fields = {"sony_look_input": record["mode"]}
     if record.get("denoise_detail_preset") == PRESET_ID:
         from image_denoise.preview import source_provenance
-        fields = source_provenance(raw)
+        fields.update(source_provenance(raw))
         fields.update(denoise_detail_preset=PRESET_ID,
-                      denoise_luma_strength=str(record["denoise_strengths"][0]),
-                      denoise_chroma_strength=str(record["denoise_strengths"][1]),
                       denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
     elif record["look"] == AS_SHOT:
-        fields = {"sony_look_input": record["mode"], "sony_look_base": "as-shot-embedded-jpeg"}
+        fields["sony_look_base"] = "as-shot-embedded-jpeg"
         if record.get("as_shot_hif"):
             fields.update(sony_look_base="as-shot-hif", sony_look_base_file=Path(record["as_shot_hif"]).name)
-    elif record["look"] == NO_LOOK:
-        fields = {"sony_look_input": record["mode"]}
-        if record["mode"] == "denoise":
-            luma, chroma = record["denoise_strengths"]
-            fields.update(denoise_luma_strength=str(luma), denoise_chroma_strength=str(chroma))
-    else:
-        fields = {"sony_creative_look": LOOK_LABELS[record["look"]], "sony_look_input": record["mode"]}
+    elif record["look"] != NO_LOOK:
+        fields["sony_creative_look"] = LOOK_LABELS[record["look"]]
+    if record["mode"] == "denoise":
+        luma, chroma = record["denoise_strengths"]
+        fields.update(denoise_luma_strength=str(luma), denoise_chroma_strength=str(chroma))
     if record.get("brand_lut"):
         fields["brand_lut"] = record["brand_lut"]
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
         if record.get("brand_lut_name"):
             fields["brand_lut_name"] = record["brand_lut_name"]
     replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "sony_look_base", "sony_look_base_file",
+                "denoise_luma_strength", "denoise_chroma_strength", "denoise_detail_preset", "denoise_detail_recipe",
                 "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
@@ -536,6 +571,7 @@ def main(argv=None):
     parser.add_argument("--brand-lut", metavar="ID", help="在显影后的 sRGB 图像上应用内置或本地 LUT 的 ID")
     parser.add_argument("--brand-strength", type=int, metavar="0..100", help="品牌风格 LUT 百分比，显影默认 100，导出默认使用已存强度")
     parser.add_argument("--keep-brand-base", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--reuse-base", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
     parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
@@ -563,7 +599,7 @@ def main(argv=None):
                    luma_strength=args.luma_strength, chroma_strength=args.chroma_strength,
                    detail_preset=args.detail_preset, brand_lut=args.brand_lut or "",
                    brand_strength=100 if args.brand_strength is None else args.brand_strength,
-                   keep_brand_base=args.keep_brand_base)
+                   keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

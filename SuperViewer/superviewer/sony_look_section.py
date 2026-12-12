@@ -59,6 +59,7 @@ class LookResult:
     image: QImage
     detail: str
     brand_strength: int
+    base_only: bool = False
 
 
 class LookSelection(NamedTuple):
@@ -98,6 +99,7 @@ class SonyLookSection(CollapsibleSection):
         self._revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
         self._job = self._working_dir = self._job_key = None
+        self._working_base = None
         self._import_job = None
         self.brand_labels = dict(BRAND_LUTS)
         self._job_strength = 100
@@ -193,7 +195,8 @@ class SonyLookSection(CollapsibleSection):
 
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
-        self.brand.currentIndexChanged.connect(self._settings_changed)
+        self.brand.currentIndexChanged.connect(self._brand_changed)
+        self.brand.activated.connect(self._look_activated)
         self.import_button.clicked.connect(self._choose_lut)
         self.brand_strength.changed.connect(self._strength_changed)
         self.luma.valueChanged.connect(self._settings_changed)
@@ -257,6 +260,12 @@ class SonyLookSection(CollapsibleSection):
         self._controls()
         self._import_job.start()
 
+    def _brand_changed(self):
+        if self._import_job:
+            # 导入期间即使切到别的风格再切回，仍以用户最后的选择为准。
+            self._import_origin = None
+        self._settings_changed()
+
     def _import_finished(self):
         job, self._import_job = self._import_job, None
         current = (self._revision, self.brand.currentData()) == self._import_origin
@@ -267,9 +276,12 @@ class SonyLookSection(CollapsibleSection):
             else:
                 key, labels = job.value
                 self._add_local_luts(labels)
-                if current and not self._suspended:
+                if current and key in labels and not self._suspended:
                     self._message(f"已导入 {labels[key]}")
-                    self.brand.setCurrentIndex(self.brand.findData(key))
+                    if key == self.brand.currentData():
+                        self._look_activated()
+                    else:
+                        self.brand.setCurrentIndex(self.brand.findData(key))
         job.deleteLater()
         self._controls()
 
@@ -369,8 +381,9 @@ class SonyLookSection(CollapsibleSection):
 
     def _look_activated(self):
         # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
+        result = self._results.get(self._selection())
         if (self.preview_check.isChecked() and not self._want_preview and not self._want_export
-                and self._selection() not in self._results):
+                and (not result or (result.base_only and self.brand_strength.value() > 0))):
             self._want_preview = True
             self._schedule()
 
@@ -428,9 +441,8 @@ class SonyLookSection(CollapsibleSection):
             self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
             self.external_field.clear()
             self.mode.setCurrentIndex(self.mode.findData("external" if photo and photo.suffix.lower() != ".arw" else "raw"))
-        if self._restoring:
-            with QSignalBlocker(self.preview_check):
-                self.preview_check.setChecked(self._restoring.preview)
+        with QSignalBlocker(self.preview_check):
+            self.preview_check.setChecked(self._restoring.preview if self._restoring else True)
         self._adobe.setEnabled(False)
         self._needs_catalogue = photo is not None
         self.setVisible(photo is not None)
@@ -440,7 +452,7 @@ class SonyLookSection(CollapsibleSection):
 
     def _clear_results(self):
         for result in self._results.values():
-            if result.workspace is not self._working_dir:
+            if result.workspace not in (self._working_dir, self._working_base):
                 result.workspace.cleanup()
         self._results.clear()
         if self._stage_dir and self._stage_dir is not self._working_stage:
@@ -494,10 +506,12 @@ class SonyLookSection(CollapsibleSection):
         result = self._results.get(key)
         if result and not result_is_current(Path(result.workspace.name)):
             del self._results[key]
-            if result.workspace is not self._working_dir:
+            if result.workspace not in (self._working_dir, self._working_base):
                 result.workspace.cleanup()
-            if key.look == AS_SHOT:
-                self._want_preview = self.preview_check.isChecked()
+            self._want_preview = self.preview_check.isChecked()
+            result = None
+        if result and result.base_only and strength:
+            # 0% 首次预览只有底图，首次调高后再缓存完整 LUT，后续拖动只混合。
             result = None
         if result:
             self._results.move_to_end(key)
@@ -538,6 +552,11 @@ class SonyLookSection(CollapsibleSection):
                 self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
             self._job_key, self._job_strength = key, strength
             self._working_stage = self._stage_dir
+            # 跨品牌优先复用最近的同一份底图，工作进程还会核对文件版本和显影参数。
+            for previous in reversed(self._results):
+                if previous._replace(brand_lut=key.brand_lut) == key:
+                    self._working_base = self._results[previous].workspace
+                    break
             if key.look == AS_SHOT:
                 message = "正在读取拍摄时的机内成片…"
             elif key.look == NO_LOOK:
@@ -546,6 +565,7 @@ class SonyLookSection(CollapsibleSection):
                 message = f"正在显影 {self.look.currentText().split()[0]}…"
             self._start("render", partial(render_look, key.raw, key.look, key.mode, key.external,
                                           strengths=key.strengths, detail_preset=key.detail_preset, brand_lut=key.brand_lut,
+                                          reuse_base=Path(self._working_base.name) if self._working_base else None,
                                           brand_strength=strength, stage_cache=Path(self._stage_dir.name)),
                         message)
 
@@ -611,6 +631,7 @@ class SonyLookSection(CollapsibleSection):
     def _finished(self):
         job, action, key = self._job, self._action, self._job_key
         workspace, stage = self._working_dir, self._working_stage
+        base, self._working_base = self._working_base, None
         self._job = self._working_dir = self._working_stage = self._job_key = None
         self._action = ""
         current = not self._closing and self._revision == self._job_revision
@@ -619,7 +640,8 @@ class SonyLookSection(CollapsibleSection):
         if (current and preview_job and not (job.error or job.stop_event.is_set())
                 and (action == "render" or key in self._results)):
             image, detail = job.value
-            self._results[key] = LookResult(workspace, image, detail, self._job_strength)
+            base_only = action == "render" and self._job_strength == 0
+            self._results[key] = LookResult(workspace, image, detail, self._job_strength, base_only)
             self._results.move_to_end(key)
             # 两份完整成片供来回对照。超大画幅只留当前帧，限制常驻显示缓冲区。
             while len(self._results) > 1 and (len(self._results) > 2 or
@@ -634,6 +656,11 @@ class SonyLookSection(CollapsibleSection):
                 self._message(f"{title}已就绪", detail)
         elif selected and (job.error or job.stop_event.is_set() and action != "export"):
             if job.error and not isinstance(job.error, ImageProcessingCancelled):
+                if action == "blend":
+                    self._results.pop(key, None)
+                if preview_job and self._want_preview:
+                    # 失败时撤下上一款 LUT，保留当前选择，修复色表后可原位重试。
+                    self.original_requested.emit(str(self.photo))
                 self._want_export = self._want_preview = False
                 self._message(str(job.error))
             else:
@@ -646,6 +673,8 @@ class SonyLookSection(CollapsibleSection):
         job.error = None
         if not any(item.workspace is workspace for item in self._results.values()):
             workspace.cleanup()
+        if base and not any(item.workspace is base for item in self._results.values()):
+            base.cleanup()
         if stage and stage is not self._stage_dir:
             stage.cleanup()
         job.deleteLater()

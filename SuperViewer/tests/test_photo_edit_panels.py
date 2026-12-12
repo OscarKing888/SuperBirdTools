@@ -519,9 +519,16 @@ def test_lut_import_stays_attached_to_requested_duplicate(panels, monkeypatch):
     second.move_up.trigger()
     reference = dict(path="lut/test.cube", sha256="a" * 64)
     pending["apply"](controller.session(), reference)
+    controller._changed(controller.session())  # 与实际后台操作完成时相同，通知表单同步。
     by_id = {step.id: step for step in controller.session().state.current.recipe.steps}
     assert by_id[second.step_id].params["asset"] == reference
     assert by_id[first.step_id].params["asset"] is None
+    combo = second.form.findChild(QComboBox)
+    assert combo.currentData() == "" and second.form.values["asset"] == reference
+    combo.activated.emit(combo.currentIndex())
+    assert second.form.values["asset"] is None
+    colors.undo_button.click()
+    assert second.form.values["asset"] == reference
     # A late import after removal must not attach to the other LUT group.
     second.remove.trigger()
     signature = controller.session().state.current.recipe.signature()

@@ -55,6 +55,47 @@ def test_cached_endpoints_export_and_standalone_cli_match(tmp_path, monkeypatch)
     assert not (single / "result.json").exists()
 
 
+def test_switching_brands_reuses_only_a_matching_unstyled_base(tmp_path, monkeypatch):
+    from app_common.photo_edit.brand_luts import apply_brand_lut
+
+    raw = tmp_path / "原片.ARW"
+    raw.touch()
+    base = np.random.default_rng(18).integers(0, 65536, (9, 23, 3), dtype=np.uint16)
+    calls = []
+
+    def develop(raw, look, *args, **kwargs):
+        calls.append(look)
+        return base.copy()
+
+    monkeypatch.setattr(worker, "catalogue", lambda _: {})
+    monkeypatch.setattr(worker, "native_pixels", develop)
+
+    def render(name, previous=None, *, look="Standard", brand="bird_n", strength=100):
+        folder = tmp_path / name
+        folder.mkdir()
+        worker.render(raw, look, "raw", folder, write_proxy=False, brand_lut=brand,
+                      brand_strength=strength, keep_brand_base=strength == 100,
+                      reuse_base=previous)
+        return folder
+
+    first = render("首次")
+    second = render("换风格", first, brand="land_f")
+    np.testing.assert_array_equal(np.load(second / "pixels.npy"), apply_brand_lut(base, "land_f"))
+    np.testing.assert_array_equal(np.load(second / "brand-base.npy"), base)
+    info = json.loads((second / "result.json").read_text(encoding="utf-8"))
+    assert info["detail"] == worker.BRAND_LUTS["land_f"]
+    zero = render("零强度", second, strength=0)
+    partial = render("中间强度", zero, strength=35)
+    assert calls == ["Standard"]
+    render("已混合的成片不能做底图", partial)
+    render("另一外观", first, look="FL")
+    raw.write_bytes(b"changed")
+    current = render("文件被替换", first)
+    (current / "brand-base.npy").write_bytes(b"broken")
+    render("缓存损坏", current)
+    assert calls == ["Standard", "Standard", "FL", "Standard", "Standard"]
+
+
 def test_zero_skips_lut_and_old_masters_default_to_full_strength(tmp_path, monkeypatch):
     raw = tmp_path / "原片.ARW"
     raw.touch()

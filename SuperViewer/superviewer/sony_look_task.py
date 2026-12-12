@@ -112,7 +112,7 @@ def read_choices(photo, raw_hint, folder, cancelled):
 
 
 def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None,
-                detail_preset=False, brand_lut="", brand_strength=100):
+                detail_preset=False, brand_lut="", brand_strength=100, reuse_base=None):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
@@ -120,8 +120,15 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
         args.extend(["--luma-strength", strengths[0], "--chroma-strength", strengths[1]])
     if detail_preset:
         args.append("--detail-preset")
+    if reuse_base is not None:
+        args.extend(["--reuse-base", reuse_base])
     if brand_lut:
-        args.extend(["--brand-lut", brand_lut, "--keep-brand-base"])
+        args.extend(["--brand-lut", brand_lut])
+        # 第一次选择风格时强度可能已是 0%，此时只需底图。随后调高时再生成完整端点。
+        if brand_strength:
+            args.append("--keep-brand-base")
+        else:
+            args.extend(["--brand-strength", "0"])
     if mode == "external":
         args.extend(["--external", external])
     _run("render", folder, args, cancelled)
@@ -151,6 +158,8 @@ def result_is_current(folder):
     from .sony_look_worker import verify_result_inputs
     try:
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or not isinstance(record.get("inputs"), dict):
+            return False
         verify_result_inputs(record)
         return (folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
     except (KeyError, OSError, ValueError):
