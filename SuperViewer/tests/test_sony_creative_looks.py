@@ -110,6 +110,13 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert doc.find(".//{*}brand_lut").text == "bird_c" and b'"old"' not in data
     assert doc.find(".//{*}brand_lut_strength").text == "100"
     assert json.loads(doc.find(".//{*}denoise_detail_recipe").text) == worker.detail_recipe().to_dict()
+    assert doc.find(".//{*}denoise_sharpen_amount").text == "90"
+    adaptive = dict(record, denoise_detail_preset=worker.ADAPTIVE_ID, denoise_sharpen_amount=0)
+    doc = ET.fromstring(worker.output_sidecar(source, adaptive, 200, 100))
+    assert doc.findtext(".//{*}denoise_sharpen_amount") == "0"
+    assert json.loads(doc.findtext(".//{*}denoise_detail_recipe")) == {
+        "preset": worker.ADAPTIVE_ID, "luma": 60, "chroma": 98, "sharpenAmount": 0,
+    }
     del record["denoise_detail_preset"]
     doc = ET.fromstring(worker.output_sidecar(source, record, 200, 100))
     assert doc.find(".//{*}denoise_chroma_strength").text == "98"
@@ -355,7 +362,28 @@ def test_no_look_reuses_full_prediction_across_channel_strengths(tmp_path, monke
                   chroma_strength=98, write_proxy=False, reuse_base=tmp_path)
     np.testing.assert_array_equal(np.load(styled / "pixels.npy"),
                                   np.rint(blend_prediction(src, pred.copy(), 45, 98) * 65535))
+    # 锐化为 0 仍然走自适应暗部降噪。切换锐化要换母片，不需要重新显影或推理。
+    previous = styled
+    for index, amount in enumerate((40, 0, 40)):
+        folder = tmp_path / f"自适应-{index}"
+        folder.mkdir()
+        worker.render(raw, worker.NO_LOOK, "denoise", folder, stage_cache=cache, write_proxy=False,
+                      detail_preset=True, sharpen=amount, reuse_base=previous)
+        np.testing.assert_array_equal(np.load(folder / "pixels.npy"), worker.adaptive_pixels(src, pred, amount))
+        record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        assert record["denoise_detail_preset"] == worker.ADAPTIVE_ID
+        assert record["denoise_sharpen_amount"] == amount
+        previous = folder
     assert calls == ["raw", "model"]
+
+
+@pytest.mark.parametrize("preset,amount", [(False, 0), (True, -1), (True, 101), (True, 2.5)])
+def test_invalid_sharpen_does_not_publish_old_master(tmp_path, preset, amount):
+    (tmp_path / "result.json").write_text("{}")
+    with pytest.raises(ValueError, match="锐化"):
+        worker.render(tmp_path / "raw.ARW", worker.NO_LOOK, "denoise", tmp_path,
+                      detail_preset=preset, sharpen=amount)
+    assert not (tmp_path / "result.json").exists()
 
 
 def test_invalid_preset_settings_cannot_publish_stale_master(tmp_path):

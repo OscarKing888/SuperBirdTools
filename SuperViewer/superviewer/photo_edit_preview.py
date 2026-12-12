@@ -85,6 +85,7 @@ class PhotoEditPreviewBridge(QObject):
     def _show_sony_look(self, source, label, image, brand_strength=100):
         from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL
         from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL
+        from image_denoise.adaptive_detail import ADAPTIVE_ID
         from image_denoise.detail_preset import PRESET_ID
         preview = self.ab.active_panel()
         if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
@@ -95,7 +96,8 @@ class PhotoEditPreviewBridge(QObject):
         if label in self.sony_section.brand_labels:
             description = f"{self.sony_section.brand_labels[label]} · {brand_strength}%"
         else:
-            description = {AS_SHOT: AS_SHOT_LABEL, NO_LOOK: "内置降噪", PRESET_ID: "内置降噪 · 细节增强",
+            description = {AS_SHOT: AS_SHOT_LABEL, NO_LOOK: "内置降噪", PRESET_ID: "内置降噪 · 经典细节增强",
+                           ADAPTIVE_ID: "内置降噪 · 自适应细节增强",
                            RAW_BASE_LABEL: RAW_BASE_LABEL}.get(label, f"索尼外观 {label}")
         self._sony_looks[preview] = (source_key(source), description, image)
         if preview.preview_source_mode() == "edited" and not preview.edit_before():

@@ -22,6 +22,7 @@ from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
 from app_common.photo_edit.local_luts import local_lut_labels
+from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.detail_preset import PRESET_ID
 from .sony_look_strength import result_rows
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL
@@ -112,7 +113,7 @@ def read_choices(photo, raw_hint, folder, cancelled):
 
 
 def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None,
-                detail_preset=False, brand_lut="", brand_strength=100, reuse_base=None):
+                detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
@@ -120,6 +121,8 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
         args.extend(["--luma-strength", strengths[0], "--chroma-strength", strengths[1]])
     if detail_preset:
         args.append("--detail-preset")
+    if sharpen is not None:
+        args.extend(["--sharpen", sharpen])
     if reuse_base is not None:
         args.extend(["--reuse-base", reuse_base])
     if brand_lut:
@@ -177,6 +180,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
         suffix = "denoised"
     elif label == PRESET_ID:
         suffix = "denoised_detail"
+    elif label == ADAPTIVE_ID:
+        suffix = "denoised_adaptive"
     if brand_lut:
         name = brand_lut
         if brand_lut.startswith("local-"):

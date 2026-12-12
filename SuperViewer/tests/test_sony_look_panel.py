@@ -33,11 +33,13 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
                     adobe="Adobe AI 降噪缓存", as_shot=as_shot, local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
-               detail_preset=False, brand_lut="", brand_strength=100, reuse_base=None):
+               detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None):
         calls.append(("render", raw, look, mode, external, strengths, detail_preset, brand_lut))
         paths = [raw, external] if external is not None else [raw]
         assert stage_cache.is_dir()
         red = 191 if detail_preset else 148 if look == "FL" else 85
+        if sharpen is not None:
+            red = 151 + sharpen
         pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
         if brand_lut and brand_strength:
             np.save(folder / "brand-base.npy", pixels)
@@ -150,6 +152,17 @@ def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_pa
     edit_field = combo.style().subControlRect(
         QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, combo)
     assert edit_field.width() >= combo.fontMetrics().horizontalAdvance(combo.currentText())
+    section.detail_check.click()
+    section.preview_check.setChecked(False)
+    for style in (ui.PRESET_ID, ui.ADAPTIVE_ID):
+        selector = section.detail_style
+        selector.setCurrentIndex(selector.findData(style))
+        QApplication.processEvents()
+        selector.initStyleOption(option)
+        field = selector.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, selector)
+        assert field.width() >= selector.fontMetrics().horizontalAdvance(selector.currentText())
+        assert selector.geometry().right() < section.body.width()
 
 
 def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path, monkeypatch):
@@ -535,13 +548,17 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     assert section.look.findData(ui.NO_LOOK) == -1
 
 
-def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, tmp_path, monkeypatch):
+@pytest.mark.parametrize("style", [ui.PRESET_ID, ui.ADAPTIVE_ID])
+def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, tmp_path, monkeypatch, style):
     section, _, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
     section.preview_check.setChecked(False)
     assert not section.detail_check.isChecked()
     section.detail_check.setFocus()
     QTest.keyClick(section.detail_check, Qt.Key.Key_Space)
+    assert section.detail_style.currentData() == ui.ADAPTIVE_ID
+    section.detail_style.setCurrentIndex(section.detail_style.findData(style))
+    assert section.sharpen.isVisible() == (style == ui.ADAPTIVE_ID)
     assert section._selection().strengths == (60, 98)
     assert section.mode.currentData() == "denoise" and section.look.currentData() == ui.NO_LOOK
     assert section.preview_check.isChecked()
@@ -559,10 +576,38 @@ def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, 
     assert red() == 191 and len([c for c in calls if c[0] == "render"]) == 2
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1][1] == ui.PRESET_ID
+    assert calls[-1][1] == style
     section.chroma.setValue(80)
     assert not section.detail_check.isChecked() and section._selection().strengths == (60, 80)
     assert QApplication.activeModalWidget() is None
+
+
+def test_adaptive_strength_switches_pixels_restores_and_exports_current_master(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    section.detail_check.click()
+    assert section._selection().sharpen == 40
+    QTest.keyClick(section.sharpen.slider, Qt.Key.Key_Right)
+    assert section._selection().sharpen == 41
+    selection = section._selection()
+    section.set_expanded(False)
+    section.set_expanded(True)
+    assert section._selection() == selection
+    for value in (0, 52, 0):
+        section.sharpen.spin.setValue(value)
+        _wait_until(lambda: section._selection() in section._results and section._job is None)
+        assert window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 151 + value
+    section.set_target(photo, "B")
+    _wait_until(lambda: section.raw is not None)
+    assert not section.detail_check.isChecked() and section.sharpen.value() == 40
+    section.set_target(photo, "")
+    _wait_until(lambda: section.raw is not None)
+    assert section._selection().sharpen == 0
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1][1] == ui.ADAPTIVE_ID
+    section.detail_style.setCurrentIndex(section.detail_style.findData(ui.PRESET_ID))
+    assert section._selection().sharpen is None and not section.sharpen.isVisible()
+    _wait_until(lambda: "经典细节增强" in window.preview_panel._preview_note)
 
 
 def test_export_while_switching_detail_does_not_use_previous_master(window, tmp_path, monkeypatch):

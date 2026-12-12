@@ -47,7 +47,7 @@ def photo(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("format,suffix", [("tiff", ".tif"), ("jpeg", ".jpg")])
+@pytest.mark.parametrize("format,suffix", [("tiff", ".tif"), ("jpeg", ".jpg"), ("png", ".png")])
 def test_real_chinese_metadata_orientation_and_source_unchanged(photo, format, suffix):
     originals = {p: p.read_bytes() for p in (photo, photo.with_suffix(".XMP"))}
     target = photo.parent / ("降噪成片" + suffix)
@@ -75,6 +75,27 @@ def test_real_chinese_metadata_orientation_and_source_unchanged(photo, format, s
             assert tiff.asarray().dtype == np.uint16
             assert len(tiff.pages) == 1
             assert tiff.asarray().shape == (64, 48, 3)
+
+
+def test_denoise_sidecar_keeps_original_edits_on_source_only(photo):
+    sidecar = photo.with_suffix(".XMP")
+    original = sidecar.read_text(encoding="utf-8").replace(
+        's:bird_species_cn="白鹭"',
+        's:bird_species_cn="白鹭" s:denoise_detail_preset="previous" s:denoise_chroma_strength="15" '
+        's:photo_edit_state="原始配方" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Sharpness="40"'
+    ).replace('<dc:title>', '<crs:FilterList>原始降噪</crs:FilterList><dc:title>').replace(
+        'c:value="不丢失"', 'c:value="不丢失" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Sharpness="66"')
+    sidecar.write_text(original, encoding="utf-8")
+    target = photo.with_name("纯降噪.xmp")
+    export._prepare_sidecar(photo, target, 48, 64, strengths=(60, 98))
+    doc = ET.parse(target)
+    assert doc.findtext(".//{*}denoise_luma_strength") == "60"
+    assert doc.findtext(".//{*}denoise_chroma_strength") == "98"
+    text = target.read_text(encoding="utf-8")
+    assert "白鹭" in text and "侧车中的中文新标题" in text
+    assert 'Sharpness="66"' in text and 'Sharpness="40"' not in text
+    assert all(key not in text for key in ("FilterList", "photo_edit_state", "denoise_detail_preset"))
+    assert sidecar.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.parametrize("extension", ["tif", "png"])

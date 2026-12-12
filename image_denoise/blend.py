@@ -30,7 +30,10 @@ def blend_prediction(source, prediction, luma_strength, chroma_strength, *, canc
         result[:] = original + chroma * delta
         result += ((luma - chroma) * delta_y)[..., None]
         # 极饱和彩色像素的独立混合值可能越界。只压缩这些像素的色差，保持目标亮度和色相。
-        low, high = result.min(axis=2), result.max(axis=2)
+        # 三通道逐元素比较，避免每个像素都走通用轴归约。
+        red, green, blue = result[..., 0], result[..., 1], result[..., 2]
+        low = np.minimum(np.minimum(red, green), blue)
+        high = np.maximum(np.maximum(red, green), blue)
         outside = (low < 0) | (high > 1)
         if outside.any():
             rgb = result[outside]

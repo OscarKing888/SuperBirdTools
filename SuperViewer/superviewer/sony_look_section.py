@@ -22,6 +22,7 @@ from app_common.photo_edit.brand_luts import BRAND_LUTS
 from app_common.photo_edit.qt_controls import ScalarEditor
 from app_common.image_processing_types import ImageProcessingCancelled
 from app_common.superviewer_user_options import get_runtime_user_options
+from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields
 from .photo_edit_controller import EditWorker
@@ -70,6 +71,7 @@ class LookSelection(NamedTuple):
     strengths: tuple[int, int] | None
     detail_preset: bool
     brand_lut: str
+    sharpen: int | None
 
 
 @dataclass
@@ -86,6 +88,8 @@ class ViewportChoice:
     pending_preview: bool
     brand_lut: str
     brand_strength: int
+    detail_style: str
+    sharpen: int
 
 
 class SonyLookSection(CollapsibleSection):
@@ -117,8 +121,10 @@ class SonyLookSection(CollapsibleSection):
         self._timer.timeout.connect(self._drive)
 
         body = QVBoxLayout(self.body)
-        body.setContentsMargins(6, 4, 6, 6)
+        # 外层折叠分组已有左右留白，窄栏为大字体和双控件行留出完整宽度。
+        body.setContentsMargins(0, 4, 0, 6)
         form = QFormLayout()
+        form.setHorizontalSpacing(4)
         form.setRowWrapPolicy(getattr(QFormLayout, "RowWrapPolicy", QFormLayout).WrapLongRows)
         form.setFieldGrowthPolicy(getattr(QFormLayout, "FieldGrowthPolicy", QFormLayout).AllNonFixedFieldsGrow)
         body.addLayout(form)
@@ -145,6 +151,17 @@ class SonyLookSection(CollapsibleSection):
         self.detail_check = QCheckBox("细节增强预设", self.body)
         self.detail_check.setAccessibleName("细节增强预设")
         self.detail_check.setToolTip("使用亮度 60%、彩噪 98% 的内置降噪并增强细节。取消勾选可对比同强度纯降噪。")
+        self.detail_style = QComboBox(self.body)
+        self.detail_style.setAccessibleName("细节增强方式")
+        self.detail_style.addItem("自适应 · 保持明暗", ADAPTIVE_ID)
+        self.detail_style.addItem("经典 · 锐化 90", PRESET_ID)
+        self.detail_style.setMinimumWidth(0)
+        self.detail_style.setToolTip("自适应仅在纹理和轮廓处锐化，额外抑制暗部平坦区噪声。经典沿用旧版明暗、对比度和锐化配方。")
+        self.sharpen = ScalarEditor(0, 100, parent=self.body)
+        self.sharpen.slider.setAccessibleName("自适应锐化滑块")
+        self.sharpen.spin.setAccessibleName("自适应锐化数值")
+        self.sharpen.set_value(DEFAULT_SHARPEN)
+        self.sharpen.setToolTip("锐化 0 只关闭锐化，仍会抑制暗部平坦区的噪声。取消勾选细节增强预设可查看纯降噪。")
         self.preview_check = QCheckBox("预览外观", self.body)
         self.preview_check.setChecked(True)
         self.preview_check.setToolTip("取消勾选可查看原片。导出使用当前选择的处理参数。")
@@ -169,13 +186,15 @@ class SonyLookSection(CollapsibleSection):
             field.setMinimumWidth(0)
             form.addRow(title, field)
             if field is self.chroma:
-                form.addRow(self.detail_check)
+                form.addRow(self.detail_check, self.detail_style)
+                form.addRow("自适应锐化", self.sharpen)
             if field is self.brand_strength:
                 comparison = QHBoxLayout()
+                comparison.setSpacing(4)
                 comparison.addWidget(self.preview_check)
                 comparison.addWidget(self.import_button)
                 comparison.addStretch()
-                form.addRow("", comparison)
+                form.addRow(comparison)
         self._form = form
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
         self._adobe.setEnabled(False)
@@ -202,6 +221,8 @@ class SonyLookSection(CollapsibleSection):
         self.luma.valueChanged.connect(self._settings_changed)
         self.chroma.valueChanged.connect(self._settings_changed)
         self.detail_check.toggled.connect(self._detail_toggled)
+        self.detail_style.currentIndexChanged.connect(self._settings_changed)
+        self.sharpen.changed.connect(self._settings_changed)
         self.look.activated.connect(self._look_activated)
         self.external_field.textChanged.connect(self._settings_changed)
         self.raw_field.textEdited.connect(self._raw_edited)
@@ -227,7 +248,9 @@ class SonyLookSection(CollapsibleSection):
                 return None
             external = input_path(self.external_field.text(), self.photo)
         strengths = (self.luma.value(), self.chroma.value()) if mode == "denoise" else None
-        return LookSelection(self.raw, look, mode, external, strengths, self.detail_check.isChecked(), self.brand.currentData())
+        preset = self.detail_check.isChecked()
+        sharpen = int(self.sharpen.value()) if preset and self.detail_style.currentData() == ADAPTIVE_ID else None
+        return LookSelection(self.raw, look, mode, external, strengths, preset, self.brand.currentData(), sharpen)
 
     def _add_local_luts(self, labels):
         if not labels:
@@ -331,6 +354,9 @@ class SonyLookSection(CollapsibleSection):
         for field in (self.luma, self.chroma):
             self._row_visible(field, show_options and self.mode.currentData() == "denoise")
         self.detail_check.setVisible(show_options)
+        self.detail_style.setVisible(show_options and self.detail_check.isChecked())
+        self._row_visible(self.sharpen, show_options and self.detail_check.isChecked()
+                          and self.detail_style.currentData() == ADAPTIVE_ID)
         self.import_button.setVisible(show_options)
         only = self.mode.currentData() == "denoise" and self.look.currentData() == NO_LOOK and not self.brand.currentData()
         self.preview_check.setText("预览降噪" if only else "预览外观")
@@ -339,6 +365,7 @@ class SonyLookSection(CollapsibleSection):
         available = not (self._closing or self._suspended)
         exporting = self._want_export or self._action == "export"
         for field in (self.mode, self.look, self.brand, self.luma, self.chroma, self.detail_check,
+                      self.detail_style, self.sharpen,
                       self.external_field, self.format, self.directory):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
@@ -410,7 +437,8 @@ class SonyLookSection(CollapsibleSection):
                 self.photo, self.raw_field.text(), self.external_field.text(),
                 self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked(),
                 (self.luma.value(), self.chroma.value()), self._last_camera_look, self.detail_check.isChecked(),
-                self._want_preview, self.brand.currentData(), int(self.brand_strength.value()))
+                self._want_preview, self.brand.currentData(), int(self.brand_strength.value()),
+                self.detail_style.currentData(), int(self.sharpen.value()))
         saved = self._viewport_settings.get(viewport)
         self._restoring = saved if saved and saved.photo == photo else None
         self._timer.stop()
@@ -433,6 +461,10 @@ class SonyLookSection(CollapsibleSection):
             self.luma.setValue(strengths[0])
             self.chroma.setValue(strengths[1])
             self.detail_check.setChecked(bool(self._restoring and self._restoring.detail_preset))
+        with QSignalBlocker(self.detail_style):
+            style = self._restoring.detail_style if self._restoring else ADAPTIVE_ID
+            self.detail_style.setCurrentIndex(self.detail_style.findData(style))
+        self.sharpen.set_value(self._restoring.sharpen if self._restoring else DEFAULT_SHARPEN)
         with QSignalBlocker(self.brand):
             self.brand.setCurrentIndex(self.brand.findData(self._restoring.brand_lut if self._restoring else ""))
         self.brand_strength.set_value(self._restoring.brand_strength if self._restoring else 100)
@@ -529,8 +561,12 @@ class SonyLookSection(CollapsibleSection):
             elif key.look == NO_LOOK and key.mode != "denoise":
                 label = title = RAW_BASE_LABEL
             elif key.look == NO_LOOK:
-                label = PRESET_ID if key.detail_preset else NO_LOOK
-                title = "内置降噪 · 细节增强" if key.detail_preset else "内置降噪"
+                if key.sharpen is not None:
+                    label, title = ADAPTIVE_ID, f"内置降噪 · 自适应锐化 {key.sharpen}"
+                elif key.detail_preset:
+                    label, title = PRESET_ID, "内置降噪 · 经典细节增强"
+                else:
+                    label, title = NO_LOOK, "内置降噪"
             else:
                 label = self.look.currentText().split()[0]
                 title = f"外观 {label}"
@@ -564,7 +600,8 @@ class SonyLookSection(CollapsibleSection):
             else:
                 message = f"正在显影 {self.look.currentText().split()[0]}…"
             self._start("render", partial(render_look, key.raw, key.look, key.mode, key.external,
-                                          strengths=key.strengths, detail_preset=key.detail_preset, brand_lut=key.brand_lut,
+                                          strengths=key.strengths, detail_preset=key.detail_preset, sharpen=key.sharpen,
+                                          brand_lut=key.brand_lut,
                                           reuse_base=Path(self._working_base.name) if self._working_base else None,
                                           brand_strength=strength, stage_cache=Path(self._stage_dir.name)),
                         message)

@@ -14,6 +14,7 @@ import numpy as np
 
 from app_common.photo_edit.brand_luts import BRAND_LUTS, apply_brand_lut
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, import_local_lut, local_lut_labels
+from image_denoise.adaptive_detail import ADAPTIVE_ID, adaptive_pixels
 from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.types import DenoiseOptions
@@ -136,7 +137,7 @@ def _mix_linear_strengths(linear, full, strengths):
     return linear
 
 
-def _standard_raw_pixels(raw, strengths, stage_cache, inputs):
+def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, cancelled=None):
     from app_common.image_pixels import decode_image
 
     # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
@@ -150,8 +151,19 @@ def _standard_raw_pixels(raw, strengths, stage_cache, inputs):
             with DenoiseEngine() as engine:
                 return engine.denoise(source)[0]
         full = _cached_stage(stage_cache, "srgb-nafnet", [inputs, stage_token()], predict)
-        rgb = blend_prediction(source, full, *strengths)
-    return np.rint(np.clip(rgb, 0, 1) * 65535).astype(np.uint16)
+        if sharpen is not None:
+            return adaptive_pixels(source, full, sharpen, cancelled=cancelled)
+        rgb = blend_prediction(source, full, *strengths, cancelled=cancelled)
+    # 不分配整幅浮点临时图，也不就地覆盖原片或共享的推理缓存。
+    from image_denoise.types import check_cancelled
+    pixels = np.empty(rgb.shape, np.uint16)
+    for row in range(0, len(rgb), 128):
+        check_cancelled(cancelled)
+        band = slice(row, row + 128)
+        data = np.clip(rgb[band], 0, 1)
+        data *= 65535
+        np.rint(data, out=pixels[band], casting="unsafe")
+    return pixels
 
 
 def _shadow_mismatch(reference, actual):
@@ -357,7 +369,7 @@ def _reuse_look_base(folder, signature):
 
 
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
-           luma_strength=None, chroma_strength=None, detail_preset=False, brand_lut="",
+           luma_strength=None, chroma_strength=None, detail_preset=False, sharpen=None, brand_lut="",
            brand_strength=100, keep_brand_base=False, reuse_base=None):
     raw = Path(raw).resolve()
     folder = Path(folder)
@@ -374,6 +386,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         brand_label = local_lut_labels().get(brand_lut)
         if brand_label is None:
             raise ValueError(f"未知品牌风格 LUT：{brand_lut}")
+    if sharpen is not None and (not detail_preset or type(sharpen) is not int or not 0 <= sharpen <= 100):
+        raise ValueError("自适应锐化需要启用细节增强预设，数值范围为 0–100")
     if detail_preset:
         if (mode != "denoise" or look != NO_LOOK or luma_strength not in (None, DETAIL_STRENGTHS[0])
                 or chroma_strength not in (None, DETAIL_STRENGTHS[1])):
@@ -401,7 +415,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         profile = stage_token()
     initial = fingerprint(paths)
     # 同一照片选用不同的外观表、降噪强度、外部成片或新版 HIF 时均需重算底图。
-    settings = [str(raw), initial, look, mode, strengths if mode == "denoise" else None, detail_preset, profile]
+    preset_id = (ADAPTIVE_ID if sharpen is not None else PRESET_ID) if detail_preset else None
+    settings = [str(raw), initial, look, mode, strengths if mode == "denoise" else None, preset_id, sharpen, profile]
     signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
     cached = _reuse_look_base(reuse_base, signature)
     diagnostics = {}
@@ -416,7 +431,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     elif look == NO_LOOK:
         if mode == "acr":
             raise ValueError("ACR 降噪需要选择 RAW 内置的机内外观")
-        pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial)
+        pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial,
+                                      sharpen=sharpen, cancelled=partial(cancelled, folder))
     elif mode == "acr":
         info = catalogue(raw)
         from .sony_look_adobe import denoised_mosaic, read_cache
@@ -439,9 +455,13 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
         diagnostics["denoise_strengths"] = strengths
         if detail_preset:
-            pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
-            diagnostics["denoise_detail_preset"] = PRESET_ID
-            detail += "，细节增强"
+            diagnostics["denoise_detail_preset"] = preset_id
+            if sharpen is None:
+                pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
+                detail += "，经典细节增强（锐化 90，调整明暗）"
+            else:
+                diagnostics["denoise_sharpen_amount"] = sharpen
+                detail += f"，暗部平坦区降噪，自适应锐化 {sharpen}"
     base_detail = detail
     base_diagnostics = diagnostics.copy()
     if brand_lut:
@@ -484,15 +504,23 @@ def output_sidecar(raw, record, width, height):
     from app_common.exif_io.export_xmp import (export_xmp_geometry, read_export_xmp,
                                                _descriptions, _photo_indices, _properties)
     from app_common.photo_edit.storage import EDIT_FIELD
+    from image_denoise.export import CAMERA_RAW, RENDER_FIELDS
+    from image_denoise.preview import source_provenance
     payload = export_xmp_geometry(read_export_xmp(raw), source=raw, size=(width, height))
     sony_ns = "https://superbirdtools.local/xmp/superpicky/1.0/"
-    crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     fields = {"sony_look_input": record["mode"]}
-    if record.get("denoise_detail_preset") == PRESET_ID:
-        from image_denoise.preview import source_provenance
+    preset = record.get("denoise_detail_preset")
+    if preset in (ADAPTIVE_ID, PRESET_ID):
         fields.update(source_provenance(raw))
-        fields.update(denoise_detail_preset=PRESET_ID,
-                      denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
+        if preset == ADAPTIVE_ID:
+            amount = record["denoise_sharpen_amount"]
+            luma, chroma = record["denoise_strengths"]
+            recipe = {"preset": preset, "sharpenAmount": amount, "luma": luma, "chroma": chroma}
+        else:
+            recipe = detail_recipe().to_dict()
+            amount = recipe["cameraRaw"]["sharpenAmount"]
+        fields.update(denoise_detail_preset=preset, denoise_sharpen_amount=str(amount),
+                      denoise_detail_recipe=json.dumps(recipe, ensure_ascii=False))
     elif record["look"] == AS_SHOT:
         fields["sony_look_base"] = "as-shot-embedded-jpeg"
         if record.get("as_shot_hif"):
@@ -507,15 +535,13 @@ def output_sidecar(raw, record, width, height):
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
         if record.get("brand_lut_name"):
             fields["brand_lut_name"] = record["brand_lut_name"]
-    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "sony_look_base", "sony_look_base_file",
-                "denoise_luma_strength", "denoise_chroma_strength", "denoise_detail_preset", "denoise_detail_recipe",
-                "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
+    replaced = RENDER_FIELDS | {EDIT_FIELD, *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
         for photo in photos:
             for prop in list(_properties(photo)):
-                if prop.namespaceURI == crs or (prop.namespaceURI == sony_ns and
+                if prop.namespaceURI == CAMERA_RAW or (prop.namespaceURI == sony_ns and
                         prop.localName in replaced):
                     if prop.nodeType == Node.ATTRIBUTE_NODE:
                         photo.removeAttributeNode(prop)
@@ -551,7 +577,7 @@ def export(folder, destination, *, brand_strength=None):
     if (record["look"] == NO_LOOK and record["mode"] == "denoise"
             and not record.get("denoise_detail_preset") and not record.get("brand_lut")):
         from image_denoise.export import _prepare_sidecar
-        prepare = partial(_prepare_sidecar, raw)
+        prepare = partial(_prepare_sidecar, raw, strengths=record["denoise_strengths"])
         metadata_writer = copy_output_metadata
     else:
         def prepare(sidecar, width, height):
@@ -576,6 +602,7 @@ def main(argv=None):
     parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
     parser.add_argument("--detail-preset", action="store_true", help="使用 60% / 98% 内置降噪与细节增强配方")
+    parser.add_argument("--sharpen", type=int, metavar="0..100", help="与 --detail-preset 合用启用自适应锐化，省略沿用经典配方")
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
@@ -597,7 +624,7 @@ def main(argv=None):
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,
                    luma_strength=args.luma_strength, chroma_strength=args.chroma_strength,
-                   detail_preset=args.detail_preset, brand_lut=args.brand_lut or "",
+                   detail_preset=args.detail_preset, sharpen=args.sharpen, brand_lut=args.brand_lut or "",
                    brand_strength=100 if args.brand_strength is None else args.brand_strength,
                    keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base)
     except Exception as exc:
