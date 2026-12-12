@@ -5,7 +5,7 @@ import numpy as np
 
 from birdstamp.image_dejitter.recognition import SubjectSettings
 from birdstamp.image_dejitter.region_consensus import region_offsets
-from .sequence_photo_error import SequencePhotoError, sequence_photo_errors
+from .sequence_photo_error import OVERLAP_STAGE, SequencePhotoError, sequence_photo_errors
 from .video_export_cancelled_error import VideoExportCancelledError
 
 
@@ -103,7 +103,7 @@ def prepare_subject_geometry(regions, tracking, sizes, reference_size, settings,
             low,high = (min,max) if union else (max,min)
             bounds = (low(bounds[0],current[0]),low(bounds[1],current[1]),high(bounds[2],current[2]),high(bounds[3],current[3]))
         if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
-            raise SequencePhotoError(key,'局部稳定后没有共同画幅，请减弱强度、补边或分段。')
+            raise SequencePhotoError(key,'局部稳定后没有共同画幅，请减弱强度、补边或分段。', stage=OVERLAP_STAGE)
     l,t,r,b = bounds
     plans = {key:SubjectFramePlan(tracking[key].observation.status if tracking[key].observation else 'reference',
                                   tuple(map(float,measured[i])),tuple(map(int,shifts[i])),tuple(map(float,target[i])),timeline)

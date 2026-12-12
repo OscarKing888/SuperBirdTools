@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer
 
 from app_common.toggle_button import ToggleToolButton
+from birdstamp.export_stage.sequence_photo_error import BRIDGE_STAGE, MATCH_STAGE, OVERLAP_STAGE
 from birdstamp.export_stage.sequence_preview import sequence_input_key
 from birdstamp.export_stage.sequence_intersection import normalized_intersection_box, normalized_union_box
 from birdstamp.image_dejitter.region_tracking_result import image_file_signature
@@ -74,6 +75,8 @@ class _BirdStampDejitterMixin:
 
     def _init_dejitter_preview(self):
         from birdstamp.export_stage.sequence_tracking_cache import SequenceTrackingCache
+        from .dejitter_repair import RelayRepair
+        self.dejitter_repair = RelayRepair(self)
         self._sequence_worker = None
         # 跨任务的逐照片跟踪结果：加接力或手动修正后，只重算输入变化的照片。
         self._sequence_tracking_cache = SequenceTrackingCache()
@@ -86,7 +89,7 @@ class _BirdStampDejitterMixin:
         self._sequence_epoch = 0
         self._sequence_shutdown = False
         self._sequence_preview = None
-        self._sequence_relay_failure_path = None
+        self._sequence_failure_stage = ''
         self._sequence_cache_key = None
         self._sequence_restore_state = None
         self._sequence_restore_timer = QTimer(self)
@@ -203,6 +206,11 @@ class _BirdStampDejitterMixin:
         self.dejitter_reference_check.hide()
         self.dejitter_reference_status = QLabel('尚未选择参考区')
         self.dejitter_reference_status.setWordWrap(True)
+        self.dejitter_repair_status = QLabel()
+        self.dejitter_repair_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.dejitter_repair_status.setWordWrap(True)
+        self.dejitter_repair_status.hide()
+        form.addWidget(self.dejitter_repair_status)
         form.addWidget(self.dejitter_reference_status)
         buttons = QHBoxLayout()
         # “框选参考区”合并原“编辑参考图”与“框选 / 追加选区”：开启即进入参考区编辑。
@@ -246,10 +254,12 @@ class _BirdStampDejitterMixin:
         delete_row.addWidget(self.dejitter_delete_region_btn)
         delete_row.addWidget(self.dejitter_reference_clear_btn)
         form.addLayout(delete_row)
-        relay_row = QHBoxLayout()
+        self.dejitter_primary_row = QWidget()
+        relay_row = QHBoxLayout(self.dejitter_primary_row)
+        relay_row.setContentsMargins(0, 0, 0, 0)
         self.dejitter_preprocess_btn = QPushButton('分析并预览成片')
         self.dejitter_preprocess_btn.clicked.connect(self._on_reference_preprocess_clicked)
-        self.dejitter_relay_add_btn = QPushButton('从当前照片接力追踪')
+        self.dejitter_relay_add_btn = QPushButton('手动框选接力区')
         self.dejitter_relay_add_btn.setToolTip(
             '某张照片跟踪失败（原选区出画、被遮挡或场景已变）时使用：\n'
             '把当前照片设为接力参考图，在它上面框选新的稳定纹理；之后的照片改为匹配这组接力选区，\n'
@@ -266,14 +276,24 @@ class _BirdStampDejitterMixin:
         self.dejitter_more_actions.setAccessibleName('更多分析与接力操作')
         self.dejitter_more_actions.setToolTip('更多分析与接力操作')
         menu = QMenu(self.dejitter_more_actions)
-        self.dejitter_analyze_action = menu.addAction(self.dejitter_preprocess_btn.text(), self.dejitter_preprocess_btn.click)
-        self.dejitter_relay_action = menu.addAction(self.dejitter_relay_add_btn.text(), self.dejitter_relay_add_btn.click)
+        self.dejitter_analyze_action = menu.addAction('沿用原选区重试', self._retry_original_regions)
+        self.dejitter_dismiss_action = menu.addAction('退出自动修复', self.dejitter_repair.dismiss)
+        self.dejitter_relay_action = menu.addAction('从当前照片接力追踪', self._on_dejitter_relay_add)
         self.dejitter_relay_action.setToolTip(self.dejitter_relay_add_btn.toolTip())
         self.dejitter_relay_remove_action = menu.addAction('移除接力', self._on_dejitter_relay_remove)
         menu.setToolTipsVisible(True)
         self.dejitter_more_actions.setMenu(menu)
         relay_row.addWidget(self.dejitter_more_actions)
-        form.addLayout(relay_row)
+        form.addWidget(self.dejitter_primary_row)
+        repair_row = QHBoxLayout()
+        self.dejitter_manual_relay = QPushButton('手动框选')
+        self.dejitter_manual_relay.clicked.connect(self._on_dejitter_relay_add)
+        self.dejitter_fix_one = QPushButton('仅修正此张')
+        self.dejitter_fix_one.setToolTip('原选区仍在画面里时使用。只修正 B 的匹配位置，后续照片沿用原选区。')
+        self.dejitter_fix_one.clicked.connect(self.dejitter_repair.fix_one)
+        repair_row.addWidget(self.dejitter_manual_relay)
+        repair_row.addWidget(self.dejitter_fix_one)
+        form.insertLayout(2, repair_row)
         # 接力链：原参考图与各接力参考图各一行，标出各自用于哪些照片；点击切到该照片并进入框选。
         self.dejitter_relay_chain = QListWidget()
         self.dejitter_relay_chain.setAccessibleName('接力链')
@@ -284,11 +304,15 @@ class _BirdStampDejitterMixin:
         self.dejitter_relay_chain.itemClicked.connect(self._on_relay_chain_activated)
         self.dejitter_relay_chain.itemActivated.connect(self._on_relay_chain_activated)
         self.dejitter_relay_chain.hide()
-        form.addWidget(self.dejitter_relay_chain)
+        self.dejitter_chain_section = CollapsibleSection('接力链', expanded=False)
+        chain_layout = QVBoxLayout(self.dejitter_chain_section.body)
+        chain_layout.setContentsMargins(0, 0, 0, 0)
+        chain_layout.addWidget(self.dejitter_relay_chain)
         self.dejitter_relay_status = QLabel()
         self.dejitter_relay_status.setWordWrap(True)
         self.dejitter_relay_status.hide()
-        form.addWidget(self.dejitter_relay_status)
+        chain_layout.addWidget(self.dejitter_relay_status)
+        form.addWidget(self.dejitter_chain_section)
         self.dejitter_region_list.itemSelectionChanged.connect(self._update_dejitter_controls)
         layout.addWidget(reference)
 
@@ -396,18 +420,18 @@ class _BirdStampDejitterMixin:
             return 3, '正在导出；可点击“取消导出”停止。'
         if self._sequence_worker is not None and sequence is None:
             return 2, '正在分析整组照片；完成后在“成片预览”检查效果。'
+        repair = self.dejitter_repair
+        if self._sequence_failure_stage == OVERLAP_STAGE:
+            return 2, '对齐后没有共同画幅。可点“补边并重试”，缺失区域补黑，保留全部画面。'
+        if repair.anchor is not None:
+            return (2 if repair.verified or repair.pending or not repair.editing else 1), repair.description()
+        drafts = [a for a in self._relay_plan()[2] if not a.regions]
+        if drafts:
+            return 1, f'第 {drafts[0].index + 1} 张接力参考图尚未框选。请补框或移除该接力。'
         if sequence is not None and not sequence.partial:
             return 3, '下一步：在“成片预览”检查效果，然后点击“去抖动导出全部”。'
-        relay = self._relay_anchor_for_path(self.current_path)
-        if relay is not None and not relay.regions:
-            bridge = self._relay_bridge_path(relay)
-            return 1, ('下一步：在这张接力参考图框选新的稳定纹理，或“一键推荐选区”；'
-                       f'纹理须在衔接照片第 {relay.bridge + 1} 张{f"（{bridge.name}）" if bridge else ""}中同样可见。'
-                       '完成后点击“继续接力分析”，已对齐的照片直接复用。')
-        if sequence is not None or self._sequence_relay_failure_path is not None:
-            failure = sequence.failure if sequence is not None else None
-            failed = failure.failed_path if failure is not None else self._sequence_relay_failure_path
-            return 2, self._dejitter_failure_step(failed)
+        if sequence is not None:
+            return 2, self._dejitter_failure_step(sequence.failure.failed_path)
         if self.current_path is None:
             return 1, '请先导入并选择照片。'
         if not regions:
@@ -423,31 +447,27 @@ class _BirdStampDejitterMixin:
         detail = self._analysis_resume_detail()
         if detail:
             step += '\n' + detail
-        drafts = [a for a in self._relay_plan()[2] if not a.regions]
-        if drafts:
-            names = '、'.join(f'第 {a.index + 1} 张' for a in drafts)
-            step += f'\n接力参考图 {names} 尚未框选，分析时忽略；点击接力链对应行去框选。'
         return 2, step
 
     def _dejitter_failure_step(self, failed):
         """分析在某张失败时的下一步：少量偏移手动修正，原选区出画/被遮挡则接力。"""
         label = _sequence_failure_photo_label(failed, self._list_photo_paths()) if failed else ''
         where = label.replace('图像', '') if label else '部分照片'
-        if failed is not None and path_key(failed) not in self._reference_tracking_results:
-            return f'{where}分析失败。请检查照片后重新分析。'
-        if failed is None or self._relay_add_block_reason(Path(failed), ignore_worker=True):
-            return f'{where}未匹配：切到该照片拖动选区修正位置，再重新分析。'
-        return (f'{where}未匹配。个别选区偏移：在该照片拖动选区修正；'
-                '原选区已出画或被遮挡：在该照片点“从当前照片接力追踪”，框选新纹理。完成后重新分析。')
+        if self._sequence_failure_stage == MATCH_STAGE:
+            return f'{where}未匹配。在该照片拖动选区修正位置，然后重新分析。'
+        return f'{where}分析失败。请按错误提示检查照片或设置后重试。'
 
     def _sync_dejitter_hud(self):
         hud = getattr(self, 'dejitter_hud', None)
         if hud is None or not hasattr(self, 'dejitter_recommendation'):
             return
         step, next_step = self._dejitter_next_step()
+        ab = getattr(self, 'ab_preview', None)
+        hud.set_preview_context(repairing=self.dejitter_repair.showing_pair(),
+                                compare=ab is not None and ab.enabled.isChecked())
         hud.set_step(step)
         panel = self.dejitter_recommendation
-        if panel.worker is not None and panel.status.text():
+        if panel.worker is not None and panel.task_kind != 'repair' and panel.status.text():
             # 推荐/识鸟/模型安装进行中，显示其实时进度。
             hud.set_message(panel.status.text())
         else:
@@ -498,8 +518,12 @@ class _BirdStampDejitterMixin:
         self._on_dejitter_matching_changed()
 
     def _on_dejitter_matching_changed(self):
+        repair = self.dejitter_repair
+        anchor, find = repair.anchor if repair.showing_pair() else None, repair.find
         self._invalidate_reference_tracking('匹配参数已变化，请重新分析。')
         self._sequence_message = '匹配参数已变化，请重新分析。'
+        if anchor is not None and self._relay_enabled():
+            repair.begin(anchor.path, find=find)
         self._update_dejitter_controls()
         self._on_output_settings_changed()
         self._schedule_workspace_autosave()
@@ -593,7 +617,10 @@ class _BirdStampDejitterMixin:
         self.dejitter_view_tabs.blockSignals(False)
         if hasattr(self, 'dejitter_hud'):
             self.dejitter_hud.set_view(view)
-            self._sync_dejitter_hud()
+            if self.dejitter_repair.anchor is not None:
+                self._update_dejitter_controls()
+            else:
+                self._sync_dejitter_hud()
         self._restore_selected_preview_source()
         self._refresh_preview_label(reset_view=True)
         if hasattr(self, 'sequence_transport'):
@@ -712,14 +739,24 @@ class _BirdStampDejitterMixin:
         chain.setCurrentRow(current)
         chain.blockSignals(False)
         chain.setVisible(bool(rows))
+        self.dejitter_chain_section.setVisible(bool(rows))
 
     def _on_relay_chain_activated(self, item):
         path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         if path and self._sequence_worker is None:
-            self._edit_definition_photo(Path(path))
+            self.ab_preview.activate('b')
+            anchor = self._relay_anchor_for_path(Path(path))
+            if anchor is not None:
+                self.dejitter_recommendation.cancel()
+                self.dejitter_repair.begin(anchor.path)
+            else:
+                self._edit_definition_photo(Path(path))
 
     def _on_dejitter_auto_regions(self):
         panel = self.dejitter_recommendation
+        if panel.task_kind == 'repair' or self.dejitter_repair.pending:
+            self.dejitter_repair.cancel()
+            return
         if panel.worker is not None:
             # 推荐/识鸟运行中，同一按钮即为取消入口。
             if panel.task_kind != 'install':
@@ -754,12 +791,10 @@ class _BirdStampDejitterMixin:
         plan = self._sequence_resume_plan()
         if plan is None:
             return ''
-        if plan['first_missing'] is None:
-            return f"全部 {plan['reused']} 张的对齐结果可直接复用，只重新计算共同画幅。"
-        return (f"复用已对齐的 {plan['reused']} 张，只重新对齐 {plan['total'] - plan['reused']} 张"
-                f"（第 {plan['first_missing'] + 1} 张起使用新选区或修正的照片）；共同画幅仍按整组重新计算。")
+        return (f"可复用 {plan['reused']} 张的跟踪缓存（含失配记录），"
+                f"需重新跟踪 {plan['total'] - plan['reused']} 张。整组重新检查对齐和共同画幅。")
 
-    def _invalidate_sequence_preview(self, *, shutdown=False):
+    def _invalidate_sequence_preview(self, *, shutdown=False, keep_repair=False):
         self._sequence_resume_dirty = True
         self._sequence_export_open_workspace = False
         self._sequence_export_workspace_result = None
@@ -781,10 +816,15 @@ class _BirdStampDejitterMixin:
             self.sequence_transport.set_frames(None, {})
         self._sequence_epoch += 1
         self._sequence_shutdown |= shutdown
-        if hasattr(self, "dejitter_recommendation"):
-            self.dejitter_recommendation.cancel()
+        if keep_repair and not shutdown and self.dejitter_repair.anchor is not None:
+            # 补边和补偿强度只改变输出画幅，不影响双图匹配。
+            self.dejitter_repair.completed = None
+        else:
+            self.dejitter_repair.reset()
+            if hasattr(self, "dejitter_recommendation"):
+                self.dejitter_recommendation.cancel()
         self._sequence_preview = None
-        self._sequence_relay_failure_path = None
+        self._sequence_failure_stage = ''
         self._sequence_frames.clear()
         self._sequence_frame_bytes = 0
         self._sequence_pending_path = None
@@ -862,6 +902,8 @@ class _BirdStampDejitterMixin:
                 f'只清除第 {owner.index + 1} 张接力参考图的选区；原参考区和其它接力保留。' if owner is not None else
                 '清除原参考区；同时清除全部接力和手动修正。')
         active = self._dejitter_tab_active()
+        if hasattr(self, 'ab_preview'):
+            self.ab_preview._update_active_panels()
         if active:
             self._sync_dejitter_analysis_actions(regions, owner)
         if hasattr(self, 'export_action_bar'):
@@ -904,27 +946,79 @@ class _BirdStampDejitterMixin:
         upgrading = (worker is not None and self._sequence_preview is not None
                      and self._sequence_progress_kind is None and not self._sequence_exporting)
         analyze, relay = self.dejitter_preprocess_btn, self.dejitter_relay_add_btn
+        repair = self.dejitter_repair
+        repairing = repair.anchor is not None
+        proposing = repairing and not repair.editing
+        checking = repair.checking()
+        pad = self._sequence_failure_stage == OVERLAP_STAGE
+        draft = next((a for a in self._relay_plan()[2] if not a.regions), None)
+        ready = bool(regions) and self.current_path is not None and draft is None
+        show_relay = False
         if stopping:
             label = '正在停止…'
         elif worker is not None and not upgrading:
             label = '取消导出' if self._sequence_exporting else '取消分析'
+        elif checking:
+            label = '取消查找' if repair.find else '取消检查'
+            ready = True
+        elif repair.away():
+            label, ready = '返回修复照片', True
+        elif repairing and not repair.verified:
+            show_relay = proposing
+            label, ready = ('请调整 B 图选区' if repair.anchor.regions else '请在 B 图框选'), False
+        elif draft is not None and draft != repair.anchor:
+            label, ready = f'返回第 {draft.index + 1} 张补框', True
+        elif repairing:
+            ready = True
+            label = (f'继续分析剩余 {repair.total - repair.completed} 张'
+                     if repair.completed is not None else '继续接力分析')
+        elif pad:
+            label = '补边并重试'
         else:
             label = self._analysis_button_text()
         analyze.setText(label)
-        analyze.setToolTip(self._analysis_resume_detail() if worker is None else '')
+        analyze.setToolTip('开启补边，关闭仅导出交集，缺失区域补黑。' if pad else
+                           '采用已验证的建议框，重新检查整组画幅。' if repairing and repair.suggestions else
+                           self._analysis_resume_detail() if worker is None else '')
         analyze.setEnabled(not stopping and not upgrading and not self._sequence_shutdown
-                           and (worker is not None or (self.current_path is not None and bool(regions))))
+                           and (worker is not None or ready))
 
-        # 升级清晰帧只临时禁用操作，保持当前照片的按钮。
-        relay_block = self._relay_add_block_reason(self.current_path, ignore_worker=upgrading and not stopping)
+        repair_text = repair.description() if repairing else self._dejitter_next_step()[1] if pad else ''
+        if repair.single:
+            repair_text = '只修正这张照片。在 B 拖动未定位的框到正确位置，然后继续分析。'
+        # 常规分析仍排在选区编辑之后，中断时将操作行移到提示下方。
+        form = self.dejitter_selection_group.body.layout()
+        if bool(repair_text) != (form.indexOf(self.dejitter_primary_row) == 1):
+            form.removeWidget(self.dejitter_primary_row)
+            form.insertWidget(1 if repair_text else form.indexOf(self.dejitter_chain_section), self.dejitter_primary_row)
+        self.dejitter_repair_status.setText(repair_text)
+        self.dejitter_repair_status.setVisible(bool(repair_text))
+        self.dejitter_manual_relay.setVisible(proposing and not show_relay)
+        self.dejitter_manual_relay.setEnabled(worker is None)
+        self.dejitter_fix_one.setVisible(proposing)
+        self.dejitter_fix_one.setEnabled(worker is None)
+        for control in (self.dejitter_reference_status, self.dejitter_edit_reference_btn,
+                        self.dejitter_region_list, self.dejitter_delete_region_btn, self.dejitter_reference_clear_btn):
+            control.setVisible(not proposing)
+        self.dejitter_auto_regions_btn.setVisible(not checking)
+        self.dejitter_auto_region_count.setVisible(not checking)
+        if repairing and not checking:
+            self.dejitter_auto_regions_btn.setText('重新查找' if proposing else '补充接力选区')
+        # 主动接力按当前激活的视口取图。进入修复后始终只操作锁定的 B 图。
+        path = repair.anchor.path if repairing else self.ab_preview.selected_path()
+        relay_block = self._relay_add_block_reason(path, ignore_worker=upgrading and not stopping)
         relay.setEnabled(not relay_block and worker is None)
-        show_relay = self._sequence_relay_failure_path is not None and not relay_block
         self.dejitter_analysis_actions.setCurrentWidget(relay if show_relay else analyze)
-        self.dejitter_analyze_action.setText(label)
-        self.dejitter_analyze_action.setToolTip(analyze.toolTip() or label)
-        self.dejitter_analyze_action.setVisible(show_relay and analyze.isEnabled())
-        self.dejitter_relay_action.setVisible(not show_relay and relay.isEnabled())
-        can_remove = owner is not None and worker is None and not self._sequence_shutdown
+        self.dejitter_analyze_action.setVisible(proposing and worker is None)
+        self.dejitter_dismiss_action.setVisible(proposing and worker is None)
+        allow_relay = self._sequence_failure_stage in ('', MATCH_STAGE, BRIDGE_STAGE)
+        self.dejitter_relay_action.setVisible(not repairing and allow_relay and relay.isEnabled())
+        if self.ab_preview.enabled.isChecked():
+            self.dejitter_relay_action.setText(f'从 {self.ab_preview.active_side.upper()} 图接力追踪')
+        else:
+            self.dejitter_relay_action.setText('从当前照片接力追踪')
+        can_remove = (owner is not None and worker is None and not self._sequence_shutdown
+                      and (not repairing or (repair.editing and owner.path == repair.anchor.path)))
         self.dejitter_relay_remove_action.setVisible(can_remove)
         if can_remove:
             self.dejitter_relay_remove_action.setToolTip(
@@ -932,12 +1026,33 @@ class _BirdStampDejitterMixin:
         self.dejitter_more_actions.setEnabled(self.dejitter_analyze_action.isVisible()
                                               or self.dejitter_relay_action.isVisible() or can_remove)
 
+    def _retry_original_regions(self):
+        self.dejitter_recommendation.cancel()
+        self.dejitter_repair.reset()
+        self._on_dejitter_analyze()
+
     def _on_dejitter_analyze(self):
         if self._sequence_shutdown:
             return
         if self._sequence_worker is not None:
             self._cancel_dejitter_task()
             return
+        repair = self.dejitter_repair
+        if repair.checking():
+            repair.cancel()
+            return
+        if repair.away():
+            repair.show_pair()
+            return
+        draft = next((a for a in self._relay_plan()[2] if not a.regions), None)
+        if draft is not None and draft != repair.anchor:
+            repair.begin(draft.path)
+            return
+        if repair.anchor is not None and not repair.accept():
+            return
+        if self._sequence_failure_stage == OVERLAP_STAGE:
+            self.dejitter_pad_to_union_check.setChecked(True)
+            self.dejitter_export_intersection_check.setChecked(False)
         paths = self._list_photo_paths()
         if not paths or self.current_path is None:
             self._show_error('无法分析', '请先导入并选择照片。')
@@ -954,6 +1069,9 @@ class _BirdStampDejitterMixin:
         self._refresh_preview_label(preserve_view=True)
 
     def _cancel_dejitter_task(self):
+        if self._sequence_worker is None and self.dejitter_recommendation.task_kind == 'repair':
+            self.dejitter_repair.cancel()
+            return
         if self._sequence_worker is None or self._sequence_worker.isInterruptionRequested():
             return
         self._invalidate_sequence_preview()
@@ -1075,7 +1193,10 @@ class _BirdStampDejitterMixin:
             sources = tuple(seed.path for seed in getattr(worker, 'seeds', ()) or ())
             if not sources:
                 sources = tuple(self._list_photo_paths())
-            photo_label = _sequence_failure_photo_label(getattr(worker, 'failure_path', None), sources)
+            failed = getattr(worker, 'failure_path', None)
+            if getattr(worker, 'failure_stage', '') == BRIDGE_STAGE:
+                failed = worker.failure_reference
+            photo_label = _sequence_failure_photo_label(failed, sources)
             location = f'（{photo_label}）' if photo_label else ''
             progress_label = '导出失败' if self._sequence_exporting else '分析失败'
             if photo_label:
@@ -1095,18 +1216,22 @@ class _BirdStampDejitterMixin:
             self._sequence_pending_path = None
             failure_path = getattr(worker, 'failure_path', None)
             if analysis_failed:
-                # 有跟踪诊断但未能对齐整组时才建议换选区，读取照片或生成清晰预览失败时保留重试。
-                if (failure_path is not None and path_key(failure_path) in self._reference_tracking_results
-                        and (sequence is None or sequence.partial)):
-                    self._sequence_relay_failure_path = failure_path
-                    if '接力' not in message and not self._relay_add_block_reason(failure_path, ignore_worker=True):
-                        self._sequence_message += ('\n若此后画面已变化（原选区出画、被遮挡），可在失败照片点击“从当前照片接力追踪”，'
-                                                   '框选新的稳定纹理后重新分析。')
+                stage = getattr(worker, 'failure_stage', '')
                 reference = getattr(worker, 'failure_reference', None)
+                self._sequence_failure_stage = stage
                 if reference:
-                    stage = getattr(worker, 'failure_stage', '') or '分析'
-                    self._sequence_message += f'\n{stage} · 参考图 {Path(reference).name}'
-                self.ab_preview.compare_analysis_failure(failure_path, reference)
+                    self._sequence_message += f'\n{stage or "分析"} · 参考图 {Path(reference).name}'
+                # 衔接错误的 failed_path 是被匹配的相邻照片。始终留在原接力图上改框。
+                repair = self.dejitter_repair
+                target = reference if stage == BRIDGE_STAGE else failure_path
+                completed = len(sequence.jobs) if sequence is not None and sequence.partial else 0
+                repairing = (stage in (MATCH_STAGE, BRIDGE_STAGE) and target is not None
+                             and repair.begin(target, find=stage == MATCH_STAGE,
+                                              completed=completed, failed=stage == BRIDGE_STAGE))
+                if not repairing:
+                    self.ab_preview.compare_analysis_failure(failure_path, reference)
+                    if stage == OVERLAP_STAGE:
+                        repair.reveal()
             self.dejitter_debug_check.setChecked(True)
             self._update_dejitter_controls()
             self._set_status(self._sequence_message)
@@ -1201,6 +1326,7 @@ class _BirdStampDejitterMixin:
         self._sequence_worker = None
         self._sequence_exporting = False
         self._sequence_resume_dirty = True  # 本次分析写入了跟踪缓存
+        self.dejitter_repair.start_pending()
         worker.deleteLater()
         if workspace_result is not None:
             self._sequence_pending_path = None
@@ -1444,7 +1570,11 @@ class _BirdStampDejitterMixin:
         if self.dejitter_debug_check.isChecked():
             from .editor_tracking_overlay import subject_debug_points
             state.subject_points = subject_debug_points(tracked)
-        options.show_reference_regions = bool(state.reference_regions or state.reference_diagnostics)
+        repair = self.dejitter_repair
+        proposed = repair.showing_pair() and bool(repair.suggestions)
+        if proposed:
+            state.reference_diagnostics = ()
+        options.show_reference_regions = bool(state.reference_regions or state.reference_diagnostics or proposed)
         self.preview_label.apply_overlay_options(options)
         if source is not None or quick is not None or source_entry is not None:
             width, height = (quick.source_size if quick else source_entry[1] if source_entry is not None
@@ -1460,7 +1590,8 @@ class _BirdStampDejitterMixin:
                 camera_crop)
             self.preview_label.set_original_size(width, height)
         self.preview_label.set_cropped_size(None, None)
-        state.region_drafts = self.dejitter_recommendation.draft_overlays(self.current_path)
+        state.region_drafts = (repair.drafts() if proposed else
+                               self.dejitter_recommendation.draft_overlays(self.current_path))
         from .preview_source_geometry import transform_source_overlays
         transform_source_overlays(state, camera_crop)
         self.preview_label.apply_overlay_state(state)

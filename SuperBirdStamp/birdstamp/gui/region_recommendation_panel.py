@@ -187,7 +187,7 @@ class RegionRecommendationPanel(QWidget):
                    if path_key(Path(coverage[k])) in keys]
         if len(positions) != 2:return ''
         low,high=sorted(positions)
-        return f'\n对应照片列表第 {low+1}–{high+1} 张：分析在这一段失败时，在失败照片点“从当前照片接力追踪”。'
+        return f'\n对应照片列表第 {low+1}–{high+1} 张：分析在这一段失配时，会自动查找接力追踪的共同纹理。'
 
     def shutdown(self):
         self._shutdown=True;self.cancel()
@@ -198,7 +198,8 @@ class RegionRecommendationPanel(QWidget):
         if self.worker or self._shutdown:return
         self._installing=installing
         self.task_kind='install' if installing else kind
-        self._snapshot=self.context()
+        # 接力任务只核对两张原图与匹配设置，浏览其它照片不改变需要修复的目标。
+        self._snapshot=self.editor.dejitter_repair.snapshot if kind=='repair' else self.context()
         worker=RecommendationWorker(task,self)
         self.worker=worker
         worker.message.connect(self.on_message)
@@ -211,10 +212,16 @@ class RegionRecommendationPanel(QWidget):
 
     def on_message(self, text):
         if self.sender() is self.worker and not self._shutdown and not self.worker.isInterruptionRequested():
-            self.status.setText(text)
+            if self.task_kind=='repair':
+                if self._snapshot is not None:
+                    self.editor.dejitter_repair.message=text
+                    self.editor._update_dejitter_controls()
+            else:
+                self.status.setText(text)
 
     def on_finished(self):
         if self.sender() is self.worker:
+            repair=self.task_kind=='repair'
             interrupted=self.worker.isInterruptionRequested()
             self.worker=None
             self.task_kind=None
@@ -222,9 +229,11 @@ class RegionRecommendationPanel(QWidget):
             if self._installing:
                 self.model_status.refresh(force=True)
             # 结束后的结论（含“已丢弃旧推荐”“模型已安装”）成为预览区 HUD 的当前状态。
-            if not interrupted and not self._shutdown and self.status.text():
+            if not repair and not interrupted and not self._shutdown and self.status.text():
                 self.editor._sequence_message=self.status.text()
-        if not self._shutdown:self.editor._update_dejitter_controls()
+        if not self._shutdown:
+            self.editor.dejitter_repair.start_pending()
+            self.editor._update_dejitter_controls()
 
     def _on_download_clicked(self):
         if self.worker is not None and self._installing:
@@ -274,15 +283,20 @@ class RegionRecommendationPanel(QWidget):
     def recommend(self):
         e=self.editor
         if self.worker or e._sequence_worker is not None or e._sequence_shutdown:return
+        repair=e.dejitter_repair
+        if repair.anchor is not None:
+            repair.begin(repair.anchor.path, find=True, completed=repair.completed)
+            return
+        if e._relay_anchor_for_path(e.current_path) is not None:
+            repair.begin(e.current_path, find=True)
+            return
         if not e._reference_regions_editable():
             e._on_edit_reference_photo();self._show_idle_message('已切到当前照片所用的参考图，加载后再点一键推荐。');return
         if e.current_path is None:return
         from birdstamp.image_dejitter.matching_options import MatchingOptions
         auto={tuple(r) for r in self.metadata.get('auto_regions',[])}
         source,regions=e._definition_for_path(e.current_path)
-        relay=e._relay_anchor_for_path(e.current_path) is not None
-        # 接力参考图只补足接力选区，抽样预检也只用匹配这组选区的照片。
-        manual=tuple(regions) if relay else tuple(r for r in regions if tuple(r) not in auto)
+        manual=tuple(r for r in regions if tuple(r) not in auto)
         reference=Path(source or e.current_path)
         self._draft_reference=path_key(reference)
         paths=e._definition_paths_for_path(e.current_path)
@@ -333,6 +347,10 @@ class RegionRecommendationPanel(QWidget):
 
     def on_ready(self, result):
         if self.sender() is not self.worker or self._shutdown or self.worker.isInterruptionRequested():return
+        if self.task_kind=='repair':
+            if self._snapshot is not None and self._snapshot is self.editor.dejitter_repair.snapshot:
+                self.editor.dejitter_repair.finish(result)
+            return
         self._clear_drafts()
         if self._installing:
             self.status.setText('部位模型已安装；照片在本机处理。');return
@@ -355,12 +373,7 @@ class RegionRecommendationPanel(QWidget):
             return
         e=self.editor
         if e._relay_anchor_for_path(e.current_path) is not None:
-            # 接力选区不改写原参考区的推荐元数据。
-            e._commit_source_reference_regions(e.current_path,(*e._definition_for_path(e.current_path)[1],*result.regions))
-            self.status.setText(f'已补充接力选区。{result.message}{self._coverage_hint(result)}')
-            e._sequence_message=self.status.text();e._update_dejitter_controls()
-            e._refresh_preview_label(preserve_view=True)
-            return
+            return  # 已转入接力修复，不能再写回普通参考区。
         old_auto={tuple(r) for r in self.metadata.get('auto_regions',[])}
         manual=tuple(r for r in e._dejitter_reference_regions if tuple(r) not in old_auto)
         e._commit_source_reference_regions(e.current_path,(*manual,*result.regions))
