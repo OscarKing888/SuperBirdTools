@@ -24,6 +24,18 @@ def test_camera_catalogue_uses_only_embedded_tables(tmp_path, monkeypatch):
     assert info == dict(model="ILCE-7CM2", orientation=8, looks={"Standard": "ST", "FL": "FL"}, shot="FL")
     tables["FL2"] = {}
     assert worker.catalogue(raw)["looks"]["FL2"] == "FL2"
+    for recorded in ("Off", "", "未识别", "FL3", "ST"):
+        tables["_main"]["0x7770"] = recorded
+        choices = worker.catalogue(raw)
+        assert choices["looks"] == {"Standard": "ST", "FL": "FL", "FL2": "FL2"}
+        assert choices["shot"] == ("Standard" if recorded == "ST" else None)
+        assert worker.default_camera_look(choices) == "Standard"
+    del tables["Standard"]
+    tables["_main"]["0x7770"] = "Off"
+    assert worker.default_camera_look(worker.catalogue(raw)) == "FL"
+    tables.clear()
+    with pytest.raises(ValueError, match="没有可用"):
+        worker.catalogue(raw)
 
 
 def test_preview_snapshot_detects_external_change(tmp_path):

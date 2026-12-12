@@ -22,6 +22,12 @@ from .sony_capture_info import LOOK_LABELS
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
 
 NO_LOOK = "none"
+RAW_BASE_LABEL = "标准 RAW 显影"
+
+
+def default_camera_look(info):
+    # 目录按相机菜单排列，ST 在前。拍摄时关闭外观不会改变 RAW 内置的可选表。
+    return info.get("shot") or next(iter(info["looks"]), None)
 
 
 def catalogue(raw):
@@ -38,14 +44,20 @@ def catalogue(raw):
         tags = tif.pages[0].tags
         model = str(tags.valueof("Model", ""))
         orientation = int(tags.valueof("Orientation", 1))
-    data = sony.load_looks(str(raw))
+    try:
+        data = sony.load_looks(str(raw))
+    except KeyError as exc:
+        raise ValueError(f"这张 ARW 的索尼创意外观表缺少字段 {exc}") from exc
     available = {key: label for key, label in LOOK_LABELS.items() if key in data}
-    shot = str(data.get("_main", {}).get("0x7770", "")).strip()
-    if shot == "ST":
-        shot = "Standard"
-    if not available or shot not in available:
+    if not available:
         raise ValueError("这张 ARW 没有可用的索尼创意外观表")
-    return dict(model=model, orientation=orientation, looks=available, shot=shot)
+    recorded = str(data.get("_main", {}).get("0x7770", "")).strip()
+    shot = next((key for key, label in available.items() if recorded in (key, label)), None)
+    info = dict(model=model, orientation=orientation, looks=available, shot=shot)
+    if shot is None:
+        reason = "拍摄时已关闭创意外观" if recorded.casefold() == "off" else "拍摄外观未匹配到内置表"
+        info["hint"] = f"{reason}，默认使用 {available[default_camera_look(info)]} 显影。"
+    return info
 
 
 def _denoise_linear(linear, predict=None):
@@ -91,15 +103,16 @@ def _mix_linear_strengths(linear, full, strengths):
     return linear
 
 
-def _denoise_only(raw, strengths, stage_cache, inputs):
+def _standard_raw_pixels(raw, strengths, stage_cache, inputs):
     from app_common.image_pixels import decode_image
-    from image_denoise.engine import DenoiseEngine
-    from image_denoise.cuda_profile import stage_token
 
     # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
     source = _cached_stage(stage_cache, "srgb-source", {str(raw): inputs[str(raw)]}, lambda: decode_image(raw).rgb)
     rgb = source
     if any(strengths):
+        from image_denoise.engine import DenoiseEngine
+        from image_denoise.cuda_profile import stage_token
+
         def predict():
             with DenoiseEngine() as engine:
                 return engine.denoise(source)[0]
@@ -315,12 +328,12 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     initial = fingerprint(paths)
     diagnostics = {}
     detail = ""
-    denoise_only = mode == "denoise" and look == NO_LOOK
-    if not denoise_only:
-        info = catalogue(raw)
-    if denoise_only:
-        pixels = _denoise_only(raw, strengths, stage_cache, initial)
+    if look == NO_LOOK:
+        if mode == "acr":
+            raise ValueError("ACR 降噪需要选择 RAW 内置的机内外观")
+        pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial)
     elif mode == "acr":
+        info = catalogue(raw)
         from .sony_look_adobe import denoised_mosaic, read_cache
         cache = read_cache(raw, paths[1:])
         from .sony_look_transfer import _blocks, MAX_ERROR
@@ -332,11 +345,11 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             raise ValueError(f"ACR 与同张 RAW 目标显影的平均 RGB 差 {error:.2%}，超过 5%")
         detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
     else:
-        pixels = native_pixels(raw, look, info, denoise=denoise, strengths=strengths,
+        pixels = native_pixels(raw, look, catalogue(raw), denoise=denoise, strengths=strengths,
                                stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics)
-        if mode == "external":
-            from .sony_look_transfer import apply_paired_look
-            pixels, detail = apply_paired_look(external, pixels, raw)
+    if mode == "external":
+        from .sony_look_transfer import apply_paired_look
+        pixels, detail = apply_paired_look(external, pixels, raw)
     if mode == "denoise":
         detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
         diagnostics["denoise_strengths"] = strengths
@@ -394,9 +407,10 @@ def output_sidecar(raw, record, width, height):
                       denoise_chroma_strength=str(record["denoise_strengths"][1]),
                       denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
     elif record["look"] == NO_LOOK:
-        luma, chroma = record["denoise_strengths"]
-        fields = {"sony_look_input": record["mode"], "denoise_luma_strength": str(luma),
-                  "denoise_chroma_strength": str(chroma)}
+        fields = {"sony_look_input": record["mode"]}
+        if record["mode"] == "denoise":
+            luma, chroma = record["denoise_strengths"]
+            fields.update(denoise_luma_strength=str(luma), denoise_chroma_strength=str(chroma))
     else:
         fields = {"sony_creative_look": LOOK_LABELS[record["look"]], "sony_look_input": record["mode"]}
     if record.get("brand_lut"):

@@ -19,7 +19,7 @@ from SuperViewer.superviewer.sony_look_worker import fingerprint
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until
 
 
-def _open(window, tmp_path, monkeypatch):
+def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL"):
     monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
     photo = tmp_path / "机内外观.png"
     Image.new("RGB", (64, 48), (32, 60, 12)).save(photo)
@@ -29,7 +29,7 @@ def _open(window, tmp_path, monkeypatch):
 
     def choices(photo, hint, folder, cancelled):
         calls.append("catalogue")
-        return dict(raw=raw, external=photo, shot="Standard", looks={"Standard": "ST", "FL": "FL"},
+        return dict(raw=raw, external=photo, shot=shot, looks={"Standard": "ST", "FL": "FL"},
                     adobe="Adobe AI 降噪缓存", local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
@@ -66,8 +66,22 @@ def _open(window, tmp_path, monkeypatch):
     window.image_info_tabs.setCurrentWidget(window.camera_raw_panel)
     section = window.camera_raw_panel.sony_looks
     _wait_until(lambda: section.look.count() == 2 and section._job is None)
-    section.look.setCurrentIndex(section.look.findData("FL"))
+    if choose:
+        section.look.setCurrentIndex(section.look.findData(choose))
     return section, photo, calls
+
+
+def test_as_shot_off_selects_a_real_table_and_brand_alone_updates_canvas(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch, shot=None, choose=None)
+    assert section.look.currentData() == "Standard" and section.look.currentText() == "ST"
+    assert section.look.itemText(section.look.findData("FL")) == "FL"
+    section.brand.setCurrentIndex(section.brand.findData("fuji-astia-100f"))
+    preview = window.preview_panel
+    _wait_until(lambda: "Astia 100F" in preview._preview_note)
+    assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 182
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1] == ("export", "ST", "external", "png", "", "fuji-astia-100f", 100)
 
 
 @pytest.mark.parametrize(("key", "label", "red"), [
@@ -528,9 +542,15 @@ def test_no_look_remains_selectable_without_sony_tables(tmp_path, monkeypatch):
     try:
         section.photo = raw
         section._load_choices(info)
-        assert section._selection() is None and "缺少机内外观表" in section.status.text()
+        assert section._selection().look == ui.NO_LOOK and section.look.currentText() == ui.RAW_BASE_LABEL
+        assert "缺少机内外观表" in section.status.text()
+        section.brand.setCurrentIndex(section.brand.findData("fuji-astia-100f"))
+        assert section._selection().brand_lut == "fuji-astia-100f" and section.export_button.isEnabled()
         section.mode.setCurrentIndex(section.mode.findData("denoise"))
         assert section._selection().look == ui.NO_LOOK and section.look.count() == 1
+        assert section.look.currentText() == "仅降噪（无外观）"
+        section.mode.setCurrentIndex(section.mode.findData("raw"))
+        assert section._selection().look == ui.NO_LOOK and section.look.currentText() == ui.RAW_BASE_LABEL
     finally:
         section.shutdown()
         section.deleteLater()

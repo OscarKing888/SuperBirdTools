@@ -49,9 +49,9 @@ def _compare(reference_path, pixels, *, baseline):
 
 def _photo_renderer(path):
     if path.suffix.lower() == ".arw":
-        from .sony_look_worker import catalogue, native_pixels
+        from .sony_look_worker import catalogue, default_camera_look, native_pixels
         info = catalogue(path)
-        look = "FL" if "FL" in info["looks"] else info["shot"]
+        look = "FL" if "FL" in info["looks"] else default_camera_look(info)
         return f"Camera RAW / {look}", lambda predict: native_pixels(
             path, look, info, denoise=True, denoise_predict=predict,
         )

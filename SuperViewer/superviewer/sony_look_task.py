@@ -24,7 +24,7 @@ from app_common.image_processing_types import check_cancelled
 from app_common.photo_edit.local_luts import local_lut_labels
 from image_denoise.detail_preset import PRESET_ID
 from .sony_look_strength import result_rows
-from .sony_look_worker import NO_LOOK
+from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL
 
 EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
 
@@ -100,8 +100,8 @@ def read_choices(photo, raw_hint, folder, cancelled):
     try:
         _run("catalogue", folder, ["--raw", raw], cancelled)
     except ValueError as exc:
-        # 常规内置降噪由 LibRaw 显影，独立于索尼机内外观表和专用解码器。
-        info = dict(looks={}, hint=f"{exc}。可选择内置降噪单独处理原片。")
+        # 品牌 LUT 和常规内置降噪均可使用 LibRaw 提供的 sRGB 底图。
+        info = dict(looks={}, hint=f"{exc}。可在标准 RAW 显影上应用品牌 LUT，或选择内置降噪。")
     else:
         info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
     try:
@@ -161,6 +161,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
     options = ImageOutputOptions(output_mode="fixed" if directory else "source_dir",
                                  output_directory=str(input_path(directory, raw)) if directory else "",
                                  format=fmt)
+    if label == RAW_BASE_LABEL:
+        label = "sRGB"
     suffix = label if mode == "raw" else f"{label}_{mode}"
     if label == NO_LOOK:
         suffix = "denoised"

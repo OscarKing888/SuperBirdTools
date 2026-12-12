@@ -1,5 +1,6 @@
 """Camera RAW 强度端点、三通道舍入、预览与导出的同一份像素。"""
 import json
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -69,6 +70,30 @@ def test_zero_skips_lut_and_old_masters_default_to_full_strength(tmp_path, monke
     assert read_look_preview(tmp_path, lambda: False, brand_strength=100)[0].pixelColor(0, 0).getRgb()[:3] == (0xab, 0x12, 0xff)
     with pytest.raises(ValueError, match="端点"):
         read_look_preview(tmp_path, lambda: False, brand_strength=25)
+
+
+def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeypatch):
+    from app_common import image_pixels
+    from app_common.photo_edit.brand_luts import apply_brand_lut
+
+    raw = tmp_path / "无机内表.ARW"
+    base = np.random.default_rng(31).integers(0, 65536, (11, 23, 3), dtype=np.uint16)
+    tifffile.imwrite(raw, base, photometric="rgb", extratags=[(271, "s", 0, "SONY", False)])
+    monkeypatch.setattr(worker, "catalogue", lambda _: pytest.fail("基础显影不依赖索尼表"))
+    monkeypatch.setattr(image_pixels, "decode_image", lambda _: SimpleNamespace(rgb=base.astype(np.float32) / 65535))
+    worker.render(raw, worker.NO_LOOK, "raw", tmp_path, write_proxy=False,
+                  brand_lut="fuji-astia-100f", keep_brand_base=True)
+    full = apply_brand_lut(base, "fuji-astia-100f")
+    assert not np.array_equal(base, full)
+    np.testing.assert_array_equal(np.load(tmp_path / "brand-base.npy"), base)
+    result = tmp_path / "基础显影.tif"
+    worker.export(tmp_path, result, brand_strength=35)
+    expected = (base.astype(np.uint32)*65 + full.astype(np.uint32)*35 + 50) // 100
+    np.testing.assert_array_equal(tifffile.imread(result), expected)
+    xmp = ET.parse(result.with_suffix(".xmp"))
+    assert xmp.find(".//{*}sony_creative_look") is None and xmp.find(".//{*}denoise_luma_strength") is None
+    assert xmp.find(".//{*}brand_lut").text == "fuji-astia-100f"
+    assert xmp.find(".//{*}brand_lut_strength").text == "35"
 
 
 def test_personal_lut_uses_same_master_and_exports_provenance_after_source_is_moved(tmp_path, monkeypatch):
