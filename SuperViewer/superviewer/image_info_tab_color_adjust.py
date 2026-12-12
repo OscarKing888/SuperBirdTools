@@ -187,9 +187,8 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         self._reveal_request = None
         self._reveal_timer = QTimer(self)
         self._reveal_timer.setSingleShot(True)
-        self._reveal_timer.timeout.connect(self._reveal_added_group)
+        self._reveal_timer.timeout.connect(self._finish_reveal)
         self.auto_button = QPushButton("一键自动调节", self)
-        self.auto_button.setToolTip("综合调整亮度、反差和颜色，并将结果填入下方基础编辑组。重复点击重新计算，支持一次撤销。")
         self.auto_button.clicked.connect(self._auto_adjust)
         body.addWidget(self.auto_button)
         note = QLabel("已启用的调整按下方顺序处理；收起分组不关闭效果。", self)
@@ -198,10 +197,15 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         row = QHBoxLayout()
         self.expand_all = QPushButton("全部展开", self)
         self.collapse_all = QPushButton("全部收起", self)
+        self.locate_curve = QPushButton("定位曲线", self)
+        self.locate_curve.setToolTip("展开并定位第一个曲线组，不改变已有效果。")
         self.expand_all.clicked.connect(lambda: self.set_groups_expanded(True))
         self.collapse_all.clicked.connect(lambda: self.set_groups_expanded(False))
+        self.locate_curve.clicked.connect(
+            lambda: self._reveal_group(next(group for group in self.groups if group.kind == "curves")))
         row.addWidget(self.expand_all)
         row.addWidget(self.collapse_all)
+        row.addWidget(self.locate_curve)
         body.addLayout(row)
         host = QWidget(self)
         self.groups_layout = QVBoxLayout(host)
@@ -233,7 +237,7 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         if session and not can_auto_adjust(session.state.current.recipe):
             self.auto_button.setToolTip("最多支持 64 个步骤，请为缺少的基础调节组腾出位置后重试。")
         else:
-            self.auto_button.setToolTip("综合调整亮度、反差和颜色，并将结果填入下方基础编辑组。重复点击重新计算，支持一次撤销。")
+            self.auto_button.setToolTip("分析暗部、中灰和高光，调整反差和颜色。可在曲线组继续微调。重复点击重新计算，支持一次撤销。")
 
     def _auto_adjust(self):
         self._operation_message = ""
@@ -334,25 +338,30 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         self.apply_recipe(recipe)
         added = next((item for item in self.groups if item.step_id == step.id), None)
         if added is not None:
-            added.set_expanded(True)
-            self._reveal_request = (self.current_photo_path(), self._session().state.active, step.id)
+            self._reveal_group(added)
+
+    def _reveal_group(self, group):
+        session = self._session()
+        if session:
+            group.set_expanded(True)
+            # 未启用的曲线可能没有步骤 ID，还需保留分组身份。
+            self._reveal_request = (self.current_photo_path(), session.state.active, group, group.step_id)
             self._reveal_timer.start(0)
 
-    def _reveal_added_group(self):
+    def _finish_reveal(self):
         request, self._reveal_request = self._reveal_request, None
         session = self._session()
         if not request or not session or not self.isVisible():
             return
-        source, active, step_id = request
+        source, active, group, step_id = request
         if source != self.current_photo_path() or active != session.state.active:
             return
-        added = next((group for group in self.groups if group.step_id == step_id), None)
-        if added is not None:
-            # The popup has closed and Qt has laid out the inserted form now.
-            scroll = self.findChild(QScrollArea)
-            if scroll is not None:
-                scroll.ensureWidgetVisible(added.header_button)
-            added.header_button.setFocus()
+        if group not in self.groups or group.step_id != step_id or not group.is_expanded():
+            return
+        group.header_button.setFocus()
+        scroll = self.findChild(QScrollArea)
+        if scroll is not None:
+            scroll.verticalScrollBar().setValue(group.mapTo(self.content, group.rect().topLeft()).y())
 
     def move_step(self, group, delta):
         recipe, index = self._recipe_step(group)

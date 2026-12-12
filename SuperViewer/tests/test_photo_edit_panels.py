@@ -579,3 +579,126 @@ def test_same_input_histogram_is_real_and_fixed_actions_fit_narrow_panel(panels)
     assert camera.export_button.isVisible()
     assert camera.export_button.mapTo(camera,camera.export_button.rect().bottomRight()).y()<camera.height()
     camera.hide()
+
+
+def test_protected_curve_limits_drag_numeric_input_and_undo(panels):
+    from PyQt6.QtCore import QPoint
+    controller, _, colors = panels
+    colors.show()
+    group = group_for(colors, "curves")
+    scroll = colors.findChild(QScrollArea)
+    colors.collapse_all.click()
+    QTest.keyClick(colors.locate_curve, Qt.Key.Key_Space)
+    assert wait_for(lambda: group.is_expanded() and not colors._reveal_timer.isActive())
+    assert group.header_button.hasFocus()
+    assert 0 <= group.mapTo(scroll.viewport(), group.rect().topLeft()).y() < 10
+    assert not group.enabled.isChecked() and not controller.session().history.can_undo
+    group.enabled.click()
+    form = group.form
+    graph = form.findChild(CurveEditor)
+    shadow, middle, light = form.band_editors
+    assert form.curve_protection.isChecked() and graph.tone is not None
+    assert all(control.isVisible() for control in form.band_editors)
+    original = controller.session().state.current.recipe.validated()
+    shadow.slider.sliderPressed.emit()
+    shadow.slider.setValue(10)
+    shadow.slider.setValue(0)
+    shadow.slider.sliderReleased.emit()
+    assert controller.session().state.current.recipe == original
+    initial_middle_range = graph.tone.bounds(1)
+    start = graph._point(graph.points[1]).toPoint()
+    QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=start)
+    assert graph.selected == 1 and controller.session().state.current.recipe == original
+    QTest.mousePress(graph, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(graph, start - QPoint(0, 9))
+    QTest.mouseMove(graph, QPoint(start.x() + 55, 2))
+    QTest.mouseRelease(graph, Qt.MouseButton.LeftButton, pos=QPoint(start.x() + 55, 2))
+    assert shadow.value() == shadow.spin.maximum() == graph.tone.bounds(0)[1]
+    assert graph.tone.bounds(1) != initial_middle_range
+    assert (middle.slider.minimum(), middle.slider.maximum()) == graph.tone.bounds(1)
+    first = controller.session().state.current.recipe.validated()
+    assert len(first.steps[0].params["master"]) == 5
+    colors.undo_button.click()
+    assert controller.session().state.current.recipe == original
+    assert graph.tone.offsets == (0, 0, 0)
+    colors.redo_button.click()
+    assert controller.session().state.current.recipe == first
+    light.spin.setValue(999)
+    assert light.value() == light.slider.maximum() == graph.tone.offsets[2]
+    assert graph.selected == 3
+    QTest.keyClick(graph, Qt.Key.Key_Left)
+    assert graph.selected == 2
+    QTest.keyClick(graph, Qt.Key.Key_Up)
+    assert middle.value() == graph.tone.offsets[1] == 1
+    signature = controller.session().state.current.recipe.signature()
+    for _ in range(3):
+        group.set_expanded(False)
+        group.set_expanded(True)
+        form.channel_selector.setCurrentIndex(1)
+        assert graph.tone is None and not shadow.isVisible()
+        form.channel_selector.setCurrentIndex(0)
+        assert graph.tone is not None and shadow.isVisible()
+    assert controller.session().state.current.recipe.signature() == signature
+    colors.hide()
+
+
+def test_custom_curve_switch_and_reset_leave_other_channels_intact(panels):
+    from PyQt6.QtWidgets import QPushButton
+    controller, _, colors = panels
+    group = group_for(colors, "curves")
+    form = group.form
+    graph = form.findChild(CurveEditor)
+    group.enabled.click()
+    form.curve_protection.click()
+    assert graph.tone is None and len(graph.points) == 2
+    assert controller.session().state.current.recipe.steps[0].params == normalize_adjustment("curves", {})
+    form.channel_selector.setCurrentIndex(1)
+    graph.selected = 1
+    QTest.keyClick(graph, Qt.Key.Key_Down)
+    red = form.values["per_channel"][0]
+    form.channel_selector.setCurrentIndex(0)
+    custom = [dict(input=0, output=.12), dict(input=.5, output=.39), dict(input=1, output=.92)]
+    form.patch("master", custom)
+    assert graph.tone is None and form.curve_protection.isHidden()
+    group.set_expanded(False)
+    group.set_expanded(True)
+    form.show_auto_values()
+    assert graph.tone is None and form.values["master"] == custom
+    form.findChild(QPushButton).click()
+    assert graph.tone is not None
+    assert form.values["per_channel"][0] == red
+    colors.undo_button.click()
+    assert graph.tone is None and form.values["master"] == custom
+    assert form.values["per_channel"][0] == red
+
+
+def test_real_auto_adjust_fills_adaptive_bands_and_reopens_after_one_undo(panels, tmp_path):
+    pytest.importorskip("app_common.photo_edit._native")
+    import numpy as np
+    controller, _, colors = panels
+    source = tmp_path / "小鸟与亮背景.png"
+    data = np.broadcast_to(np.linspace(143, 248, 500, dtype=np.uint8), (32, 500)).copy()
+    data[:, :20] = np.arange(12, 32, dtype=np.uint8)
+    Image.fromarray(data).convert("RGB").save(source)
+    colors.on_photo_selected(str(source))
+    assert wait_for(lambda: controller.session() is not None)
+    colors.auto_button.click()
+    assert wait_for(lambda: not controller._operations)
+    form = group_for(colors, "curves").form
+    graph = form.findChild(CurveEditor)
+    assert graph.tone.inputs != (51, 128, 204)
+    assert tuple(control.value() for control in form.band_editors) == graph.tone.offsets
+    assert graph.tone.offsets[0] > 0 and graph.tone.offsets[2] < 0
+    auto = controller.session().state.current.recipe.validated()
+    middle = form.band_editors[1]
+    middle.slider.sliderPressed.emit()
+    middle.slider.setValue(3)
+    middle.slider.setValue(7)
+    middle.slider.sliderReleased.emit()
+    assert controller.session().state.current.recipe != auto
+    colors.undo_button.click()
+    assert controller.session().state.current.recipe == auto
+    colors.undo_button.click()
+    assert controller.session().state.current.recipe.is_identity()
+    colors.redo_button.click()
+    assert controller.session().state.current.recipe == auto
