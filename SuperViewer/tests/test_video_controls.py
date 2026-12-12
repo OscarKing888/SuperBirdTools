@@ -150,7 +150,8 @@ def test_timeline_first_click_shows_selected_frame_without_playing(panel, clip):
     strip = view.filmstrip
     point = QPoint(strip._MARGIN + round(.6 * strip._span()), strip.height() // 2)
     QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=point)
-    wait_until(lambda: shown_frame(view) == 28)
+    # 解码线程已更新 videoFrame 时，对应信号可能仍在 GUI 事件队列中。
+    wait_until(lambda: frames and shown_frame(view) == 28)
     assert frames[0] >= 1_125_000  # 首帧来自点击处，加载时不能先从零播放。
     assert view.player.playbackState() == view.player.PlaybackState.PausedState
     assert view.player.PlaybackState.PlayingState not in states
