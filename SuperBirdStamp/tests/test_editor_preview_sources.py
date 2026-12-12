@@ -5,7 +5,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from PIL import Image
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QSignalBlocker, Qt
 from PyQt6.QtGui import QKeyEvent
 import pytest
 
@@ -185,10 +185,10 @@ def test_first_repeat_cancels_slow_denoised_upgrade_even_if_next_quick_frame_mis
     for path in paths:
         _output(path)
     transport = window.sequence_transport
-    # 选图等待清晰预览时就可能触发整组预取。先隔离预取，稳定构造下一张缺缓存的情况。
-    transport._source_scan_timer.blockSignals(True)
-    _prepare(window, monkeypatch, paths)
-    transport._source_scan_timer.stop()
+    # _prepare 会处理 Qt 事件。提前隔离自动预加载，避免慢机器上第三帧已被缓存。
+    with QSignalBlocker(transport._source_scan_timer):
+        _prepare(window, monkeypatch, paths)
+        transport._source_scan_timer.stop()
     monkeypatch.setattr(transport, '_request_source_frames', lambda: None)
     transport._source_cache[window._source_signature(paths[1])] = (Image.new('RGB', (160, 80), 'green'), (160, 80))
     window.ab_preview.b_panel.set_source_mode('denoised')
