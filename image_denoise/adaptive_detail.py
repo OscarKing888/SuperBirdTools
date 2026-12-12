@@ -11,9 +11,10 @@ from .detail_preset import STRENGTHS
 from .types import check_cancelled
 
 
-ADAPTIVE_ID = "denoise-adaptive-60-98-v1"
+PREVIOUS_ADAPTIVE_ID = "denoise-adaptive-60-98-v1"
+ADAPTIVE_ID = "denoise-adaptive-60-98-v2"
 DEFAULT_SHARPEN = 40
-# 最长滤波路径为两次半径 8 的高斯。保留上下文后只回写条带中心。
+# 最长滤波路径为两次半径 8 的高斯，色差均值与边界保护各占 6 像素。
 _HALO = 16
 _BAND_PIXELS = 768 * 1024
 
@@ -21,6 +22,24 @@ _BAND_PIXELS = 768 * 1024
 def _smoothstep(x, start, end):
     t = np.clip((x - start) / (end - start), 0, 1)
     return t * t * (3 - 2 * t)
+
+
+def _refine_shadow_chroma(rgb, structure, flat, residual):
+    import cv2
+
+    # 只在模型确认平坦的暗部扩大色差的采样范围。整个窗口内都没有细色线
+    # 才使用大窗口，避免等亮度的彩色边界向两侧渗色。亮度仍用原来的 dy。
+    if not np.any((structure < .10) & (flat > 0)):
+        return
+    wide = cv2.blur(rgb, (13, 13))
+    wide -= rgb
+    wide -= (wide @ _LUMA)[..., None]
+    peak = np.maximum(np.abs(wide[..., 0]), np.abs(wide[..., 2]))
+    clear = 1 - _smoothstep(cv2.dilate(peak, None, iterations=6), .45, 1.1)
+    clear *= 1 - _smoothstep(structure, .025, .10)
+    wide -= residual
+    wide *= (.85 * clear)[..., None]
+    residual += wide
 
 
 def _enhance(rgb, prediction, amount):
@@ -45,6 +64,7 @@ def _enhance(rgb, prediction, amount):
     dy = residual @ _LUMA
     residual -= dy[..., None]
     chroma = np.maximum(np.abs(residual[..., 0]), np.abs(residual[..., 2]))
+    _refine_shadow_chroma(rgb, structure, flat, residual)
     residual *= (flat * (1 - _smoothstep(chroma, 1.5, 5)))[..., None]
     delta = .4 * flat * dy
     if amount:
@@ -73,7 +93,7 @@ def adaptive_pixels(source, prediction, amount, *, cancelled=None):
     check_cancelled(cancelled)
     height, width = source.shape[:2]
     rows = max(64, _BAND_PIXELS // width)
-    workers = min(3, os.cpu_count() or 1, (height + rows - 1) // rows)
+    workers = min(5, os.cpu_count() or 1, (height + rows - 1) // rows)
     output = np.empty(source.shape, np.uint16)
 
     def render_bands(first):

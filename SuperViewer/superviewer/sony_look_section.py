@@ -19,12 +19,11 @@ except ImportError:
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.photo_edit.brand_luts import BRAND_LUTS
-from app_common.photo_edit.qt_controls import ScalarEditor
 from app_common.image_processing_types import ImageProcessingCancelled
 from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
-from .denoise_strength_fields import denoise_strength_fields
+from .denoise_strength_fields import denoise_strength_fields, strength_editor
 from .photo_edit_controller import EditWorker
 from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY
 from .sony_look_task import EXTERNAL_SUFFIXES, export_look, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
@@ -141,11 +140,7 @@ class SonyLookSection(CollapsibleSection):
         for key, label in BRAND_LUTS.items():
             self.brand.addItem(label, key)
         self.brand.setToolTip("在显影后的 sRGB 图像上应用拍鸟、风景或人像风格。")
-        self.brand_strength = ScalarEditor(0, 100, parent=self.body)
-        self.brand_strength.spin.setSuffix("%")
-        self.brand_strength.spin.setAccessibleName("LUT 强度百分比")
-        self.brand_strength.slider.setAccessibleName("LUT 强度滑块")
-        self.brand_strength.set_value(100)
+        self.brand_strength = strength_editor(self.body, "LUT 强度", 100)
         self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
         self.luma, self.chroma = denoise_strength_fields(self.body, get_runtime_user_options())
         self.detail_check = QCheckBox("细节增强预设", self.body)
@@ -157,10 +152,8 @@ class SonyLookSection(CollapsibleSection):
         self.detail_style.addItem("经典 · 锐化 90", PRESET_ID)
         self.detail_style.setMinimumWidth(0)
         self.detail_style.setToolTip("自适应仅在纹理和轮廓处锐化，额外抑制暗部平坦区噪声。经典沿用旧版明暗、对比度和锐化配方。")
-        self.sharpen = ScalarEditor(0, 100, parent=self.body)
-        self.sharpen.slider.setAccessibleName("自适应锐化滑块")
-        self.sharpen.spin.setAccessibleName("自适应锐化数值")
-        self.sharpen.set_value(DEFAULT_SHARPEN)
+        self.sharpen = strength_editor(self.body, "自适应锐化", DEFAULT_SHARPEN, percent=False)
+        self.sharpen.spin.setMinimumWidth(self.brand_strength.spin.minimumWidth())
         self.sharpen.setToolTip("锐化 0 只关闭锐化，仍会抑制暗部平坦区的噪声。取消勾选细节增强预设可查看纯降噪。")
         self.preview_check = QCheckBox("预览外观", self.body)
         self.preview_check.setChecked(True)
@@ -173,8 +166,10 @@ class SonyLookSection(CollapsibleSection):
         self.external_field = LocalPathEdit(self.body)
         self.external_field.setPlaceholderText("拖入成片或粘贴路径")
         self.format = QComboBox(self.body)
-        for fmt, label in (("png", "PNG · 16 位"), ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
+        for fmt, label in (("png", "PNG · 16 位"), ("png8", "PNG · 8 位"),
+                           ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
             self.format.addItem(label, fmt)
+        self.format.setToolTip("PNG 16 位保留母片精度。PNG 8 位与主图的 8 位像素一致，自适应预设会减少暗部取整产生的彩点。")
         self.directory = LocalPathEdit(self.body)
         self.directory.setPlaceholderText("与原始 ARW 同目录")
         self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
@@ -218,8 +213,8 @@ class SonyLookSection(CollapsibleSection):
         self.brand.activated.connect(self._look_activated)
         self.import_button.clicked.connect(self._choose_lut)
         self.brand_strength.changed.connect(self._strength_changed)
-        self.luma.valueChanged.connect(self._settings_changed)
-        self.chroma.valueChanged.connect(self._settings_changed)
+        self.luma.changed.connect(self._settings_changed)
+        self.chroma.changed.connect(self._settings_changed)
         self.detail_check.toggled.connect(self._detail_toggled)
         self.detail_style.currentIndexChanged.connect(self._settings_changed)
         self.sharpen.changed.connect(self._settings_changed)
@@ -238,6 +233,10 @@ class SonyLookSection(CollapsibleSection):
             label.setVisible(visible)
         field.setVisible(visible)
 
+    def _denoise_strengths(self):
+        # ScalarEditor 也支持小数，显影命令、缓存键和配方都使用整数百分比。
+        return int(self.luma.value()), int(self.chroma.value())
+
     def _selection(self):
         mode, look = self.mode.currentData(), self.look.currentData()
         if not self.raw or not look:
@@ -247,7 +246,7 @@ class SonyLookSection(CollapsibleSection):
             if not self.external_field.text().strip():
                 return None
             external = input_path(self.external_field.text(), self.photo)
-        strengths = (self.luma.value(), self.chroma.value()) if mode == "denoise" else None
+        strengths = self._denoise_strengths() if mode == "denoise" else None
         preset = self.detail_check.isChecked()
         sharpen = int(self.sharpen.value()) if preset and self.detail_style.currentData() == ADAPTIVE_ID else None
         return LookSelection(self.raw, look, mode, external, strengths, preset, self.brand.currentData(), sharpen)
@@ -311,13 +310,12 @@ class SonyLookSection(CollapsibleSection):
     def _detail_toggled(self, enabled):
         if enabled:
             # 一次选择写入整套参数，只提交一次全幅预览。
-            with (QSignalBlocker(self.mode), QSignalBlocker(self.look),
-                  QSignalBlocker(self.luma), QSignalBlocker(self.chroma)):
+            with QSignalBlocker(self.mode), QSignalBlocker(self.look):
                 self.mode.setCurrentIndex(self.mode.findData("denoise"))
                 self._update_source_looks()
                 self.look.setCurrentIndex(self.look.findData(NO_LOOK))
-                self.luma.setValue(DETAIL_STRENGTHS[0])
-                self.chroma.setValue(DETAIL_STRENGTHS[1])
+                self.luma.set_value(DETAIL_STRENGTHS[0])
+                self.chroma.set_value(DETAIL_STRENGTHS[1])
         with QSignalBlocker(self.preview_check):
             self.preview_check.setChecked(True)
         self._settings_changed()
@@ -384,7 +382,7 @@ class SonyLookSection(CollapsibleSection):
 
     def _settings_changed(self):
         if self.detail_check.isChecked() and (self.mode.currentData() != "denoise" or self.look.currentData() != NO_LOOK
-                or (self.luma.value(), self.chroma.value()) != DETAIL_STRENGTHS):
+                or self._denoise_strengths() != DETAIL_STRENGTHS):
             with QSignalBlocker(self.detail_check):
                 self.detail_check.setChecked(False)
         if self.look.currentData() and self.look.currentData() not in (AS_SHOT, NO_LOOK):
@@ -436,7 +434,7 @@ class SonyLookSection(CollapsibleSection):
             self._viewport_settings[self._viewport] = ViewportChoice(
                 self.photo, self.raw_field.text(), self.external_field.text(),
                 self.mode.currentData(), self.look.currentData(), self.preview_check.isChecked(),
-                (self.luma.value(), self.chroma.value()), self._last_camera_look, self.detail_check.isChecked(),
+                self._denoise_strengths(), self._last_camera_look, self.detail_check.isChecked(),
                 self._want_preview, self.brand.currentData(), int(self.brand_strength.value()),
                 self.detail_style.currentData(), int(self.sharpen.value()))
         saved = self._viewport_settings.get(viewport)
@@ -457,9 +455,9 @@ class SonyLookSection(CollapsibleSection):
         else:
             opts = get_runtime_user_options()
             strengths = opts["denoise_strength"], opts["denoise_chroma_strength"]
-        with QSignalBlocker(self.luma), QSignalBlocker(self.chroma), QSignalBlocker(self.detail_check):
-            self.luma.setValue(strengths[0])
-            self.chroma.setValue(strengths[1])
+        self.luma.set_value(strengths[0])
+        self.chroma.set_value(strengths[1])
+        with QSignalBlocker(self.detail_check):
             self.detail_check.setChecked(bool(self._restoring and self._restoring.detail_preset))
         with QSignalBlocker(self.detail_style):
             style = self._restoring.detail_style if self._restoring else ADAPTIVE_ID

@@ -14,9 +14,10 @@ import numpy as np
 
 from app_common.photo_edit.brand_luts import BRAND_LUTS, apply_brand_lut
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, import_local_lut, local_lut_labels
-from image_denoise.adaptive_detail import ADAPTIVE_ID, adaptive_pixels
+from image_denoise.adaptive_detail import ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID, adaptive_pixels
 from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
+from image_denoise.shadow_chroma import suppress_lut_chroma
 from image_denoise.types import DenoiseOptions
 
 from .sony_capture_info import LOOK_LABELS
@@ -471,6 +472,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if brand_strength:
             base = pixels
             pixels = apply_brand_lut(base, brand_lut, cancelled=partial(cancelled, folder))
+            if preset_id == ADAPTIVE_ID:
+                pixels = suppress_lut_chroma(pixels, base, cancelled=partial(cancelled, folder))
             if brand_strength < 100:
                 for rows, band in brand_rows(pixels, base, brand_strength, cancelled=partial(cancelled, folder)):
                     pixels[rows] = band
@@ -510,9 +513,9 @@ def output_sidecar(raw, record, width, height):
     sony_ns = "https://superbirdtools.local/xmp/superpicky/1.0/"
     fields = {"sony_look_input": record["mode"]}
     preset = record.get("denoise_detail_preset")
-    if preset in (ADAPTIVE_ID, PRESET_ID):
+    if preset in (ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID, PRESET_ID):
         fields.update(source_provenance(raw))
-        if preset == ADAPTIVE_ID:
+        if preset in (ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID):
             amount = record["denoise_sharpen_amount"]
             luma, chroma = record["denoise_strengths"]
             recipe = {"preset": preset, "sharpenAmount": amount, "luma": luma, "chroma": chroma}
@@ -555,7 +558,7 @@ def output_sidecar(raw, record, width, height):
         return doc.toxml(encoding="utf-8")
 
 
-def export(folder, destination, *, brand_strength=None):
+def export(folder, destination, *, brand_strength=None, png_8bit=False):
     from app_common.image_export import copy_output_metadata, export_pixels
     folder, destination = Path(folder), Path(destination)
     record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
@@ -565,13 +568,22 @@ def export(folder, destination, *, brand_strength=None):
            ".tiff": "tiff"}.get(destination.suffix.lower())
     if not fmt:
         raise ValueError("请选择 PNG、TIFF 或 JPEG")
+    if png_8bit:
+        if fmt != "png":
+            raise ValueError("PNG 位深选项仅用于 .png 成片")
+        fmt = "png8"
     stop = partial(cancelled, folder)
     if brand_strength is not None:
         brand_strength = validate_brand_strength(brand_strength)
-    bands = result_rows(folder, record, strength=brand_strength, cancelled=stop)
-    rgb = np.empty((record["height"], record["width"], 3), dtype=np.float32)
+    bands = result_rows(folder, record, strength=brand_strength, display=png_8bit, cancelled=stop)
+    # 无损成片直接交付已经精确舍入的整数，JPEG 保留原有的归一化输入与缩略图流程。
+    dtype = np.float32 if fmt == "jpeg" else (np.uint8 if png_8bit else np.uint16)
+    rgb = np.empty((record["height"], record["width"], 3), dtype=dtype)
     for rows, band in bands:
-        np.divide(band, np.float32(65535), out=rgb[rows])
+        if fmt == "jpeg":
+            np.divide(band, np.float32(65535), out=rgb[rows])
+        else:
+            rgb[rows] = band
     if record.get("brand_lut") and brand_strength is not None:
         record["brand_lut_strength"] = brand_strength
     if (record["look"] == NO_LOOK and record["mode"] == "denoise"
@@ -606,10 +618,13 @@ def main(argv=None):
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--png-8bit", action="store_true", help="导出与主图相同的 8 位 PNG，默认保留 16 位")
     parser.add_argument("--stage-cache", type=Path, help="复用当前照片外观之前的降噪像素")
     parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
     args = parser.parse_args(argv)
     try:
+        if args.png_8bit and args.action != "export":
+            raise ValueError("仅导出 PNG 时可指定 --png-8bit")
         if args.action == "import-lut":
             if args.cube is None:
                 raise ValueError("导入 LUT 需要 --cube 文件路径")
@@ -619,7 +634,7 @@ def main(argv=None):
             info = catalogue_choices(args.raw)
             (args.folder / "catalogue.json").write_text(json.dumps(info), encoding="utf-8")
         elif args.action == "export":
-            export(args.folder, args.destination, brand_strength=args.brand_strength)
+            export(args.folder, args.destination, brand_strength=args.brand_strength, png_8bit=args.png_8bit)
         else:
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,

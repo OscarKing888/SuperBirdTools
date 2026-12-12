@@ -6,6 +6,8 @@ import time
 
 import pytest
 from PIL import Image
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 import image_denoise.batch as batch_module
@@ -185,6 +187,46 @@ def test_shutdown_rejects_late_results_and_waits_for_running_pool_actions(env):
     assert wait_for(controller.is_shutdown_done)
     assert engine.closed and controller._dialog is None
     assert not controller.start_for_paths(paths)
+
+
+def test_batch_denoise_sliders_preserve_integer_values_on_collapse_and_page_switch():
+    options = {"denoise_strength": 60, "denoise_chroma_strength": 98}
+    dialog = SuperViewerUserOptionsDialog(options=options)
+    try:
+        tabs = dialog.tabs
+        page = next(i for i in range(tabs.count()) if tabs.tabText(i) == "批量降噪")
+        tabs.setCurrentIndex(page)
+        font = dialog.font()
+        font.setPointSize(17)
+        dialog.setFont(font)
+        dialog.resize(680, 810)
+        dialog.show()
+        QApplication.processEvents()
+        luma, chroma = dialog._denoise_strength, dialog._denoise_chroma
+        for editor, initial in ((luma, 60), (chroma, 98)):
+            assert editor.slider.minimum() == 0 and editor.slider.maximum() == 100
+            assert editor.slider.value() == editor.spin.value() == initial
+            assert editor.spin.decimals() == 0 and editor.spin.suffix() == "%"
+            assert editor.slider.isVisible() and editor.spin.isVisible()
+        QTest.keyClick(luma.slider, Qt.Key.Key_Home)
+        chroma.spin.setValue(100)
+        assert luma.spin.value() == 0 and chroma.slider.value() == 100
+        group = dialog.option_groups["降噪处理"]
+        group.set_expanded(False)
+        tabs.setCurrentIndex(0)
+        tabs.setCurrentIndex(page)
+        group.set_expanded(True)
+        QApplication.processEvents()
+        for widget in (luma.spin, chroma.spin, dialog._combo_denoise_device, dialog._spin_denoise_workers):
+            assert widget.height() >= widget.minimumSizeHint().height()
+        chosen = dialog.selected_options()
+        assert chosen["denoise_strength"] == 0 and chosen["denoise_chroma_strength"] == 100
+        assert all(type(chosen[k]) is int for k in options)
+        dialog.reject()
+        assert options == {"denoise_strength": 60, "denoise_chroma_strength": 98}
+    finally:
+        dialog.close()
+        dialog.deleteLater()
 
 
 def test_denoise_settings_round_trip_and_output_mode_controls():

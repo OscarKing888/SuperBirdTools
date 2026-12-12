@@ -52,6 +52,30 @@ def test_uniform_color_and_small_frame_unchanged(color):
     np.testing.assert_array_equal(detail.adaptive_pixels(source, source, 40), pixels)
 
 
+def test_extra_shadow_smoothing_preserves_luminance_and_an_isoluminant_thread(monkeypatch):
+    from image_denoise.blend import _LUMA
+
+    rng = np.random.default_rng(43)
+    source = np.full((170, 123, 3), 29.0, dtype=np.float32)
+    # 在平坦暗部叠加色彩颗粒和一根近似等亮度的彩色纤维。
+    direction = np.array([1, -_LUMA[0] / _LUMA[1], 0], dtype=np.float32)
+    source += rng.uniform(-.28, .28, (*source.shape[:2], 1)) * direction
+    source[:, 60] += 7 * direction
+    source /= 255
+    refined = detail.adaptive_pixels(source, source, 40)
+    monkeypatch.setattr(detail, "_refine_shadow_chroma", lambda *_: None)
+    previous = detail.adaptive_pixels(source, source, 40)
+    np.testing.assert_array_equal(refined[:, 54:67], previous[:, 54:67])
+    delta = refined.astype(np.int32) - previous
+    assert np.abs(delta @ _LUMA).max() <= 1.01
+
+    def spread(pixels):
+        region = pixels[:, :40].astype(np.float32)
+        return np.std(region[..., 0] - region[..., 1])
+
+    assert spread(refined) < .75 * spread(previous)
+
+
 def test_cancellation_after_filtering_cannot_publish_partial_result(monkeypatch):
     image = np.full((16, 32, 3), .1, np.float32)
     stop = []

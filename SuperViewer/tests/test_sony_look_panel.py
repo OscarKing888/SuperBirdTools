@@ -306,6 +306,28 @@ def test_default_export_name_uses_a_portable_version_of_the_local_lut_name(tmp_p
     assert path.name == "原片_ST_人像_光_影_35pct.png"
 
 
+def test_png8_uses_the_current_master_and_passes_bit_depth_to_worker(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    assert section.format.currentData() == "png"
+    section.detail_check.click()
+    _wait_until(lambda: section._selection() in section._results and section._job is None)
+    renders = len(calls)
+    QTest.keyClick(section.format, Qt.Key.Key_Down)
+    assert section.format.currentData() == "png8"
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert len(calls) == renders + 1
+    assert calls[-1][:4] == ("export", ui.ADAPTIVE_ID, "denoise", "png8")
+
+    command = []
+    monkeypatch.setattr(task, "_run", lambda action, folder, args, cancelled: command.extend(args))
+    # _open 用替身记录面板请求，这里单独验证实际的工作进程参数。
+    path = task.export_look(photo, ui.ADAPTIVE_ID, "denoise", "png8", "", tmp_path, lambda: False,
+                            brand_lut="bird_n", brand_strength=37)
+    assert path.suffix == ".png"
+    assert command == ["--brand-strength", 37, "--png-8bit", "--destination", str(path)]
+
+
 def test_drag_updates_canvas_while_down_then_exports_final_strength(window, tmp_path, monkeypatch):
     section, _, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
@@ -521,23 +543,53 @@ def test_export_during_automatic_render_uses_one_master(window, tmp_path, monkey
     assert window.preview_panel.edit_before() and section.look.isEnabled()
 
 
+def test_denoise_slider_preview_export_and_viewport_restore(window, tmp_path, monkeypatch):
+    section, photo, calls = _open(window, tmp_path, monkeypatch)
+    section.detail_check.click()
+    _wait_until(lambda: section._job is None and section._selection() in section._results)
+    for editor, value in ((section.luma, 60), (section.chroma, 98)):
+        assert editor.slider.value() == editor.spin.value() == value
+        assert editor.spin.suffix() == "%" and editor.spin.decimals() == 0
+        assert editor.slider.width() >= 100
+    start = len(calls)
+    section.luma.slider.setSliderDown(True)
+    for level in (56, 54, 57):
+        section.luma.slider.setValue(level)
+    section.luma.slider.setSliderDown(False)
+    assert not section.detail_check.isChecked() and section.luma.spin.value() == 57
+    QTest.keyClick(section.chroma.slider, Qt.Key.Key_Right)
+    assert section.chroma.spin.value() == 99
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert [c[0] for c in calls[start:]] == ["render", "export"]
+    assert calls[-2][5:7] == ((57, 99), False)
+    assert all(type(v) is int for v in calls[-2][5])
+    section.set_target(photo, "B")
+    _wait_until(lambda: section.raw is not None)
+    section.set_target(photo, "")
+    _wait_until(lambda: section.raw is not None)
+    assert section.luma.slider.value() == section.luma.spin.value() == 57
+    assert section.chroma.slider.value() == section.chroma.spin.value() == 99
+
+
 def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkeypatch):
     section, _, calls = _open(window, tmp_path, monkeypatch)
     previous_look = section.look.currentData()
     assert not section.luma.isVisible() and section.look.findData(ui.NO_LOOK) == -1
     section.mode.setCurrentIndex(section.mode.findData("denoise"))
     section.look.setCurrentIndex(section.look.findData(ui.NO_LOOK))
-    section.luma.setValue(60)
-    section.chroma.setValue(98)
+    section.luma.slider.setValue(60)
+    section.chroma.spin.setValue(98)
+    assert section.luma.spin.value() == 60 and section.chroma.slider.value() == 98
     _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
     assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98), False, "")
     assert section.luma.isVisible() and section.chroma.isVisible()
     assert section.export_button.text() == "导出降噪成片"
-    section.chroma.setValue(60)
+    section.chroma.slider.setValue(60)
     _wait_until(lambda: section._job is None and section._selection() in section._results)
     assert calls[-1][5:] == ((60, 60), False, "")
     render_count = len(calls)
-    section.chroma.setValue(98)
+    section.chroma.spin.setValue(98)
     assert len(calls) == render_count and section._selection() in section._results
     section.preview_check.click()
     section.export_button.click()
@@ -577,7 +629,7 @@ def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, 
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == style
-    section.chroma.setValue(80)
+    section.chroma.slider.setValue(80)
     assert not section.detail_check.isChecked() and section._selection().strengths == (60, 80)
     assert QApplication.activeModalWidget() is None
 

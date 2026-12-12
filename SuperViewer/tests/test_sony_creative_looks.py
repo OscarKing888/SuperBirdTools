@@ -117,6 +117,9 @@ xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>TITLE</dc:title></rdf:Desc
     assert json.loads(doc.findtext(".//{*}denoise_detail_recipe")) == {
         "preset": worker.ADAPTIVE_ID, "luma": 60, "chroma": 98, "sharpenAmount": 0,
     }
+    legacy = dict(adaptive, denoise_detail_preset=worker.PREVIOUS_ADAPTIVE_ID)
+    doc = ET.fromstring(worker.output_sidecar(source, legacy, 200, 100))
+    assert json.loads(doc.findtext(".//{*}denoise_detail_recipe"))["preset"] == worker.PREVIOUS_ADAPTIVE_ID
     del record["denoise_detail_preset"]
     doc = ET.fromstring(worker.output_sidecar(source, record, 200, 100))
     assert doc.find(".//{*}denoise_chroma_strength").text == "98"

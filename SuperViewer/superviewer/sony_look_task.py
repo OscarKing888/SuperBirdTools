@@ -172,7 +172,7 @@ def result_is_current(folder):
 def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lut="", brand_strength=100):
     options = ImageOutputOptions(output_mode="fixed" if directory else "source_dir",
                                  output_directory=str(input_path(directory, raw)) if directory else "",
-                                 format=fmt)
+                                 format="png" if fmt == "png8" else fmt)
     if label == RAW_BASE_LABEL:
         label = "sRGB"
     suffix = label if mode == "raw" else f"{label}_{mode}"
@@ -194,5 +194,7 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
             suffix += f"_{brand_strength}pct"
     destination, = allocate_outputs([raw], options, suffix=suffix)
     args = ["--brand-strength", brand_strength] if brand_lut else []
+    if fmt == "png8":
+        args.append("--png-8bit")
     _run("export", folder, [*args, "--destination", destination], cancelled)
     return Path(destination)

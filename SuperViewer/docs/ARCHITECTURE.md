@@ -680,6 +680,9 @@ Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后
 导出的 XMP 记录品牌预设 ID 和百分比，本地色表另存显示名，内置降噪另存亮度和彩噪强度。命令行 `--sony-look import-lut --cube <文件> --folder <工作目录>` 将个人预设 ID 写入工作目录的 `lut-id.txt`。`SUPERVIEWER_LUT_LIBRARY_DIR` 可指定独立的个人库目录。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。
 
 细节增强预设一次选中无机内外观的 60% 亮度、98% 彩噪降噪。[自适应](../../image_denoise/adaptive_detail.py) 复用 NAFNet 预测判断结构，在带重叠边界的条带上抑制平坦暗部噪声并锐化亮度，默认锐化 40，设为 0 时仍保留暗部处理。[经典](../../image_denoise/detail_preset.py) 沿用旧版的明暗、色彩管理与全幅照片编辑渲染。取消勾选回到相同强度的纯降噪。三者共用原片与预测，母片缓存区分预设和锐化量。成片的同名 XMP 记录实际强度及已烘焙的配方，移除继承的原片调整指令，原始文件和侧车保持不动。
+
+自适应预设 v2 在模型确认平坦且无明显色边的暗部扩大色差采样范围。[暗部色差处理](../../image_denoise/shadow_chroma.py) 的 `suppress_lut_chroma()` 只处理品牌 LUT 新增的暗部色斑，生成完整强度端点时计算一次。滑块继续在两份 RGB16 端点间混合，零强度直接使用无 LUT 底图。`adaptive_rgb8_rows()` 在混合后按带联合舍入，保护颜色均值、均匀色块和细边。主图及 PNG 8 位导出复用 `result_rows(display=True)`。PNG 默认 16 位，和 TIFF 一样保留母片精度。旧版预设的已有结果保留原来的量化和 XMP 版本号。
+
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。
 外观目录按原片携带的表构建，拍摄标记单独匹配。启用 Picture Profile 时可能记录为 Off，此时默认选择第一份可用表（优先 ST），并提示拍摄状态。缺少全部可用表时，RAW 来源使用 LibRaw 的标准 sRGB 显影承载品牌 LUT；外部成片沿用配对校验和颜色映射。命令行可通过 `--look none --mode raw` 使用同一底图。
 RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。优先读取同目录同名的 10 位机内 HIF，核对显示画幅、可用的机身／拍摄时间和色彩标记。已核实同一曝光时保留 HIF 自身的尺寸，包括机内 M/S 尺寸。HIF 已按容器方向解码，sRGB 的 0–1023 码值按满量程精确展开至 0–65535；其他支持的 SDR 色域按 ICC 或 NCLX 转入 sRGB。没有同名 HIF 时，核对并使用 ARW 内嵌的全尺寸 8 位机内 JPEG。两种底图独立于创意外观表，均在品牌 LUT 之前生成。0% 保留这份 16 位底图。复用预览和发布导出时都会核对 HIF 的出现、更换或移除。有同名 HIF 但画幅、拍摄信息或格式不兼容时报告原因。XMP 以 `sony_look_base=as-shot-hif` 和 `sony_look_base_file` 记录 HIF，JPEG 沿用 `as-shot-embedded-jpeg`。

@@ -49,11 +49,11 @@ from .qt_compat import (
 try:
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QPalette
-    from PyQt6.QtWidgets import QStyle
+    from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QStyle
 except ImportError:  # pragma: no cover - PyQt5 fallback
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QPalette
-    from PyQt5.QtWidgets import QStyle
+    from PyQt5.QtWidgets import QFormLayout, QHBoxLayout, QStyle
 
 _TOOLTIP_ROLE = getattr(getattr(Qt, "ItemDataRole", Qt), "ToolTipRole")
 
@@ -75,16 +75,19 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
 
         self.option_groups: dict[str, CollapsibleSection] = {}
 
-        def grid_group(title):
+        def option_group(title, layout_type=QGridLayout):
             group = CollapsibleSection(title)
             self.option_groups[title] = group
-            grid = QGridLayout(group.body)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(10)
-            grid.setVerticalSpacing(8)
-            return grid
+            layout = layout_type(group.body)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setHorizontalSpacing(10)
+            layout.setVerticalSpacing(8)
+            if isinstance(layout, QFormLayout):
+                layout.setRowWrapPolicy(getattr(QFormLayout, "RowWrapPolicy", QFormLayout).WrapLongRows)
+                layout.setFieldGrowthPolicy(getattr(QFormLayout, "FieldGrowthPolicy", QFormLayout).AllNonFixedFieldsGrow)
+            return layout
 
-        grid = grid_group("加载与缓存")
+        grid = option_group("加载与缓存")
 
         row = 0
         grid.addWidget(QLabel("后台图像加载线程数"), row, 0)
@@ -140,7 +143,7 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         grid.addWidget(self._combo_persistent_thumb_size, row, 1)
         grid.addWidget(QLabel("默认 128"), row, 2)
 
-        grid = grid_group("浏览行为")
+        grid = option_group("浏览行为")
         row = 0
         grid.addWidget(QLabel("方向键连续浏览速率"), row, 0)
         self._combo_key_navigation_fps = QComboBox(self)
@@ -172,7 +175,7 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         grid.addWidget(self._bird_hover_color, row, 1)
         grid.addWidget(QLabel("默认红色"), row, 2)
 
-        grid = grid_group("诊断")
+        grid = option_group("诊断")
         row = 0
         grid.addWidget(QLabel("性能探针日志"), row, 0)
         self._chk_perf_probes = QCheckBox(self)
@@ -196,50 +199,45 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
 
         denoise = QWidget(tabs)
         denoise_layout = QVBoxLayout(denoise)
-        denoise_grid = grid_group("输出文件")
-        denoise_grid.setVerticalSpacing(10)
+        denoise_output = option_group("输出文件", QFormLayout)
+        denoise_output.setVerticalSpacing(10)
         self._combo_denoise_mode = QComboBox(denoise)
         from app_common.image_output_paths import OUTPUT_MODES
         for value, label in OUTPUT_MODES:
             self._combo_denoise_mode.addItem(label, value)
         self._combo_denoise_mode.setCurrentIndex(self._combo_denoise_mode.findData(opts["denoise_output_mode"]))
-        denoise_grid.addWidget(QLabel("输出位置"), 0, 0)
-        denoise_grid.addWidget(self._combo_denoise_mode, 0, 1, 1, 2)
+        denoise_output.addRow("输出位置", self._combo_denoise_mode)
         self._edit_denoise_subdir = QLineEdit(str(opts["denoise_subdir"]), denoise)
-        denoise_grid.addWidget(QLabel("子目录名称"), 1, 0)
-        denoise_grid.addWidget(self._edit_denoise_subdir, 1, 1, 1, 2)
+        denoise_output.addRow("子目录名称", self._edit_denoise_subdir)
         self._edit_denoise_directory = QLineEdit(str(opts["denoise_output_directory"]), denoise)
         self._button_denoise_directory = QPushButton("浏览…", denoise)
         self._button_denoise_directory.clicked.connect(self._choose_denoise_directory)
-        denoise_grid.addWidget(QLabel("固定目录"), 2, 0)
-        denoise_grid.addWidget(self._edit_denoise_directory, 2, 1)
-        denoise_grid.addWidget(self._button_denoise_directory, 2, 2)
+        directory_row = QHBoxLayout()
+        directory_row.addWidget(self._edit_denoise_directory, 1)
+        directory_row.addWidget(self._button_denoise_directory)
+        denoise_output.addRow("固定目录", directory_row)
         self._combo_denoise_format = QComboBox(denoise)
         self._combo_denoise_format.addItem("TIFF（16 位，无损）", "tiff")
         self._combo_denoise_format.addItem("JPEG（质量 95）", "jpeg")
         self._combo_denoise_format.setCurrentIndex(self._combo_denoise_format.findData(opts["denoise_format"]))
-        denoise_grid.addWidget(QLabel("输出格式"), 3, 0)
-        denoise_grid.addWidget(self._combo_denoise_format, 3, 1, 1, 2)
+        denoise_output.addRow("输出格式", self._combo_denoise_format)
         denoise_layout.addWidget(self.option_groups["输出文件"])
-        denoise_grid = grid_group("降噪处理")
+        denoise_form = option_group("降噪处理", QFormLayout)
         from .denoise_strength_fields import denoise_strength_fields
         strength_fields = denoise_strength_fields(denoise, opts)
-        self._spin_denoise_strength, self._spin_denoise_chroma = strength_fields
-        for row, field in enumerate(strength_fields):
-            denoise_grid.addWidget(QLabel(field.accessibleName()), row, 0)
-            denoise_grid.addWidget(field, row, 1)
+        self._denoise_strength, self._denoise_chroma = strength_fields
+        for field in strength_fields:
+            denoise_form.addRow(field.accessibleName(), field)
         self._combo_denoise_device = QComboBox(denoise)
         for label, value in (("自动（CUDA → MPS → CPU）", "auto"), ("CPU", "cpu")):
             self._combo_denoise_device.addItem(label, value)
         self._combo_denoise_device.setCurrentIndex(max(0, self._combo_denoise_device.findData(opts["denoise_device"])))
-        denoise_grid.addWidget(QLabel("计算设备"), 2, 0)
-        denoise_grid.addWidget(self._combo_denoise_device, 2, 1, 1, 2)
+        denoise_form.addRow("计算设备", self._combo_denoise_device)
         self._spin_denoise_workers = QSpinBox(denoise)
         self._spin_denoise_workers.setRange(1, 4)
         self._spin_denoise_workers.setValue(int(opts["denoise_workers"]))
         self._spin_denoise_workers.setToolTip("多张照片并行解码和保存；模型逐块推理。实际并行数受共享线程池与可用内存限制。")
-        denoise_grid.addWidget(QLabel("最多并行照片数"), 3, 0)
-        denoise_grid.addWidget(self._spin_denoise_workers, 3, 1)
+        denoise_form.addRow("最多并行照片数", self._spin_denoise_workers)
         denoise_layout.addWidget(self.option_groups["降噪处理"])
         denoise_note = QLabel("NAFNet RGB 降噪。原图保持不变，重名成片会自动编号。\n"
                              "RAW 将先渲染为 sRGB 再降噪。\n"
@@ -247,6 +245,8 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         denoise_note.setWordWrap(True)
         denoise_layout.addWidget(denoise_note)
         self.add_page(denoise, "批量降噪", menu_icon("denoise"))
+        # 长行折到下一行后让滚动页按实际宽度分配高度，避免顶对齐把输入框压扁。
+        denoise_layout.setAlignment(getattr(Qt, "AlignmentFlag", Qt).AlignLeft)
 
         from app_common.image_output_form import ImageOutputOptionsForm
         photo_edit = QWidget(tabs)
@@ -302,7 +302,7 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
 
         sharpness = QWidget(tabs)
         sharpness_layout = QVBoxLayout(sharpness)
-        parallel_grid = grid_group("并行处理")
+        parallel_grid = option_group("并行处理")
         parallel_grid.setColumnStretch(2, 1)
         parallel_grid.addWidget(QLabel("同时检测照片数"), 0, 0)
         self._spin_bird_sharpness_workers = QSpinBox(sharpness)
@@ -423,8 +423,8 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
             "denoise_subdir": self._edit_denoise_subdir.text().strip(),
             "denoise_output_directory": self._edit_denoise_directory.text().strip(),
             "denoise_format": str(self._combo_denoise_format.currentData()),
-            "denoise_strength": self._spin_denoise_strength.value(),
-            "denoise_chroma_strength": self._spin_denoise_chroma.value(),
+            "denoise_strength": int(self._denoise_strength.value()),
+            "denoise_chroma_strength": int(self._denoise_chroma.value()),
             "denoise_device": str(self._combo_denoise_device.currentData()),
             "denoise_workers": self._spin_denoise_workers.value(),
             **self._photo_edit_output.selected_options(),

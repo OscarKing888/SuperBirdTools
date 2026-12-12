@@ -55,6 +55,63 @@ def test_cached_endpoints_export_and_standalone_cli_match(tmp_path, monkeypatch)
     assert not (single / "result.json").exists()
 
 
+def test_adaptive_lut_keeps_rgb16_endpoints_and_exports_the_preview_as_png8(tmp_path, monkeypatch):
+    import imagecodecs
+    from image_denoise import models
+
+    source = tmp_path / "暗墙.tif"
+    weights = tmp_path / "模型.pth"
+    weights.touch()
+    grain = np.random.default_rng(111).normal(0, .75, (257, 91, 1))
+    base = np.rint(([34.2, 32.6, 30.3] + grain) * 257).astype(np.uint16)
+    styled = np.rint(([27.6, 25.4, 22.7] + grain * [1, 1.02, .69]) * 257).astype(np.uint16)
+    tifffile.imwrite(source, base, photometric="rgb")
+    monkeypatch.setattr(models, "resolve_model_path", lambda: weights)
+    monkeypatch.setattr(worker, "_standard_raw_pixels", lambda *args, **kwargs: base.copy())
+    monkeypatch.setattr(worker, "apply_brand_lut", lambda *args, **kwargs: styled.copy())
+    folder = tmp_path / "预览"
+    folder.mkdir()
+    render = ["render", "--raw", str(source), "--look", "none", "--mode", "denoise",
+              "--detail-preset", "--sharpen", "40", "--brand-lut", "bird_n", "--no-proxy"]
+    assert worker.main([*render, "--folder", str(folder), "--keep-brand-base"]) == 0
+    full = np.load(folder / "pixels.npy")
+    assert not np.array_equal(full, styled)
+    np.testing.assert_array_equal(np.load(folder / "brand-base.npy"), base)
+    for percent in (0, 37, 100):
+        args = ["export", "--folder", str(folder), "--brand-strength", str(percent), "--destination"]
+        expected = (base.astype(np.uint32)*(100-percent) + full.astype(np.uint32)*percent + 50) // 100
+        dest = tmp_path / f"母片-{percent}.png"
+        assert worker.main([*args, str(dest)]) == 0
+        rgb16 = imagecodecs.png_decode(dest.read_bytes())
+        assert rgb16.dtype == np.uint16
+        np.testing.assert_array_equal(rgb16, expected)
+
+        image, _ = read_look_preview(folder, lambda: False, brand_strength=percent)
+        buf = image.constBits()
+        buf.setsize(image.sizeInBytes())
+        preview = np.frombuffer(buf, np.uint8).reshape(image.height(), image.width(), 4)[:, :, 2::-1]
+        dest = tmp_path / f"预览-{percent}.png"
+        assert worker.main([*args, str(dest), "--png-8bit"]) == 0
+        rgb8 = imagecodecs.png_decode(dest.read_bytes())
+        assert rgb8.dtype == np.uint8
+        np.testing.assert_array_equal(rgb8, preview)
+        assert np.any(rgb8 != np.rint(expected / 257))
+        doc = ET.parse(dest.with_suffix(".xmp"))
+        assert doc.findtext(".//{*}brand_lut_strength") == str(percent)
+        assert doc.findtext(".//{*}denoise_detail_preset") == worker.ADAPTIVE_ID
+        assert doc.findtext(".//{*}denoise_sharpen_amount") == "40"
+
+    single = tmp_path / "直接显影"
+    single.mkdir()
+    assert worker.main([*render, "--folder", str(single), "--brand-strength", "37"]) == 0
+    np.testing.assert_array_equal(np.load(single / "pixels.npy"),
+                                  imagecodecs.png_decode((tmp_path / "母片-37.png").read_bytes()))
+    dest = tmp_path / "不是PNG.jpg"
+    assert worker.main([*args, str(dest), "--png-8bit"]) == 1
+    assert not dest.exists() and not dest.with_suffix(".xmp").exists()
+    assert worker.main([*render, "--folder", str(single), "--png-8bit"]) == 1
+
+
 def test_switching_brands_reuses_only_a_matching_unstyled_base(tmp_path, monkeypatch):
     from app_common.photo_edit.brand_luts import apply_brand_lut
 
