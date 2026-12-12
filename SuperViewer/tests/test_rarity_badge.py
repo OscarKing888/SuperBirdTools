@@ -10,6 +10,31 @@ from SuperViewer.superviewer.super_viewer_user_options_dialog import SuperViewer
 _APP = QApplication.instance() or QApplication([])
 
 
+def test_color_button_paints_solid_rectangle_inside_border():
+    from SuperViewer.superviewer.ui_theme import build_palette
+
+    button = ui.ColorButton('#68BB53', lambda: None, None)
+    try:
+        for scheme, color in (('dark', '#68BB53'), ('light', '#B61917')):
+            button.setPalette(build_palette(scheme))
+            button.set_color(color)
+            button.resize(button.sizeHint())
+            image = button.grab().toImage()
+            assert button.text() == button.color == color
+            # 检查实际色块的包围盒，圆角边框造成的斜切或缺口都会使像素数不足。
+            rgb = QColor(color).rgb()
+            pixels = [(x, y) for y in range(image.height()) for x in range(image.width())
+                      if image.pixel(x, y) == rgb]
+            assert pixels
+            xs, ys = zip(*pixels)
+            width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+            assert len(pixels) == width * height
+            assert 0 < min(xs) < max(xs) < image.width() // 2
+            assert 0 < min(ys) < max(ys) < image.height() - 1
+    finally:
+        button.deleteLater()
+
+
 def test_list_badge_paint_uses_configured_colors_and_unknown_has_no_badge(monkeypatch):
     from PyQt6.QtCore import QRect, Qt
     from PyQt6.QtGui import QImage, QPainter
@@ -120,6 +145,13 @@ def test_conservation_options_sidebar_persistence_and_reset(tmp_path, monkeypatc
         pages = [dialog.tabs.widget(i) for i in range(dialog.tabs.count())]
         scroll = next(page for page in pages if isinstance(page,QScrollArea) and page.widget().isAncestorOf(form))
         assert scroll.widgetResizable()
+        dialog.resize(640, 420)
+        dialog.tabs.setCurrentWidget(scroll)
+        dialog.show()
+        _APP.processEvents()
+        # 窄窗口通过设置页滚动，色值和同一行的长徽章都要显示完整。
+        for widget in (*form.colors.values(), *form.previews.values()):
+            assert widget.width() >= widget.sizeHint().width()
         form.reset_defaults()
         assert form.selected_options() == IUCN_DEFAULT_OPTIONS
     finally:

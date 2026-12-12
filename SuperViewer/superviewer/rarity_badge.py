@@ -3,7 +3,10 @@
 from app_common.bird_rarity import normalize_badge_options, rarity_score
 from app_common.metadata_badges import BADGE_DEFINITIONS, metadata_badge_style
 from app_common.superviewer_user_options import get_runtime_user_options
-from .qt_compat import QLabel, QWidget, QPushButton, QLineEdit, QGridLayout, QHBoxLayout, QVBoxLayout, QSizePolicy
+from .qt_compat import (
+    QLabel, QWidget, QPushButton, QLineEdit, QGridLayout, QHBoxLayout, QVBoxLayout,
+    QSizePolicy, QPainter, QRect,
+)
 try:
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QColor
@@ -75,19 +78,35 @@ class ConservationBadge(MetadataBadge):
 
 
 class ColorButton(QPushButton):
+    _SWATCH_SIZE = 16
+    _PADDING = 5
+
     def __init__(self, color, changed, parent, *, title="选择徽章颜色"):
         super().__init__(parent)
         self._changed = changed
         self._dialog_title = title
+        self.setStyleSheet(
+            "border: 1px solid #888888; border-radius: 3px; background: palette(button); "
+            f"padding: {self._PADDING}px; padding-left: {self._SWATCH_SIZE + 2 * self._PADDING}px;"
+        )
         self.set_color(color)
         self.clicked.connect(self._choose)
 
     def set_color(self, color):
         self.color = color
         self.setText(color)
-        # 色块旁保留色值，用户可明确区分背景色和文字色。
-        self.setStyleSheet(f"border: 1px solid #888888; border-left: 12px solid {color}; "
-                           "border-radius: 3px; padding: 5px; background: palette(button);")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # 在按钮内部单独绘制色块，避免加宽左边框时与圆角相交产生斜切缺口。
+        size = self._SWATCH_SIZE
+        swatch = QRect(self._PADDING, (self.height() - size) // 2, size, size)
+        painter = QPainter(self)
+        try:
+            painter.fillRect(swatch, self.palette().mid())
+            painter.fillRect(swatch.adjusted(1, 1, -1, -1), QColor(self.color))
+        finally:
+            painter.end()
 
     def _choose(self):
         color = QColorDialog.getColor(QColor(self.color), self, self._dialog_title)
@@ -141,6 +160,8 @@ class MetadataBadgesForm(QWidget):
                 self.colors[(level, field)] = button
                 grid.addWidget(button, row, col)
             preview = MetadataBadge(self, kind=kind)
+            # 设置页可横向滚动，交给 Qt 按文本计算最小宽度，避免色块按钮挤掉预览文字。
+            preview.setMinimumWidth(0)
             self.previews[level] = preview
             grid.addWidget(preview, row, 4)
         for edit in self.edits.values():
