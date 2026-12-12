@@ -21,6 +21,20 @@ def shown_frame(view):
     return round(frame.startTime() * view._fps / 1_000_000)
 
 
+def record_playing_frames(view):
+    # 繁忙时一次 processEvents 可能连续交付多帧，只轮询最后一帧会漏掉定位帧。
+    # 只记录帧号，暂停时仍直接核对画面停在目标帧上。
+    frames = []
+    fps = view._fps
+
+    def record(frame):
+        if frame.isValid() and frame.startTime() >= 0:
+            frames.append(round(frame.startTime() * fps / 1_000_000))
+
+    view.video.videoSink().videoFrameChanged.connect(record)
+    return frames
+
+
 def load(panel, clip):
     panel.set_image(str(clip))
     wait_until(lambda: panel._video_worker is None)
@@ -157,6 +171,7 @@ def test_timeline_click_and_drag_preserve_playback_state(panel, clip, timeline, 
     state = view.player.playbackState()
     states = []
     view.player.playbackStateChanged.connect(states.append)
+    frames = record_playing_frames(view) if playing else []
     slider = getattr(view, timeline)
     point = lambda part: QPoint(slider._MARGIN + round(part * slider._span()), slider.height() // 2)
     if drag:
@@ -166,7 +181,10 @@ def test_timeline_click_and_drag_preserve_playback_state(panel, clip, timeline, 
         QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=point(.5))
     else:
         QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=point(.5))
-    wait_until(lambda: 23 <= shown_frame(view) <= 26)
+    if playing:
+        wait_until(lambda: any(23 <= frame <= 26 for frame in frames))
+    else:
+        wait_until(lambda: 23 <= shown_frame(view) <= 26)
     assert view.player.playbackState() == state
     assert all(value == state for value in states)
 
@@ -180,6 +198,7 @@ def test_timeline_drag_refreshes_decoded_frames_before_release(panel, clip, time
         wait_until(lambda: shown_frame(view) == 1)
         if initial == 'playing':
             view.toggle_play()
+    frames = record_playing_frames(view) if initial == 'playing' else []
     slider = getattr(view, timeline)
     point = lambda part: QPoint(slider._MARGIN + round(part * slider._span()), slider.height() // 2)
     QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=point(.25))
@@ -187,11 +206,15 @@ def test_timeline_drag_refreshes_decoded_frames_before_release(panel, clip, time
         # 始终按住鼠标：按下、向前拖动和向后拖动都必须收到真实解码帧。
         for part, target in ((.25, 12), (.75, 36), (.5, 24), (.125, 6)):
             if part != .25:
+                frames.clear()
                 QTest.mouseMove(slider, point(part))
             expected = FrameClock(view._duration, view._fps).frame_at(
                 round(slider._value_at(point(part).x()) / 10000 * view._duration))
             assert abs(expected - target) <= 1
-            wait_until(lambda: expected <= shown_frame(view) <= expected + (2 if initial == 'playing' else 0))
+            if initial == 'playing':
+                wait_until(lambda: any(expected <= frame <= expected + 2 for frame in frames))
+            else:
+                wait_until(lambda: shown_frame(view) == expected)
             assert slider.isSliderDown()
             assert view.filmstrip.value() == view.seek.value()
             state = view.player.PlaybackState
