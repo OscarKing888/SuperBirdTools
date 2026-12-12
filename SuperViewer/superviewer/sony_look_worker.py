@@ -19,7 +19,7 @@ from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from image_denoise.types import DenoiseOptions
 
 from .sony_capture_info import LOOK_LABELS
-from .sony_look_as_shot import AS_SHOT, AS_SHOT_SOURCE, as_shot_pixels, open_camera_jpeg
+from .sony_look_as_shot import AS_SHOT, AsShotSource
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
 
 NO_LOOK = "none"
@@ -64,21 +64,27 @@ def catalogue(raw):
 def catalogue_choices(raw):
     from .sony_look_adobe import read_cache
 
-    # 相机已渲染的 JPEG 与供 RAW 重新显影的索尼表可独立存在。
+    # 相机已渲染的成片与供 RAW 重新显影的索尼表可独立存在。
+    source = AsShotSource.for_raw(raw)
     try:
-        with open_camera_jpeg(raw):
-            embedded = {"as_shot": True}
+        source.check()
+        camera = {"as_shot": True, "as_shot_source": source.label}
     except (ImportError, OSError, ValueError, SyntaxError, TypeError, IndexError) as exc:
-        embedded = {"as_shot": False, "as_shot_unavailable": str(exc)}
+        reason = f"「按拍摄时」无法使用 {source.hif.name}（{exc}）。" if source.hif else str(exc)
+        camera = {"as_shot": False, "as_shot_unavailable": reason}
     try:
         info = catalogue(raw)
     except (OSError, ValueError, RuntimeError, IndexError, KeyError) as exc:
-        if not embedded["as_shot"]:
+        if not camera["as_shot"]:
+            if source.hif:
+                raise ValueError(camera["as_shot_unavailable"]) from exc
             raise
         info = dict(looks={}, shot=None, hint=f"{exc}。可选择「按拍摄时」使用机内成片。")
-    if embedded["as_shot"] and info["looks"] and not info.get("shot"):
+    if camera["as_shot"] and info["looks"] and not info.get("shot"):
         info["hint"] += " 选择「按拍摄时」可保留机内色彩。"
-    info.update(embedded)
+    elif source.hif and not camera["as_shot"]:
+        info["hint"] = " ".join(filter(None, (info.get("hint"), camera["as_shot_unavailable"])))
+    info.update(camera)
     if info["looks"]:
         try:
             info["adobe"] = read_cache(raw).label()
@@ -313,6 +319,14 @@ def verify_inputs(snapshot):
         raise ValueError("输入文件已变化，请重新预览")
 
 
+def verify_result_inputs(record):
+    if record.get("look") == AS_SHOT:
+        current = AsShotSource.for_raw(record["source"]).hif
+        if (str(current) if current else None) != record.get("as_shot_hif"):
+            raise ValueError("同名 HIF 已变化，请重新预览「按拍摄时」")
+    verify_inputs(record["inputs"])
+
+
 def cancelled(folder):
     return (folder / "cancel").exists()
 
@@ -329,7 +343,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     if keep_brand_base and (not brand_lut or brand_strength != 100):
         raise ValueError("缓存强度端点需要完整的品牌风格 LUT")
     if look == AS_SHOT and mode != "raw":
-        raise ValueError("按拍摄时使用 ARW 内的机内成片，请选择 RAW 原片作为像素来源")
+        raise ValueError("按拍摄时使用机内成片，请选择 RAW 原片作为像素来源")
     brand_label = BRAND_LUTS.get(brand_lut)
     if brand_lut and brand_label is None:
         brand_label = local_lut_labels().get(brand_lut)
@@ -341,6 +355,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             raise ValueError("细节增强预设需要仅降噪（无外观）、亮度 60% 和彩噪 98%")
         luma_strength, chroma_strength = DETAIL_STRENGTHS
     paths = [raw]
+    camera = AsShotSource.for_raw(raw) if look == AS_SHOT else None
+    if camera and camera.hif:
+        paths.append(camera.hif)
     if mode == "external":
         if not external:
             raise ValueError("请选择这张 RAW 的外部降噪成片")
@@ -357,9 +374,11 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     initial = fingerprint(paths)
     diagnostics = {}
     detail = ""
-    if look == AS_SHOT:
-        pixels = as_shot_pixels(raw)
-        detail = AS_SHOT_SOURCE
+    if camera:
+        pixels = camera.pixels()
+        detail = camera.label
+        if camera.hif:
+            diagnostics["as_shot_hif"] = str(camera.hif)
     elif look == NO_LOOK:
         if mode == "acr":
             raise ValueError("ACR 降噪需要选择 RAW 内置的机内外观")
@@ -406,7 +425,6 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         detail = " · ".join(filter(None, (detail, brand_label)))
     if cancelled(folder):
         raise InterruptedError("已取消显影")
-    verify_inputs(initial)
     # 竖拍旋转得到负步长视图；连续写盘避免 NumPy 对跨行像素逐个 fwrite。
     pixels = np.ascontiguousarray(pixels)
     np.save(folder / "pixels.npy", pixels, allow_pickle=False)
@@ -420,6 +438,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
     manifest = dict(inputs=initial, source=str(raw), look=look, mode=mode, detail=detail,
                     width=width, height=height, **diagnostics)
+    verify_result_inputs(manifest)
     (folder / "result.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
@@ -440,6 +459,8 @@ def output_sidecar(raw, record, width, height):
                       denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
     elif record["look"] == AS_SHOT:
         fields = {"sony_look_input": record["mode"], "sony_look_base": "as-shot-embedded-jpeg"}
+        if record.get("as_shot_hif"):
+            fields.update(sony_look_base="as-shot-hif", sony_look_base_file=Path(record["as_shot_hif"]).name)
     elif record["look"] == NO_LOOK:
         fields = {"sony_look_input": record["mode"]}
         if record["mode"] == "denoise":
@@ -452,7 +473,8 @@ def output_sidecar(raw, record, width, height):
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
         if record.get("brand_lut_name"):
             fields["brand_lut_name"] = record["brand_lut_name"]
-    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "sony_look_base", "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
+    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "sony_look_base", "sony_look_base_file",
+                "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
@@ -476,7 +498,7 @@ def export(folder, destination, *, brand_strength=None):
     from app_common.image_export import copy_output_metadata, export_pixels
     folder, destination = Path(folder), Path(destination)
     record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    verify_inputs(record["inputs"])
+    verify_result_inputs(record)
     raw = Path(record["source"])
     fmt = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".tif": "tiff",
            ".tiff": "tiff"}.get(destination.suffix.lower())
@@ -501,7 +523,7 @@ def export(folder, destination, *, brand_strength=None):
             sidecar.write_bytes(output_sidecar(raw, record, width, height))
         metadata_writer = partial(copy_output_metadata, strip_edit_settings=True)
     export_pixels(raw, destination, rgb, None, fmt,
-                  prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_inputs, record["inputs"]),
+                  prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_result_inputs, record),
                   metadata_writer=metadata_writer)
 
 

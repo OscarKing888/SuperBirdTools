@@ -25,7 +25,7 @@ from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields
 from .photo_edit_controller import EditWorker
-from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_SOURCE
+from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY
 from .sony_look_task import EXTERNAL_SUFFIXES, export_look, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL, default_camera_look
 
@@ -303,7 +303,7 @@ class SonyLookSection(CollapsibleSection):
                     self.look.addItem(RAW_BASE_LABEL, NO_LOOK)
                 if mode == "raw" and self._as_shot_available:
                     self.look.insertItem(0, AS_SHOT_LABEL, AS_SHOT)
-                    self.look.setItemData(0, AS_SHOT_SOURCE, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
+                    self.look.setItemData(0, AS_SHOT_POLICY, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
 
     def _mode_changed(self):
         self._update_source_looks()
@@ -496,6 +496,8 @@ class SonyLookSection(CollapsibleSection):
             del self._results[key]
             if result.workspace is not self._working_dir:
                 result.workspace.cleanup()
+            if key.look == AS_SHOT:
+                self._want_preview = self.preview_check.isChecked()
             result = None
         if result:
             self._results.move_to_end(key)
@@ -506,7 +508,10 @@ class SonyLookSection(CollapsibleSection):
                                 f"正在预览 {strength}%…", workspace=result.workspace)
                 return
             if key.look == AS_SHOT:
-                label, title = AS_SHOT, f"{AS_SHOT_LABEL} · 机内 JPEG"
+                label = AS_SHOT
+                title = " · ".join(filter(None, (AS_SHOT_LABEL, result.detail)))
+                if key.brand_lut:
+                    title += f" {strength}%"
             elif key.look == NO_LOOK and key.mode != "denoise":
                 label = title = RAW_BASE_LABEL
             elif key.look == NO_LOOK:
@@ -515,7 +520,7 @@ class SonyLookSection(CollapsibleSection):
             else:
                 label = self.look.currentText().split()[0]
                 title = f"外观 {label}"
-            if key.brand_lut:
+            if key.brand_lut and key.look != AS_SHOT:
                 title += f" · {self.brand_labels[key.brand_lut]} {strength}%"
             if self._want_preview:
                 self._want_preview = False
@@ -534,7 +539,7 @@ class SonyLookSection(CollapsibleSection):
             self._job_key, self._job_strength = key, strength
             self._working_stage = self._stage_dir
             if key.look == AS_SHOT:
-                message = "正在读取全尺寸机内 JPEG…"
+                message = "正在读取拍摄时的机内成片…"
             elif key.look == NO_LOOK:
                 message = "正在降噪…" if key.mode == "denoise" else "正在生成标准 RAW 底图…"
             else:
@@ -548,8 +553,10 @@ class SonyLookSection(CollapsibleSection):
         self._add_local_luts(info.get("local_luts"))
         self.raw = info["raw"]
         self._as_shot_available = bool(info.get("as_shot"))
-        self.look.setToolTip(f"「{AS_SHOT_LABEL}」使用{AS_SHOT_SOURCE}。" if self._as_shot_available
-                             else info.get("as_shot_unavailable", ""))
+        if self._as_shot_available:
+            self.look.setToolTip(AS_SHOT_POLICY)
+        else:
+            self.look.setToolTip(info.get("as_shot_unavailable", ""))
         if self.raw and self.photo.suffix.lower() != ".arw":
             self.raw_field.setText(str(self.raw))
         saved = self._restoring

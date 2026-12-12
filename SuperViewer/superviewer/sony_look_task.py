@@ -148,10 +148,10 @@ def read_look_preview(folder, cancelled, *, brand_strength):
 
 
 def result_is_current(folder):
-    from .sony_look_worker import verify_inputs
+    from .sony_look_worker import verify_result_inputs
     try:
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-        verify_inputs(record["inputs"])
+        verify_result_inputs(record)
         return (folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
     except (KeyError, OSError, ValueError):
         return False

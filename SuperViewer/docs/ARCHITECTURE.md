@@ -676,7 +676,7 @@ Camera RAW 默认选「无」，在当前机内外观、降噪及细节处理完
 [内置细节增强预设](../../image_denoise/detail_preset.py) 一次选中无机内外观的 60% 亮度、98% 彩噪降噪。开关两侧共用原片与 NAFNet 预测，分别缓存完整显示图与导出母片。勾选后在内存中沿用 sRGB TIFF 的 16 位舍入、色彩管理及全幅照片编辑渲染，取消勾选直接返回相同强度的纯降噪。增强导出的同名 XMP 记录来源、强度和已烘焙的预设配方。
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。
 外观目录按原片携带的表构建，拍摄标记单独匹配。启用 Picture Profile 时可能记录为 Off，此时默认选择第一份可用表（优先 ST），并提示拍摄状态。缺少全部可用表时，RAW 来源使用 LibRaw 的标准 sRGB 显影承载品牌 LUT；外部成片沿用配对校验和颜色映射。命令行可通过 `--look none --mode raw` 使用同一底图。
-RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。后台核对 ARW 内嵌 JPEG 的实际像素尺寸与相机记录的输出画幅、方向、sRGB 标记或 ICC，独立于可选创意外观表。直接使用这份机内成片的 8 位颜色，转入与品牌 LUT 相同的 16 位 sRGB 流程。0% 保留该底图。导出的 XMP 通过 `sony_look_base=as-shot-embedded-jpeg` 记录来源。同名 HIF 可作独立比较。
+RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。优先读取同目录同名的 10 位机内 HIF，核对显示画幅、可用的机身／拍摄时间和色彩标记。已核实同一曝光时保留 HIF 自身的尺寸，包括机内 M/S 尺寸。HIF 已按容器方向解码，sRGB 的 0–1023 码值按满量程精确展开至 0–65535；其他支持的 SDR 色域按 ICC 或 NCLX 转入 sRGB。没有同名 HIF 时，核对并使用 ARW 内嵌的全尺寸 8 位机内 JPEG。两种底图独立于创意外观表，均在品牌 LUT 之前生成。0% 保留这份 16 位底图。复用预览和发布导出时都会核对 HIF 的出现、更换或移除。有同名 HIF 但画幅、拍摄信息或格式不兼容时报告原因。XMP 以 `sony_look_base=as-shot-hif` 和 `sony_look_base_file` 记录 HIF，JPEG 沿用 `as-shot-embedded-jpeg`。
 当前输入最近两份全分辨率成片可立即复用（显示缓冲区合计超过 480 MiB 时保留一份）。缓存按 RAW、外观、来源、内置降噪双强度和配对路径区分，复用前核对输入文件版本。长时间降噪时继续选择外观或调整强度只显示最终选择。
 PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目录都可在分组内编辑。选好外观即可直接导出，
 复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。
