@@ -123,6 +123,31 @@ def test_single_multi_and_directory_menus_and_resolved_sources(env):
     assert "成功 1" in controller._dialog.summary.text()
 
 
+def test_recipe_batch_uses_own_options_and_does_not_register_styled_output(env, monkeypatch, tmp_path):
+    from SuperViewer.superviewer import sony_look_batch
+    from SuperViewer.superviewer.sony_look_recipe import BUILTIN_RECIPES
+
+    controller, file_list, *_ = env
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "LUT"))
+    raw = tmp_path / "白腹鸫.ARW"
+    raw.touch()
+    file_list.sources["预览.hif"] = str(raw)
+    monkeypatch.setattr(dc, "current_denoise_options", lambda: pytest.fail("配方不应读取普通降噪的输出设置"))
+    calls = []
+    monkeypatch.setattr(sony_look_batch, "_render_one",
+                        lambda *args: calls.append(args) or raw.with_suffix(".png"))
+    monkeypatch.setattr(controller._preview_history, "record", lambda *args: pytest.fail("不能注册品牌成片"))
+    menu = QMenu()
+    controller.extend_file_menu(menu, [str(raw)])
+    assert menu.actions()[-1].menu().title() == "应用 Camera RAW 配方"
+    recipe = BUILTIN_RECIPES["富士淡色"]
+    assert controller.start_for_paths(["预览.hif"], recipe=recipe, directory=str(tmp_path), cache_gb=5)
+    assert wait_for(lambda: not controller.busy)
+    assert calls[0][0].samefile(raw) and calls[0][1:4] == (recipe, str(tmp_path), 5)
+    assert controller._dialog.label.text() == "配方导出完成。"
+    assert "Camera RAW" in controller._dialog.description.text()
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_source_resolution_failure_never_processes_cached_preview(env, monkeypatch, missing):
     controller, file_list, paths, state, engine, pool = env

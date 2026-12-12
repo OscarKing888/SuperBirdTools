@@ -34,6 +34,7 @@ RENDER_FIELDS = frozenset({
     "denoise_detail_recipe", "denoise_sharpen_amount", "denoise_source_path",
     "denoise_source_size", "denoise_source_mtime_ns", "denoise_camera_crop",
     "brand_lut", "brand_lut_strength", "brand_lut_name",
+    "look_layers", "base_lut", "base_lut_name", "base_lut_strength", "subject_count", "subject_note",
 })
 
 

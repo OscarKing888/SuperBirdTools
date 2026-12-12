@@ -7,6 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
+import shutil
 import sys
 import tempfile
 
@@ -14,14 +16,17 @@ import numpy as np
 
 from app_common.photo_edit.brand_luts import BRAND_LUTS, apply_brand_lut
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, import_local_lut, local_lut_labels
-from image_denoise.adaptive_detail import ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID, adaptive_pixels
+from image_denoise.adaptive_detail import ADAPTIVE_ID, ADAPTIVE_IDS, CUSTOM_ID, PREVIOUS_ADAPTIVE_ID, adaptive_pixels
 from image_denoise.blend import blend_prediction
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS, apply_detail_preset, detail_recipe
 from image_denoise.shadow_chroma import suppress_lut_chroma
 from image_denoise.types import DenoiseOptions
 
 from .sony_capture_info import LOOK_LABELS
+from . import sony_look_profile
 from .sony_look_as_shot import AS_SHOT, AsShotSource
+from .sony_look_layers import LookStages, style_channels
+from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
 
 NO_LOOK = "none"
@@ -87,6 +92,8 @@ def catalogue_choices(raw):
     elif source.hif and not camera["as_shot"]:
         info["hint"] = " ".join(filter(None, (info.get("hint"), camera["as_shot_unavailable"])))
     info.update(camera)
+    if sony_look_profile.available(info.get("model")):
+        info["base_profile"] = True
     if info["looks"]:
         try:
             info["adobe"] = read_cache(raw).label()
@@ -138,23 +145,42 @@ def _mix_linear_strengths(linear, full, strengths):
     return linear
 
 
-def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, cancelled=None):
+def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, cancelled=None, stages=None):
     from app_common.image_pixels import decode_image
 
     # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
     source = _cached_stage(stage_cache, "srgb-source", {str(raw): inputs[str(raw)]}, lambda: decode_image(raw).rgb)
     rgb = source
-    if any(strengths):
+    alpha = stages.subject(source, inputs) if stages else None
+    if any(strengths) or (alpha is not None and stages.layers.protect_detail and stages.layers.background):
         from image_denoise.engine import DenoiseEngine
         from image_denoise.cuda_profile import stage_token
 
         def predict():
             with DenoiseEngine() as engine:
+                if stages and stages.priority:
+                    from .sony_look_region import priority_preview
+                    progress = priority_preview(source, raw, strengths, sharpen, stages, *stages.priority, _apply_layer)
+                    if progress:
+                        return engine.denoise(source, progress=progress, cancelled=cancelled)[0]
                 return engine.denoise(source)[0]
-        full = _cached_stage(stage_cache, "srgb-nafnet", [inputs, stage_token()], predict)
-        if sharpen is not None:
-            return adaptive_pixels(source, full, sharpen, cancelled=cancelled)
-        rgb = blend_prediction(source, full, *strengths, cancelled=cancelled)
+        signature = [inputs, stage_token()]
+        compute = predict
+        if stages and stages.cache:
+            compute = partial(stages.cache.get, "srgb-nafnet", signature, source.shape, source.dtype, predict)
+        full = _cached_stage(stage_cache, "srgb-nafnet", signature, compute)
+        if sharpen is None:
+            rgb = blend_prediction(source, full, *strengths, cancelled=cancelled)
+    else:
+        full = source
+    if sharpen is not None and (sharpen or full is not source):
+        enhance = partial(adaptive_pixels, source, full, sharpen, strengths=strengths, cancelled=cancelled,
+                          subject=alpha if stages and stages.layers.protect_detail else None,
+                          features=stages.features if stages else (),
+                          background=stages.layers.background if stages else 90)
+        if stages and stages.layers.base_lut and stage_cache:
+            return _cached_stage(stage_cache, "adaptive", stages.raw_settings, enhance)
+        return enhance()
     # 不分配整幅浮点临时图，也不就地覆盖原片或共享的推理缓存。
     from image_denoise.types import check_cancelled
     pixels = np.empty(rgb.shape, np.uint16)
@@ -180,7 +206,7 @@ def _shadow_mismatch(reference, actual):
 
 
 def _cached_stage(folder, stage, signature, compute):
-    """只共享外观之前的像素。单次完整写入后才发布，终止的进程不会留下命中的半张图。"""
+    """单张照片每步只留一个完整的中间结果。写完后再发布，避免命中半张图。"""
     if folder is None:
         return compute()
     folder = Path(folder)
@@ -193,12 +219,14 @@ def _cached_stage(folder, stage, signature, compute):
     pixels = compute()
     staging = None
     try:
+        if pixels.nbytes > 1024**2 and shutil.disk_usage(folder).free < pixels.nbytes + 2 * 1024**3:
+            return pixels
         with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
             staging = Path(stream.name)
             np.save(stream, pixels, allow_pickle=False)
         staging.replace(path)
         for old in folder.glob(f"{stage}-*.npy"):
-            if old != path:
+            if old != path and re.fullmatch(re.escape(stage) + r"-[0-9a-f]{64}\.npy", old.name) and not old.is_symlink():
                 old.unlink(missing_ok=True)
     except OSError:
         # 临时空间不足时，仍能使用本次在内存内完成的显影。
@@ -214,7 +242,8 @@ def _metal_supported():
 
 
 def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=None,
-                  stage_inputs=None, diagnostics=None, denoise_predict=None, strengths=(100, 100)):
+                  stage_inputs=None, diagnostics=None, denoise_predict=None, strengths=(100, 100),
+                  prediction_cache=None):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -271,12 +300,16 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
                     full = predict_full()
                 else:
                     signature = ["nafnet-fp32-v2", stage_inputs, use_metal]
-                    if stage_cache is not None:
+                    if stage_cache is not None or prediction_cache:
                         from image_denoise.cuda_profile import stage_token
                         token = stage_token()
                         if token is not None:
                             signature.append(token)
-                    full = _cached_stage(stage_cache, "nafnet", signature, predict_full)
+                    compute = predict_full
+                    if prediction_cache:
+                        compute = partial(prediction_cache.get, "nafnet", signature, linear.shape,
+                                          linear.dtype, predict_full)
+                    full = _cached_stage(stage_cache, "nafnet", signature, compute)
                 linear = _mix_linear_strengths(linear, full, strengths)
             # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
             options["reuse_input"] = False
@@ -369,31 +402,78 @@ def _reuse_look_base(folder, signature):
         return None
 
 
+def _lut_name(key, kind):
+    label = BRAND_LUTS.get(key) or local_lut_labels().get(key)
+    if not label:
+        raise ValueError(f"未知{kind} LUT：{key}")
+    return label
+
+
+def _apply_layer(pixels, key, strength, adaptive, stop, *, layers=DEFAULT_LAYERS, alpha=None, endpoint=None):
+    if not strength or (not layers.light and not layers.color):
+        return pixels
+
+    def apply_full():
+        full = apply_brand_lut(pixels, key, cancelled=stop)
+        return suppress_lut_chroma(full, pixels, cancelled=stop) if adaptive else full
+
+    # 缓存 100% 的纯色表端点，强度、明暗和主体原色保护都在其后混合。
+    full = _cached_stage(*endpoint, apply_full) if endpoint else apply_full()
+    full = style_channels(pixels, full, layers, alpha, stop)
+    if strength < 100 and full is not pixels:
+        for rows, band in brand_rows(full, pixels, strength, cancelled=stop):
+            full[rows] = band
+    return full
+
+
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
            luma_strength=None, chroma_strength=None, detail_preset=False, sharpen=None, brand_lut="",
-           brand_strength=100, keep_brand_base=False, reuse_base=None):
+           brand_strength=100, keep_brand_base=False, reuse_base=None, layers=DEFAULT_LAYERS,
+           cache_gb=0, priority=None):
     raw = Path(raw).resolve()
     folder = Path(folder)
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
     (folder / "result.json").unlink(missing_ok=True)
     (folder / "brand-base.npy").unlink(missing_ok=True)
+    (folder / "subject.npy").unlink(missing_ok=True)
+    stop = partial(cancelled, folder)
+    (folder / "partial.npz").unlink(missing_ok=True)
+    stages = LookStages(layers, folder, Path(stage_cache) if stage_cache else None, stop)
+    if priority and mode == "denoise" and look == NO_LOOK and (not detail_preset or sharpen is not None):
+        viewport, amount = priority
+        stages.priority = (brand_lut, validate_brand_strength(amount), viewport)
+    if cache_gb:
+        from image_denoise.stage_cache import PredictionCache
+        stages.cache = PredictionCache(cache_gb, cancelled=stop)
     brand_strength = validate_brand_strength(brand_strength)
     if keep_brand_base and (not brand_lut or brand_strength != 100):
         raise ValueError("缓存强度端点需要完整的品牌风格 LUT")
     if look == AS_SHOT and mode != "raw":
         raise ValueError("按拍摄时使用机内成片，请选择 RAW 原片作为像素来源")
-    brand_label = BRAND_LUTS.get(brand_lut)
-    if brand_lut and brand_label is None:
-        brand_label = local_lut_labels().get(brand_lut)
-        if brand_label is None:
-            raise ValueError(f"未知品牌风格 LUT：{brand_lut}")
+    brand_label = _lut_name(brand_lut, "品牌风格") if brand_lut else ""
+    profile_inputs = {}
+    if layers.base_lut == sony_look_profile.PROFILE_KEY:
+        sony_look_profile.require_standard(mode, look)
+        base_label = sony_look_profile.PROFILE_LABEL
+        try:
+            profile_inputs = fingerprint(sony_look_profile.profile_paths())
+        except OSError as exc:
+            raise ValueError("本机缺少 A1M2 的 Adobe Standard v2 或 Adobe Color 配置") from exc
+    else:
+        base_label = _lut_name(layers.base_lut, "基础色彩配置") if layers.base_lut else ""
+    if layers.protect_detail and sharpen is None:
+        raise ValueError("智能主体保护需要启用自适应细节增强")
     if sharpen is not None and (not detail_preset or type(sharpen) is not int or not 0 <= sharpen <= 100):
         raise ValueError("自适应锐化需要启用细节增强预设，数值范围为 0–100")
     if detail_preset:
-        if (mode != "denoise" or look != NO_LOOK or luma_strength not in (None, DETAIL_STRENGTHS[0])
-                or chroma_strength not in (None, DETAIL_STRENGTHS[1])):
-            raise ValueError("细节增强预设需要仅降噪（无外观）、亮度 60% 和彩噪 98%")
-        luma_strength, chroma_strength = DETAIL_STRENGTHS
+        if mode != "denoise" or look != NO_LOOK:
+            raise ValueError("细节增强预设需要仅降噪（无外观）")
+        if luma_strength is None:
+            luma_strength = DETAIL_STRENGTHS[0]
+        if chroma_strength is None:
+            chroma_strength = DETAIL_STRENGTHS[1]
+        if sharpen is None and (luma_strength, chroma_strength) != DETAIL_STRENGTHS:
+            raise ValueError("经典细节增强预设需要亮度 60% 和彩噪 98%")
     paths = [raw]
     camera = AsShotSource.for_raw(raw) if look == AS_SHOT else None
     if camera and camera.hif:
@@ -407,7 +487,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         paths.extend(sidecars(raw))
     strengths = DenoiseOptions(strength=100 if luma_strength is None else luma_strength,
                                chroma_strength=chroma_strength).strengths()
-    denoise = mode == "denoise" and any(strengths)
+    denoise = mode == "denoise" and (any(strengths) or (layers.protect_detail and layers.background > 0))
     profile = None
     if denoise:
         from image_denoise.cuda_profile import stage_token
@@ -417,13 +497,35 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     initial = fingerprint(paths)
     # 同一照片选用不同的外观表、降噪强度、外部成片或新版 HIF 时均需重算底图。
     preset_id = (ADAPTIVE_ID if sharpen is not None else PRESET_ID) if detail_preset else None
+    if sharpen is not None and (strengths != DETAIL_STRENGTHS or layers.protect_detail):
+        preset_id = CUSTOM_ID
+    stages.mask_context = (look, mode)
+    model_inputs = fingerprint(m for m in stages.mask_models() if m)
     settings = [str(raw), initial, look, mode, strengths if mode == "denoise" else None, preset_id, sharpen, profile]
+    if layers.needs_mask:
+        settings += [model_inputs, layers.protect_detail, layers.refine, layers.background]
+    # 模型推理不依赖蒙版或色彩。基础表和品牌表分别只依赖其上游的处理参数。
+    stages.raw_settings = tuple(settings)
+    if profile_inputs:
+        settings.extend((profile_inputs, sony_look_profile.PROFILE_REVISION))
+    base_endpoint = (stage_cache, "base-lut", [*settings, layers.base_lut])
+    if layers.before_brand() != DEFAULT_LAYERS or layers.needs_mask:
+        settings += [layers.before_brand().to_json(), layers.needs_mask, layers.refine]
     signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
     cached = _reuse_look_base(reuse_base, signature)
     diagnostics = {}
     detail = ""
     if cached is not None:
         pixels, detail, diagnostics = cached
+        if diagnostics.get("subject_count"):
+            from image_denoise.subject import BirdMask
+            try:
+                mask = np.load(Path(reuse_base) / "subject.npy", mmap_mode="r", allow_pickle=False)
+                if mask.shape != pixels.shape[:2] or mask.dtype != np.uint8:
+                    raise ValueError
+                stages.mask = BirdMask(mask, diagnostics["subject_count"], diagnostics["subject_note"])
+            except (OSError, ValueError, EOFError):
+                raise ValueError("主体蒙版已失效，请重新显影") from None
     elif camera:
         pixels = camera.pixels()
         detail = camera.label
@@ -432,8 +534,10 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     elif look == NO_LOOK:
         if mode == "acr":
             raise ValueError("ACR 降噪需要选择 RAW 内置的机内外观")
+        if profile_inputs:
+            stages.base_table = sony_look_profile.build_profile(raw, sony_look_profile.profile_paths())
         pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial,
-                                      sharpen=sharpen, cancelled=partial(cancelled, folder))
+                                      sharpen=sharpen, cancelled=stop, stages=stages)
     elif mode == "acr":
         info = catalogue(raw)
         from .sony_look_adobe import denoised_mosaic, read_cache
@@ -448,7 +552,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
     else:
         pixels = native_pixels(raw, look, catalogue(raw), denoise=denoise, strengths=strengths,
-                               stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics)
+                               stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics,
+                               **({"prediction_cache": stages.cache} if stages.cache else {}))
     if cached is None and mode == "external":
         from .sony_look_transfer import apply_paired_look
         pixels, detail = apply_paired_look(external, pixels, raw)
@@ -463,20 +568,31 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             else:
                 diagnostics["denoise_sharpen_amount"] = sharpen
                 detail += f"，暗部平坦区降噪，自适应锐化 {sharpen}"
+    if cached is None:
+        if layers.needs_mask:
+            stages.subject(pixels, initial)
+            diagnostics.update(subject_count=stages.mask.count, subject_note=stages.mask.note)
+            detail = " · ".join(filter(None, (detail, stages.mask.note)))
+        if layers.base_lut:
+            pixels = _apply_layer(pixels, stages.base_table or layers.base_lut, layers.base_strength,
+                                  preset_id in ADAPTIVE_IDS, stop, endpoint=base_endpoint)
+            diagnostics.update(base_lut=layers.base_lut, base_lut_strength=layers.base_strength,
+                               base_lut_name=base_label.removeprefix(LOCAL_LABEL_PREFIX))
+            detail = " · ".join(filter(None, (detail, f"基础 {base_label} {layers.base_strength}%")))
+    alpha = stages.mask.alpha if stages.mask else None
+    if alpha is not None:
+        np.save(folder / "subject.npy", alpha, allow_pickle=False)
     base_detail = detail
     base_diagnostics = diagnostics.copy()
+    if layers != DEFAULT_LAYERS:
+        diagnostics["look_layers"] = layers.to_json()
     if brand_lut:
         if keep_brand_base:
             np.save(folder / "brand-base.npy", np.ascontiguousarray(pixels), allow_pickle=False)
             diagnostics["brand_base"] = True
         if brand_strength:
-            base = pixels
-            pixels = apply_brand_lut(base, brand_lut, cancelled=partial(cancelled, folder))
-            if preset_id == ADAPTIVE_ID:
-                pixels = suppress_lut_chroma(pixels, base, cancelled=partial(cancelled, folder))
-            if brand_strength < 100:
-                for rows, band in brand_rows(pixels, base, brand_strength, cancelled=partial(cancelled, folder)):
-                    pixels[rows] = band
+            pixels = _apply_layer(pixels, brand_lut, brand_strength, preset_id in ADAPTIVE_IDS, stop,
+                                  layers=layers, alpha=alpha, endpoint=(stage_cache, "brand-lut", [signature, brand_lut]))
         diagnostics["brand_lut"] = brand_lut
         diagnostics["brand_lut_strength"] = brand_strength
         if brand_lut not in BRAND_LUTS:
@@ -495,7 +611,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         size = (max(1, round(width*scale)), max(1, round(height*scale)))
         proxy = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
         Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
-    manifest = dict(inputs=initial, source=str(raw), look=look, mode=mode, detail=detail,
+    manifest = dict(inputs={**initial, **profile_inputs, **model_inputs}, source=str(raw), look=look, mode=mode, detail=detail,
                     base_signature=signature, base_detail=base_detail, base_diagnostics=base_diagnostics,
                     width=width, height=height, **diagnostics)
     verify_result_inputs(manifest)
@@ -513,9 +629,9 @@ def output_sidecar(raw, record, width, height):
     sony_ns = "https://superbirdtools.local/xmp/superpicky/1.0/"
     fields = {"sony_look_input": record["mode"]}
     preset = record.get("denoise_detail_preset")
-    if preset in (ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID, PRESET_ID):
+    if preset in (*ADAPTIVE_IDS, PREVIOUS_ADAPTIVE_ID, PRESET_ID):
         fields.update(source_provenance(raw))
-        if preset in (ADAPTIVE_ID, PREVIOUS_ADAPTIVE_ID):
+        if preset in (*ADAPTIVE_IDS, PREVIOUS_ADAPTIVE_ID):
             amount = record["denoise_sharpen_amount"]
             luma, chroma = record["denoise_strengths"]
             recipe = {"preset": preset, "sharpenAmount": amount, "luma": luma, "chroma": chroma}
@@ -538,6 +654,9 @@ def output_sidecar(raw, record, width, height):
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
         if record.get("brand_lut_name"):
             fields["brand_lut_name"] = record["brand_lut_name"]
+    for key in ("look_layers", "base_lut", "base_lut_name", "base_lut_strength", "subject_count", "subject_note"):
+        if key in record:
+            fields[key] = str(record[key])
     replaced = RENDER_FIELDS | {EDIT_FIELD, *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
@@ -587,7 +706,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
     if record.get("brand_lut") and brand_strength is not None:
         record["brand_lut_strength"] = brand_strength
     if (record["look"] == NO_LOOK and record["mode"] == "denoise"
-            and not record.get("denoise_detail_preset") and not record.get("brand_lut")):
+            and not record.get("denoise_detail_preset") and not record.get("brand_lut") and not record.get("look_layers")):
         from image_denoise.export import _prepare_sidecar
         prepare = partial(_prepare_sidecar, raw, strengths=record["denoise_strengths"])
         metadata_writer = copy_output_metadata
@@ -602,7 +721,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="索尼创意外观离线显影")
-    parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut"])
+    parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut", "recommend"])
     parser.add_argument("--raw", type=Path)
     parser.add_argument("--look", help="机内表名称，或在 RAW 来源下用 as-shot 保留拍摄时的机内成片")
     parser.add_argument("--cube", type=Path, help="导入个人库的 .cube 文件")
@@ -620,12 +739,23 @@ def main(argv=None):
     parser.add_argument("--destination", type=Path)
     parser.add_argument("--png-8bit", action="store_true", help="导出与主图相同的 8 位 PNG，默认保留 16 位")
     parser.add_argument("--stage-cache", type=Path, help="复用当前照片外观之前的降噪像素")
+    parser.add_argument("--layers", help="基础色彩、主体保护和风格参数（JSON）")
+    parser.add_argument("--cache-gb", type=int, default=0, help="可跨照片复用的模型预测缓存容量，0 为关闭")
+    parser.add_argument("--viewport", type=float, nargs=4, help=argparse.SUPPRESS)
+    parser.add_argument("--preview-strength", type=int, default=100, help=argparse.SUPPRESS)
     parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
     args = parser.parse_args(argv)
     try:
         if args.png_8bit and args.action != "export":
             raise ValueError("仅导出 PNG 时可指定 --png-8bit")
-        if args.action == "import-lut":
+        if args.action == "recommend":
+            from app_common.image_pixels import decode_image
+            from image_denoise.recommendation import camera_exposure, recommend
+            snapshot = fingerprint([args.raw])
+            suggestion = recommend(decode_image(args.raw).rgb, *camera_exposure(args.raw))
+            verify_inputs(snapshot)
+            (args.folder / "recommendation.json").write_text(json.dumps(suggestion), encoding="utf-8")
+        elif args.action == "import-lut":
             if args.cube is None:
                 raise ValueError("导入 LUT 需要 --cube 文件路径")
             key = import_local_lut(args.cube)
@@ -641,7 +771,9 @@ def main(argv=None):
                    luma_strength=args.luma_strength, chroma_strength=args.chroma_strength,
                    detail_preset=args.detail_preset, sharpen=args.sharpen, brand_lut=args.brand_lut or "",
                    brand_strength=100 if args.brand_strength is None else args.brand_strength,
-                   keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base)
+                   keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base, cache_gb=args.cache_gb,
+                   priority=(args.viewport, args.preview_strength) if args.viewport else None,
+                   layers=LookLayers.read(args.layers) if args.layers else DEFAULT_LAYERS)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

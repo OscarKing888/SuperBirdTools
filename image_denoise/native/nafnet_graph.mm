@@ -3,6 +3,8 @@
 #import <Metal/Metal.h>
 #import <MetalPerformanceShadersGraph/MetalPerformanceShadersGraph.h>
 #include <cstdio>
+#include <unistd.h>
+#include "shadow_quantize.h"
 
 struct WeightBuffer {
     const void *bytes;
@@ -172,6 +174,149 @@ extern "C" void naf_graph_destroy(void *handle) {
     @autoreleasepool {
         if (handle) {
             CFBridgingRelease(handle);
+        }
+    }
+}
+
+// 用统一内存直接访问 NumPy／mmap 的连续条带。缓冲区须按系统页对齐；
+// 传给内核的偏移和线程数仍严格限制在调用方拥有的像素范围内。
+static id<MTLBuffer> wrapPixels(id<MTLDevice> device, const void *ptr, size_t length, uint32_t &offset) {
+    size_t page = (size_t)getpagesize();
+    uintptr_t address = (uintptr_t)ptr;
+    offset = (uint32_t)(address % page);
+    size_t size = ((offset + length + page - 1) / page) * page;
+    return [device newBufferWithBytesNoCopy:(void *)(address - offset)
+                                     length:size options:MTLResourceStorageModeShared deallocator:nil];
+}
+
+extern "C" bool sb_shadow_rgb8(const void *pixels, void *output, uint32_t width, uint32_t height,
+                              char *error, size_t capacity) {
+    size_t count = (size_t)width * height;
+    if (!pixels || !output || width <= 20 || height <= 20 || count > (1u << 22)) return false;
+    @autoreleasepool {
+        @try {
+            static NSArray<id<MTLComputePipelineState>> *kernels;
+            static id<MTLCommandQueue> queue;
+            static NSString *failure;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{
+                id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+                NSError *err = nil;
+                id<MTLLibrary> lib = [device newLibraryWithSource:@(shadowSource) options:nil error:&err];
+                NSMutableArray *compiled = [NSMutableArray array];
+                for (NSString *name in @[@"average5", @"spreadX", @"candidates", @"sumX", @"finish8"]) {
+                    id<MTLFunction> fn = [lib newFunctionWithName:name];
+                    id<MTLComputePipelineState> state = fn ? [device newComputePipelineStateWithFunction:fn error:&err] : nil;
+                    if (!state) {
+                        failure = err.localizedDescription ?: @"Metal kernel unavailable";
+                        return;
+                    }
+                    [compiled addObject:state];
+                }
+                kernels = [compiled copy];
+                queue = [device newCommandQueue];
+            });
+            if (failure) {
+                if (capacity) std::snprintf(error, capacity, "%s", failure.UTF8String);
+                return false;
+            }
+            if (!queue) return false;
+            uint32_t cfg[] = {width, height, 0, 0};
+            id<MTLDevice> device = queue.device;
+            id<MTLBuffer> src = wrapPixels(device, pixels, count * 6, cfg[2]);
+            id<MTLBuffer> dst = wrapPixels(device, output, count * 3, cfg[3]);
+            if (!src || !dst || (cfg[2] & 1)) return false;
+            cfg[2] /= 2;
+            // 每个中间像素 8 字节；水平累加开始后复用均值缓冲。
+            auto scratch = [&]() { return [device newBufferWithLength:count * 8 options:MTLResourceStorageModePrivate]; };
+            id<MTLBuffer> mean = scratch(), low = scratch(), high = scratch(), fields = scratch(), steps = scratch();
+            if (!mean || !low || !high || !fields || !steps) return false;
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            if (!cmd) return false;
+            auto dispatch = [&](NSUInteger n, NSArray<id<MTLBuffer>> *buffers) {
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                if (!enc) invalid(@"Metal command encoder unavailable");
+                [enc setComputePipelineState:kernels[n]];
+                NSUInteger index = 0;
+                for (id<MTLBuffer> buffer in buffers) [enc setBuffer:buffer offset:0 atIndex:index++];
+                [enc setBytes:cfg length:sizeof(cfg) atIndex:index];
+                [enc dispatchThreads:MTLSizeMake(count, 1, 1)
+               threadsPerThreadgroup:MTLSizeMake(MIN((NSUInteger)256, kernels[n].maxTotalThreadsPerThreadgroup), 1, 1)];
+                [enc endEncoding];
+            };
+            dispatch(0, @[src, mean]);
+            dispatch(1, @[mean, low, high]);
+            dispatch(2, @[src, mean, low, high, fields, steps]);
+            dispatch(3, @[fields, mean]);
+            dispatch(4, @[src, mean, steps, dst]);
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            return cmd.status == MTLCommandBufferStatusCompleted;
+        } @catch (NSException *exception) {
+            describe(exception, error, capacity);
+            return false;
+        }
+    }
+}
+
+// 直接在整数域混合 RGB16 端点。编译失败或显卡资源不足时由调用端保留 CPU 路径。
+extern "C" bool sb_lut_mix(const void *base, const void *styled, void *output,
+                           size_t count, unsigned strength, bool highByte) {
+    if (!base || !styled || !output || !count || count > (1u << 25) || strength > 100) {
+        return false;
+    }
+    @autoreleasepool {
+        @try {
+            static id<MTLComputePipelineState> state = nil;
+            static id<MTLCommandQueue> queue = nil;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{
+                id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+                NSString *source = @"#include <metal_stdlib>\n"
+                    "using namespace metal;\n"
+                    "kernel void mix_rgb(device const ushort *a [[buffer(0)]], "
+                    "device const ushort *b [[buffer(1)]], device uchar *out [[buffer(2)]], "
+                    "constant uint *cfg [[buffer(3)]], uint i [[thread_position_in_grid]]) {"
+                    " uint v = (uint(a[i + cfg[2]]) * (100u - cfg[0]) + uint(b[i + cfg[3]]) * cfg[0] + 50u) / 100u;"
+                    " if (cfg[1]) out[i + cfg[4]] = uchar(v >> 8);"
+                    " else {out[2*i+cfg[4]] = uchar(v & 255); out[2*i+cfg[4]+1] = uchar(v >> 8);}"
+                    "}";
+                id<MTLLibrary> lib = [device newLibraryWithSource:source options:nil error:nil];
+                id<MTLFunction> function = [lib newFunctionWithName:@"mix_rgb"];
+                if (function) {
+                    state = [device newComputePipelineStateWithFunction:function error:nil];
+                    queue = [device newCommandQueue];
+                }
+            });
+            if (!state || !queue) return false;
+            id<MTLDevice> device = queue.device;
+            const size_t length = count * sizeof(uint16_t);
+            const size_t outLength = highByte ? count : length;
+            uint32_t cfg[] = {strength, highByte ? 1u : 0u, 0, 0, 0};
+            id<MTLBuffer> a = wrapPixels(device, base, length, cfg[2]);
+            id<MTLBuffer> b = wrapPixels(device, styled, length, cfg[3]);
+            id<MTLBuffer> result = wrapPixels(device, output, outLength, cfg[4]);
+            if (!a || !b || !result) return false;
+            if ((cfg[2] & 1) || (cfg[3] & 1)) return false;
+            cfg[2] /= 2;
+            cfg[3] /= 2;
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return false;
+            [enc setComputePipelineState:state];
+            [enc setBuffer:a offset:0 atIndex:0];
+            [enc setBuffer:b offset:0 atIndex:1];
+            [enc setBuffer:result offset:0 atIndex:2];
+            [enc setBytes:cfg length:sizeof(cfg) atIndex:3];
+            [enc dispatchThreads:MTLSizeMake(count, 1, 1)
+           threadsPerThreadgroup:MTLSizeMake(MIN((NSUInteger)256, state.maxTotalThreadsPerThreadgroup), 1, 1)];
+            [enc endEncoding];
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted) return false;
+            return true;
+        } @catch (NSException *exception) {
+            return false;
         }
     }
 }

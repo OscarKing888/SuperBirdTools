@@ -67,6 +67,13 @@ class ViewerPreviewCanvas(IndividualBirdOverlayMixin, BirdBodyOverlayMixin, _Foc
 
     viewport_interacted = pyqtSignal()
     viewport_content_changed = pyqtSignal()
+    look_overlay = None
+
+    def _paint_overlay_layers(self, painter, draw_rect, content_rect):
+        # 只在主图绘制对比。构图线、对焦框仍处于顶层，离屏导出不包含临时图层。
+        if self.look_overlay is not None and painter.device() is self:
+            self.look_overlay.paint(painter, draw_rect, content_rect)
+        super()._paint_overlay_layers(painter, draw_rect, content_rect)
     individual_centered = pyqtSignal()  # 仅本视口平移；A/B 同步只更新基准，不传播移动。
 
     def fit_to_window(self) -> None:
