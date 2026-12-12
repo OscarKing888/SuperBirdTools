@@ -406,7 +406,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self._photo_tag_cache_done = 0
         self._photo_tag_cache_total = 0
         self._photo_tag_filter_refresh_timer: QTimer | None = None
-        self._photo_tag_pending_paths: list[str] = []
+        self._photo_tag_pending_paths: dict[str, str] = {}
         self._photo_tag_loader_covers_all_files = False
         self._tag_shutdown_requested = False
         self._tag_shutdown_complete = False
@@ -628,8 +628,8 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             for path in list(cache):
                 if os.path.normcase(os.path.normpath(path)) in removed:
                     cache.pop(path, None)
-        self._photo_tag_pending_paths = [p for p in self._photo_tag_pending_paths
-                                         if os.path.normcase(p) not in removed]
+        for key in removed:
+            self._photo_tag_pending_paths.pop(key, None)
 
     def _remember_directory_selection(self) -> None:
         view = self._list_widget if self._view_mode == self._MODE_THUMB else self._tree_widget
@@ -695,7 +695,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self._photo_tag_cache_complete = False
         self._photo_tag_cache_done = 0
         self._photo_tag_cache_total = 0
-        self._photo_tag_pending_paths = []
+        self._photo_tag_pending_paths.clear()
         self._photo_tag_loader_covers_all_files = False
         self._focus_source_index = {}
         self._stop_photo_tag_cache_loader()
@@ -824,6 +824,11 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             path in self._photo_tag_cache for path in all_norm
         )
         super()._on_metadata_loader_finished()
+
+    def _finish_meta_apply(self) -> None:
+        super()._finish_meta_apply()
+        # QThread 已退出时，最后几批结果可能仍在等 GUI 应用。此时新建加载器会清空旧队列。
+        self._resume_pending_tag_lookups("after_metadata")
 
     def cached_photo_metadata_for_path(self, path: str) -> dict:
         """Return current browser/report fields without waiting for EXIF I/O."""
@@ -1368,7 +1373,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             self._photo_tag_cache_complete = False
             self._photo_tag_cache_done = 0
             self._photo_tag_cache_total = 0
-            self._photo_tag_pending_paths = []
+            self._photo_tag_pending_paths.clear()
             self._photo_tag_loader_covers_all_files = False
         self._available_tags = new_tags
         self._available_tag_tree = new_tree
@@ -1385,7 +1390,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self._photo_tag_filter_refresh_timer = timer
 
     def _stop_photo_tag_cache_loader(self) -> None:
-        self._photo_tag_pending_paths = []
+        self._photo_tag_pending_paths.clear()
         self._photo_tag_loader_covers_all_files = False
         timer = self._photo_tag_filter_refresh_timer
         if timer is not None and timer.isActive():
@@ -1449,15 +1454,28 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self, paths: Iterable[str], *, reason: str, allow_without_filters: bool = False,
     ) -> None:
         """Tags are fields of the shared metadata snapshot, never a second XML scan."""
-        if self._tag_shutdown_requested or not self._available_tags:
+        if self._tag_shutdown_requested or self._background_shutdown_requested or not self._available_tags:
             return
         path_list = _norm_paths(paths)
         changed = self._seed_photo_tag_cache_from_meta(path_list)
         if changed:
             self.photo_tags_cache_updated.emit(changed)
-        missing = [path for path in path_list if path not in self._photo_tag_cache]
-        if missing and self._metadata_loader is None:
+        missing = [path for path in path_list if path not in self._photo_tag_cache
+                   and os.path.normcase(path) not in self._trashed_metadata_paths]
+        if self._metadata_loader is not None or self._meta_apply_started_at:
+            # 快速切换照片时，当前加载器可能只负责前一张。仅补排未覆盖的路径，
+            # 同一张照片的多次请求合并，避免重扫整份目录或启动第二个 XML 读取器。
+            for path in missing:
+                if path not in self._meta_apply_order_by_path:
+                    self._photo_tag_pending_paths.setdefault(os.path.normcase(path), path)
+        elif missing:
             self._start_metadata_loader(missing)
+
+    def _resume_pending_tag_lookups(self, reason: str) -> None:
+        if not self._photo_tag_pending_paths:
+            return
+        pending, self._photo_tag_pending_paths = self._photo_tag_pending_paths, {}
+        self._start_photo_tag_cache_loader_if_needed(pending.values(), reason=reason, allow_without_filters=True)
 
     def _on_photo_tag_cache_batch_ready(self, worker: PhotoTagCacheWorker, batch: dict[str, set[str]]) -> None:
         if worker is not self._photo_tag_loader or not batch:
@@ -1526,12 +1544,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             self._pending_loaders.remove(worker)
         if worker is self._photo_tag_stopping_loader:
             self._photo_tag_stopping_loader = None
-            pending = self._photo_tag_pending_paths
-            self._photo_tag_pending_paths = []
-            if pending and not self._tag_shutdown_requested:
-                self._start_photo_tag_cache_loader_if_needed(
-                    pending, reason="pending_after_stop", allow_without_filters=True,
-                )
+            self._resume_pending_tag_lookups("pending_after_stop")
             try:
                 worker.deleteLater()
             except RuntimeError:
@@ -1575,14 +1588,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             total=self._photo_tag_cache_total,
             complete=bool(self._photo_tag_cache_complete),
         )
-        pending = self._photo_tag_pending_paths
-        self._photo_tag_pending_paths = []
-        if pending and not self._tag_shutdown_requested:
-            self._start_photo_tag_cache_loader_if_needed(
-                pending,
-                reason="pending_on_demand",
-                allow_without_filters=True,
-            )
+        self._resume_pending_tag_lookups("pending_on_demand")
         worker.deleteLater()
 
     def _refresh_photo_tag_cache(self, paths: Iterable[str]) -> None:

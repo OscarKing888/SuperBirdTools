@@ -420,6 +420,9 @@ def test_open_search_during_shared_scan_keeps_latest_layer_and_undo(tmp_path, mo
         peer.close()
         peer.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # 扫描线程可能已启动，wait_for 就不会处理窗口事件。先交付旧窗口的失活事件，
+        # 避免它在搜索框打开后才到达，把待验证的弹窗关闭。
+        _APP.processEvents()
 
         panel.select(badge["id"])
         combo = panel.font

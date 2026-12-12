@@ -41,8 +41,10 @@ def test_single_and_ab_statuses_keep_independent_photos(window, tmp_path, monkey
     first = _photo(tmp_path, "甲.jpg")
     second = _photo(tmp_path, "乙.jpg")
     files = window._file_list
-    files._meta_cache[first] = {"ISO": 100, "Model": "相机甲", "LensModel": "镜头甲"}
-    files._meta_cache[second] = {"ISO": 3200, "Model": "相机乙", "LensModel": "镜头乙"}
+    # 这两张空白 JPEG 模拟已完整加载的照片。缺少 tags 会触发后台补读，
+    # 空白文件的实际 EXIF 结果会在主题切换的事件循环中替换这里的模拟数据。
+    files._meta_cache[first] = {"ISO": 100, "Model": "相机甲", "LensModel": "镜头甲", "tags": []}
+    files._meta_cache[second] = {"ISO": 3200, "Model": "相机乙", "LensModel": "镜头乙", "tags": []}
     monkeypatch.setattr(window, "_update_preview_focus_box", lambda *args, **kwargs: None)
     original_label = window.preview_panel._preview_status_label
     window._on_file_selected_from_list(first)
@@ -66,6 +68,7 @@ def test_single_and_ab_statuses_keep_independent_photos(window, tmp_path, monkey
         raise AssertionError("theme updates must not reload metadata or pixels")
 
     monkeypatch.setattr(files, "cached_preview_metadata_for_path", forbidden)
+    monkeypatch.setattr(files, "_start_metadata_loader", forbidden)
     monkeypatch.setattr(window.preview_panel, "set_image", forbidden)
     for scheme in ("dark", "light"):
         window._apply_ui_theme(scheme)

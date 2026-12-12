@@ -105,6 +105,8 @@ ExifTool 生命周期与 Viewer 共用 [`exiftool_runner.py`](../../app_common/e
 
 共享批量 XMP 读取通过 [`metadata_sqlite.py`](../../app_common/exif_io/metadata_sqlite.py) 复用本机 SQLite 解析缓存；所有 `PhotoMetaDataXMP` 成功写入都会异步刷新，外部修改在读取时核验侧车指纹。已提交的本地编辑优先于 XMP；`EditorPhotoListMetadataLoader` 先发布完整 SQLite 快照，再校验源数据，`EditorMetadataStoreWatch` 后台监听跨应用变化；可重建缓存失效时按原流程解析；容量、后台写入生命周期与诊断入口见 [Viewer 元数据缓存](../../SuperViewer/docs/ARCHITECTURE.md)。
 
+照片列表使用 [`read_full_metadata_snapshot()`](../../app_common/exif_io/reader.py) 的完整快照。在每批的首次指纹核验中，[`XmpReadBatch`](../../app_common/exif_io/xmp_sidecar.py) 记录侧车路径和小文件字节，没有侧车的照片无需逐一重扫目录。同名照片按各自的 RDF 资源提取字段，读取后重新核验。损坏的 XML 不能当成空侧车写入完整快照。缓存核验及容量见[批量读取说明](../../docs/metadata-store.md#浏览器批量读取)。BirdStamp 照片列表沿用自身的加载器和严格缩略图校验，Viewer 的共享工作池由宿主单独启用。
+
 “拍摄地点” `location` 使用共享 [shooting_location.py](../../app_common/shooting_location.py) 的 `XMP-superpicky:shooting_location` 文本，与 Viewer 编辑字段一致。[meta/normalize.py](../birdstamp/meta/normalize.py) 供模板、Overlay 预览/导出和 CLI 共用；不再拼接存储分析结果的 City/State/Country，也不以 GPS 代替地点，坐标仍由 `gps_text` 提供。自动字段路由固定读取已合并 XMP 的规范地点，清空侧车属性后不能回退到旧照片快照；空值沿用既有缺失字段显示规则。真实中文写入、修改/清空、原图及清晰度保留、Overlay 绘制回归见 [test_template_shooting_location.py](../tests/test_template_shooting_location.py)。
 
 [template_context.py](../birdstamp/gui/template_context.py) 是模板字段的主要定位入口：
