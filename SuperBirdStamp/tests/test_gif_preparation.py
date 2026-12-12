@@ -152,3 +152,16 @@ def test_corrupt_frame_fails_before_any_palette_work(tmp_path, monkeypatch):
             [*paths, broken], tmp_path / "broken.gif", durations_ms=[50, 50], loop=0,
             target_size=(96, 64), background_color="#000000",
         )
+
+
+def test_parallel_variants_match_single_output_encoding_byte_for_byte(tmp_path, monkeypatch):
+    paths = _frames(tmp_path, count=4)
+    options = dict(fps=20, repeat_fps=(10,), repeat_reverse=(True,), wechat_sticker=True,
+                   scale_factors=(.5, .25), background_color='#123456')
+    monkeypatch.setattr(gif_export, '_gif_prepare_memory_budget', lambda: 128 * 1024**2)
+    monkeypatch.setattr(gif_export.os, 'process_cpu_count', lambda: 1, raising=False)
+    sequential = gif_export.export_gif(paths, gif_export.GifExportOptions(tmp_path / '单路.gif', **options))
+    monkeypatch.setattr(gif_export.os, 'process_cpu_count', lambda: 4)
+    parallel = gif_export.export_gif(paths, gif_export.GifExportOptions(tmp_path / '并行.gif', **options))
+    assert len(parallel) == 4
+    assert [item.read_bytes() for item in parallel] == [item.read_bytes() for item in sequential]

@@ -7,6 +7,7 @@ from typing import Any
 from PIL import Image
 
 from birdstamp.gui import template_context as _template_context
+from birdstamp.export_preview import TemplatePreview
 
 @dataclass(slots=True)
 class VideoFrameJob:
@@ -24,4 +25,5 @@ class VideoFrameJob:
     crop_plan_prepared: bool = False
     # Prepared in export workers; previews keep using the ordinary lightweight job.
     export_metadata: Any = None
+    preview_overlay: TemplatePreview | None = None
 

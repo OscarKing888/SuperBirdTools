@@ -897,7 +897,12 @@ def _resolve_bird_box_for_image(
     if path is None:
         return None
 
+    from birdstamp.export_preview import PREVIEW_BIRD_BOX, PREVIEW_SIGNATURE
+
     signature = _source_signature(path)
+    detected = image.info.get(PREVIEW_BIRD_BOX)
+    if image.info.get(PREVIEW_SIGNATURE) == signature and isinstance(detected, tuple) and len(detected) == 4:
+        return detected
     if bird_box_lock is None:
         if signature in bird_box_cache:
             return bird_box_cache[signature]
@@ -1011,9 +1016,12 @@ def _compute_fixed_size_crop_plan(
 
 
 def _open_job_image_for_crop_plan(job: VideoFrameJob) -> tuple[Image.Image, bool]:
-    if job.source_image is not None:
-        return (job.source_image, False)
-    return (decode_image(job.path, decoder="auto"), True)
+    from birdstamp.export_preview import PREVIEW_SIGNATURE, matches_native_source
+
+    source = job.source_image
+    if source is not None and (PREVIEW_SIGNATURE not in source.info or matches_native_source(source, job.path, source.size)):
+        return source, False
+    return decode_image(job.path, decoder="auto"), True
 
 
 def prepare_uniform_auto_crop_plans(
@@ -1296,10 +1304,10 @@ def render_video_frame_context(
     settings = _clone_render_settings(job.settings, template_paths)
     raw_metadata = dict(job.raw_metadata or {})
 
-    if job.source_image is not None:
-        image = job.source_image.copy()
-    else:
-        image = decode_image(job.path, decoder="auto")
+    image, decoded = _open_job_image_for_crop_plan(job)
+    # 焦点框会直接写入输入图。其余阶段只读源像素，必要时在出口生成独立结果。
+    if not decoded and _parse_bool_value(settings.get("draw_focus"), False):
+        image = image.copy()
 
     precomputed_crop_plan = _normalize_precomputed_crop_plan(job.crop_plan)
     context = ImageProcContext(
@@ -1316,11 +1324,13 @@ def render_video_frame_context(
         bird_box_cache=cache,
         bird_box_lock=bird_box_lock,
     )
+    if not decoded and job.preview_overlay is not None and job.export_metadata is not None:
+        context.precomputed["preview_overlay"] = job.preview_overlay
     from .pipeline import build_default_image_proc_pipeline
 
     rendered_context = build_default_image_proc_pipeline(settings.get(PIPELINE_STAGE_ORDER_KEY)).process(context)
     rendered = rendered_context.image
-    # 管线输出已是独立 RGB 图时直接返回（source_image 已在上面复制），省去一次整图复制。
+    # 输出必须与作业持有的原图相互独立，调用方才能安全地关闭结果。
     rendered_context.image = rendered if rendered.mode == "RGB" and rendered is not job.source_image else rendered.convert("RGB")
     return rendered_context
 
@@ -1461,8 +1471,9 @@ def estimate_video_job_max_pixels(jobs: list[VideoFrameJob]) -> int:
             "EXIF:ImageHeight",
             "RawImageHeight",
         )
-        if width > 0 and height > 0:
-            max_pixels = max(max_pixels, width * height)
+        # 不在 GUI 中探测未读原图。混合大小的批次也要给未知画幅预留空间。
+        pixels = width * height if width > 0 and height > 0 else UNKNOWN_FRAME_PIXELS
+        max_pixels = max(max_pixels, pixels)
     return max_pixels
 
 
@@ -1507,10 +1518,7 @@ def resolve_video_render_workers(
     *,
     max_frame_pixels: int = 0,
 ) -> int:
-    """Compatibility policy for image export and sequence analysis.
-
-    Video frame preparation uses resolve_video_frame_budget independently.
-    """
+    """序列分析的兼容策略。视频帧准备独立使用 resolve_video_frame_budget。"""
     if pending_jobs <= 0:
         return 1
     requested = max(0, int(render_workers))
@@ -1850,8 +1858,11 @@ def _ensure_source_frame_cache(
     stats: VideoStageStats,
 ) -> tuple[str, Any, list[Path]]:
     from birdstamp.export_snapshot import prepare_export_jobs
-    prepare_export_jobs(jobs, cancel_event=cancel_event, refresh=True)
     total = len(jobs)
+    prepare_export_jobs(jobs, cancel_event=cancel_event, refresh=True,
+                        progress_callback=lambda done, count: _emit_progress(
+                            progress_callback, phase="metadata", current=done, total=count,
+                            message=f"已准备视频元数据 {done}/{count}"))
     # 缓存桶只由全局导出设置决定，与裁切计划无关；先建立它以便复用已保存的预计算结果。
     source_bucket_key = _render_cache_key(jobs, options)
     source_plan = create_frame_cache_plan(
@@ -1961,7 +1972,7 @@ def _ensure_source_frame_cache(
     if reused_count > 0:
         _emit_progress(
             progress_callback,
-            phase="render",
+            phase="source",
             current=reused_count,
             total=total,
             message=f"复用已缓存源帧 {reused_count}/{total} 帧。",
@@ -1986,7 +1997,7 @@ def _ensure_source_frame_cache(
     stats.workers = render_workers
     _emit_progress(
         progress_callback,
-        phase="render",
+        phase="source",
         current=reused_count,
         total=total,
         message=(
@@ -2024,7 +2035,7 @@ def _ensure_source_frame_cache(
         write_frame_manifest(source_plan, manifest, metadata=_source_frame_cache_metadata(total=total))
         _emit_progress(
             progress_callback,
-            phase="render",
+            phase="source",
             current=completed,
             total=total,
             message=f"已渲染源帧 {completed}/{total}: {frame_name}",
@@ -2094,7 +2105,7 @@ def _ensure_source_frame_cache(
             manifest_writer.record_written()
             _emit_progress(
                 progress_callback,
-                phase="render",
+                phase="source",
                 current=completed,
                 total=total,
                 message=f"已渲染源帧 {completed}/{total}: {frame_name}",
@@ -2598,8 +2609,15 @@ def _run_ffmpeg_command(
     *,
     cancel_event: threading.Event | None = None,
     cancel_message: str = "视频编码已中断，正在保留已完成帧。",
+    frame_callback: Callable[[int], None] | None = None,
 ) -> None:
-    with tempfile.TemporaryFile(mode="w+b") as stderr_file:
+    # 使用单独进度文件，避免 stdout 管道阻塞取消轮询。只消费完整行，兼容 Windows CRLF。
+    progress_dir = tempfile.TemporaryDirectory(prefix="birdstamp-ffmpeg-") if frame_callback else nullcontext()
+    with progress_dir as directory, tempfile.TemporaryFile(mode="w+b") as stderr_file:
+        if directory:
+            progress_file = Path(directory) / "progress.txt"
+            cmd = [cmd[0], "-progress", str(progress_file), *cmd[1:]]
+        offset = last_frame = 0
         popen_kwargs = _subprocess_popen_kwargs()
         popen_kwargs["stdout"] = subprocess.DEVNULL
         popen_kwargs["stderr"] = stderr_file
@@ -2610,6 +2628,22 @@ def _run_ffmpeg_command(
                     _terminate_process(process)
                     raise VideoExportCancelledError(cancel_message)
                 return_code = process.poll()
+                if frame_callback is not None:
+                    try:
+                        with progress_file.open("rb") as stream:
+                            stream.seek(offset)
+                            lines = stream.read().splitlines(keepends=True)
+                    except (FileNotFoundError, PermissionError):
+                        lines = ()
+                    for line in lines:
+                        if not line.endswith(b"\n"):
+                            break
+                        offset += len(line)
+                        if line.startswith(b"frame=") and line[6:].strip().isdigit():
+                            frame = int(line[6:])
+                            if frame > last_frame:
+                                frame_callback(frame)
+                                last_frame = frame
                 if return_code is not None:
                     if return_code != 0:
                         try:
@@ -2774,25 +2808,42 @@ def export_video(
             # 重复播放：硬链接出按时间线排列的序列，渲染缓存本身保持一帧一图。
             timeline = build_video_repeat_timeline(total, validated.fps, validated.repeat_fps)
             timeline_dir = _repeat_timeline_dir(work_dir)
-            link_timeline_frames(
-                [frames_dir / f"frame_{index:06d}.png" for index in range(1, total + 1)], timeline, timeline_dir,
-            )
+            def report_timeline(current):
+                count = timeline.encoded_frame_count
+                _emit_progress(progress_callback, phase="timeline", current=current, total=count,
+                               message=f"正在准备重复播放帧 {current}/{count}")
+
+            report_timeline(0)
+            try:
+                link_timeline_frames(
+                    [frames_dir / f"frame_{index:06d}.png" for index in range(1, total + 1)], timeline,
+                    timeline_dir, progress=report_timeline,
+                    check_cancel=lambda: _raise_if_cancel_requested(cancel_event, message="视频导出已中断。"),
+                )
+                _raise_if_cancel_requested(cancel_event, message="视频导出已中断。")
+            except BaseException:
+                shutil.rmtree(timeline_dir, ignore_errors=True)
+                raise
             encode_frames_dir = timeline_dir
             encode_fps = timeline.output_fps
         timeline_text = f" | {timeline.summary()}" if timeline is not None else ""
-        _emit_progress(
-            progress_callback,
-            phase="encode",
-            current=total,
-            total=total,
-            message=f"正在编码视频: {output_path.name}{timeline_text}",
-        )
+        encoded_total = timeline.encoded_frame_count if timeline is not None else total
+
+        def report_encoding(frame):
+            current = min(encoded_total, frame)
+            _emit_progress(progress_callback, phase="encode", current=current, total=encoded_total,
+                           message=f"正在编码视频 {current}/{encoded_total}: {output_path.name}{timeline_text}")
+
+        report_encoding(0)
         cmd = build_ffmpeg_command(
             ffmpeg_path, encode_frames_dir, validated, output_path=temp_output_path, input_fps=encode_fps,
         )
         _log.info("video export ffmpeg command: %s", cmd)
         try:
-            _export_stage_callable("_run_ffmpeg_command")(cmd, cancel_event=cancel_event)
+            _export_stage_callable("_run_ffmpeg_command")(
+                cmd, cancel_event=cancel_event,
+                **({"frame_callback": report_encoding} if progress_callback is not None else {}),
+            )
         finally:
             if timeline is not None:
                 shutil.rmtree(encode_frames_dir, ignore_errors=True)
@@ -2800,13 +2851,14 @@ def export_video(
         if not temp_output_path.is_file():
             raise RuntimeError(f"视频编码完成但输出文件不存在: {temp_output_path}")
 
+        _raise_if_cancel_requested(cancel_event, message="视频导出已中断，正在保留已完成帧。")
         os.replace(temp_output_path, output_path)
 
         _emit_progress(
             progress_callback,
             phase="done",
-            current=total,
-            total=total,
+            current=encoded_total,
+            total=encoded_total,
             message=f"视频导出完成: {output_path}{timeline_text}",
         )
         if not validated.preserve_temp_files:

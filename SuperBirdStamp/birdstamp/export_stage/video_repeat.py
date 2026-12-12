@@ -83,7 +83,8 @@ def build_video_repeat_timeline(frame_count: int, fps: float, repeat_fps: Sequen
     return VideoRepeatTimeline(segment_fps, output_fps, frame_count, tuple(indices))
 
 
-def link_timeline_frames(frame_paths: Sequence[Path], timeline: VideoRepeatTimeline, target_dir: Path) -> None:
+def link_timeline_frames(frame_paths: Sequence[Path], timeline: VideoRepeatTimeline, target_dir: Path,
+                         *, check_cancel=lambda: None, progress=lambda current: None) -> None:
     """在 ``target_dir`` 生成 ``frame_%06d.png`` 序列；优先硬链接，不支持时复制。"""
     if len(frame_paths) != timeline.input_frame_count:
         raise ValueError(f"视频帧数量不一致: {len(frame_paths)} != {timeline.input_frame_count}")
@@ -92,15 +93,19 @@ def link_timeline_frames(frame_paths: Sequence[Path], timeline: VideoRepeatTimel
     target_dir.mkdir(parents=True)
     can_link = True
     for output_index, frame_index in enumerate(timeline.frame_indices, start=1):
+        check_cancel()
         source = frame_paths[frame_index]
         target = target_dir / f"frame_{output_index:06d}.png"
         if can_link:
             try:
                 os.link(source, target)
-                continue
             except OSError:
                 can_link = False
-        shutil.copyfile(source, target)
+        if not can_link:
+            shutil.copyfile(source, target)
+        # 短时间内可能创建成千上万个硬链接，合并通知避免阻塞 GUI。
+        if output_index % 32 == 0 or output_index == timeline.encoded_frame_count:
+            progress(output_index)
 
 
 __all__ = [

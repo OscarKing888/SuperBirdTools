@@ -10,6 +10,10 @@ from typing import Callable, Sequence
 
 from PIL import Image, ImageColor, ImageOps
 
+from app_common.image_formats import RAW_EXTENSIONS
+from birdstamp.export_workers import run_export_tasks
+from birdstamp.export_stage.sequence_export_workers import resolve_sequence_export_workers
+
 PRESETS = {
     'vertical': ('纵向长图', 1, 0),
     'horizontal': ('横向拼图', 0, 1),
@@ -148,10 +152,39 @@ def _check_cancel(cancel):
         raise CollageCancelled()
 
 
+def collage_signature(paths, options):
+    """顺序、来源或版式变化都会使上次拼图失效。"""
+    def stamp(path):
+        path = Path(path).resolve()
+        stat = path.stat()
+        return path, stat.st_size, stat.st_mtime_ns
+
+    return options, tuple(stamp(path) for path in paths)
+
+
+@dataclass(frozen=True)
+class CollagePreview:
+    signature: tuple
+    overlays: dict | None
+    image: Image.Image
+
+
+def _source_properties(path):
+    from birdstamp.decoders.image_decoder import read_decoded_image_size
+
+    path = Path(path)
+    size = read_decoded_image_size(path)
+    if path.suffix.lower() in RAW_EXTENSIONS:
+        return size, False
+    # 仅查看文件头，不再为每张素材解码一张 64 px 的探测图。
+    with Image.open(path) as image:
+        return size, 'A' in image.getbands() or 'transparency' in image.info
+
+
 def render_collage(paths: Sequence[Path], options: CollageOptions, *, preview_edge: int | None = None,
                    cancel: Callable[[], bool] = lambda: False,
                    progress: Callable[[int, int], None] = lambda done, total: None):
-    """返回 (图像, 原生布局)。逐张解码，预览按最终画幅缩小，输出只持有一张源图。"""
+    """素材有界并行解码，协调线程合成。原生尺寸的预览与成片使用同一采样。"""
     from birdstamp.decoders.image_decoder import decode_image, decode_image_for_preview
     if not 1 <= len(paths) <= MAX_IMAGES:
         raise ValueError(f'请添加 1–{MAX_IMAGES} 张照片')
@@ -161,49 +194,60 @@ def render_collage(paths: Sequence[Path], options: CollageOptions, *, preview_ed
     sizes, alpha_flags = [], []
     for path in paths:
         _check_cancel(cancel)
-        with decode_image_for_preview(Path(path), max_long_edge=64) as probe:
-            size = probe.info.get('birdstamp_source_properties', {}).get('size', probe.size)
-            sizes.append(tuple(size))
-            alpha_flags.append(probe.info.get('birdstamp_source_properties', {}).get('has_alpha', False))
+        source_size, alpha = _source_properties(path)
+        sizes.append(source_size)
+        alpha_flags.append(alpha)
     plan = plan_collage(sizes, options)
     scale = min(1.0, max(1, preview_edge) / max(plan.size)) if preview_edge is not None else 1.0
     size = tuple(max(1, round(v * scale)) for v in plan.size)
     canvas = Image.new('RGB', size, options.background)
-    try:
-        for index, (path, box, source_size, has_alpha) in enumerate(zip(paths, plan.boxes, sizes, alpha_flags)):
+    def prepare(index):
+        _check_cancel(cancel)
+        path, source_size = paths[index], sizes[index]
+        x, y, right, bottom = (round(v * scale) for v in plan.boxes[index])
+        target = (max(1, right - x), max(1, bottom - y))
+        limit = None
+        if scale < 1:
+            factor = max(target[0] / source_size[0], target[1] / source_size[1])
+            limit = min(4096, max(64, math.ceil(max(source_size) * factor)))
+        if alpha_flags[index]:
+            # 照片解码器统一输出 RGB，拼图素材需将透明区留给用户选择的背景。
+            with Image.open(path) as original:
+                if limit is not None:
+                    original.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+                ImageOps.exif_transpose(original, in_place=True)
+                source = original.convert('RGBA')
+        elif limit is None:
+            source = decode_image(Path(path))
+        else:
+            source = decode_image_for_preview(Path(path), max_long_edge=limit)
+        try:
             _check_cancel(cancel)
-            x, y, right, bottom = (round(v * scale) for v in box)
-            target = (max(1, right - x), max(1, bottom - y))
-            limit = None
-            if preview_edge is not None:
-                factor = max(target[0] / source_size[0], target[1] / source_size[1])
-                limit = min(4096, max(64, math.ceil(max(source_size) * factor)))
-            if has_alpha:
-                # 照片解码器统一输出 RGB；拼图素材需将透明区留给用户选择的背景。
-                with Image.open(path) as original:
-                    if limit is not None:
-                        original.thumbnail((limit, limit), Image.Resampling.LANCZOS)
-                    ImageOps.exif_transpose(original, in_place=True)
-                    source = original.convert('RGBA')
-            elif limit is None:
-                source = decode_image(Path(path))
+            method = ImageOps.fit if options.fit == 'cover' and (options.cell_size is None or (cols and rows)) else ImageOps.contain
+            tile = method(source, target, method=Image.Resampling.LANCZOS)
+            return tile, (x + (target[0] - tile.width) // 2, y + (target[1] - tile.height) // 2)
+        finally:
+            source.close()
+
+    def paste(index, result):
+        tile, position = result
+        try:
+            if 'A' in tile.getbands():
+                with tile.getchannel('A') as alpha:
+                    canvas.paste(tile, position, alpha)
             else:
-                source = decode_image_for_preview(Path(path), max_long_edge=limit)
-            try:
-                method = ImageOps.fit if options.fit == 'cover' and (options.cell_size is None or (cols and rows)) else ImageOps.contain
-                tile = method(source, target, method=Image.Resampling.LANCZOS)
-                try:
-                    position = (x + (target[0] - tile.width) // 2, y + (target[1] - tile.height) // 2)
-                    if 'A' in tile.getbands():
-                        with tile.getchannel('A') as alpha:
-                            canvas.paste(tile, position, alpha)
-                    else:
-                        canvas.paste(tile, position)
-                finally:
-                    tile.close()
-            finally:
-                source.close()
-            progress(index + 1, len(paths))
+                canvas.paste(tile, position)
+        finally:
+            tile.close()
+        progress(index + 1, len(paths))
+
+    try:
+        pixels = max(max(w * h for w, h in sizes),
+                     max((r - x) * (b - y) for x, y, r, b in plan.boxes))
+        workers = resolve_sequence_export_workers(0, len(paths), max_frame_pixels=pixels)
+        run_export_tasks(range(len(paths)), prepare, workers=workers, ordered=True,
+                         check_cancel=lambda: _check_cancel(cancel), completed=paste,
+                         discard=lambda result: result[0].close())
         _check_cancel(cancel)
         return canvas, plan
     except BaseException:
@@ -212,6 +256,7 @@ def render_collage(paths: Sequence[Path], options: CollageOptions, *, preview_ed
 
 
 def export_collage(paths: Sequence[Path], options: CollageOptions, output: Path, *, overlays=None,
+                   preview: CollagePreview | None = None,
                    cancel=lambda: False, progress=lambda done, total: None) -> Path:
     """同目录暂存后替换目标，失败/取消保留已有文件，禁止覆盖任何输入照片。"""
     output = Path(output)
@@ -220,10 +265,20 @@ def export_collage(paths: Sequence[Path], options: CollageOptions, output: Path,
     for path in paths:
         if output.resolve() == Path(path).resolve() or (output.exists() and os.path.samefile(path, output)):
             raise ValueError('不能将拼图覆盖到输入照片，请另选输出文件')
-    result, _ = render_collage(paths, options, cancel=cancel, progress=progress)
+    _check_cancel(cancel)
+    signature = collage_signature(paths, options)
+    total = len(paths) + 2  # 素材、叠加层、最终编码与发布。
+    reused = (preview is not None and preview.signature == signature and preview.overlays == overlays
+              and options.cell_size is None and preview.image.size == (options.width, options.height))
+    if reused:
+        result = preview.image
+    else:
+        result, _ = render_collage(paths, options, cancel=cancel,
+                                   progress=lambda done, _: progress(done, total))
     temporary = None
     try:
-        if overlays:
+        _check_cancel(cancel)
+        if not reused and overlays:
             from birdstamp.overlays.render import build_scene, compose_scene
             scene = build_scene(overlays, result.size)
             try:
@@ -232,6 +287,7 @@ def export_collage(paths: Sequence[Path], options: CollageOptions, output: Path,
                 scene.close()
             result.close()
             result = composed
+        progress(total - 1, total)
         _check_cancel(cancel)
         with tempfile.NamedTemporaryFile(prefix='.birdstamp-collage-', suffix=output.suffix,
                                          dir=output.parent, delete=False) as stream:
@@ -242,9 +298,13 @@ def export_collage(paths: Sequence[Path], options: CollageOptions, output: Path,
         else:
             result.save(temporary, format='PNG')
         _check_cancel(cancel)
+        if signature != collage_signature(paths, options):
+            raise RuntimeError('导出期间拼图素材发生变化，请重新导出')
         os.replace(temporary, output)
+        progress(total, total)
         return output
     finally:
-        result.close()
+        if not reused:
+            result.close()
         if temporary is not None:
             temporary.unlink(missing_ok=True)

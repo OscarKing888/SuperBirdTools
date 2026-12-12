@@ -294,51 +294,147 @@ def export_gif(
 
     total_outputs = len(output_specs)
     written_paths: list[Path] = []
-    for index, (scale, variant_output_path) in enumerate(output_specs, start=1):
+    # 调色板与编码器都持有帧。按整段时间线估算各版本驻留成本，装不下时分批处理。
+    outputs = []
+    for index, (scale, path) in enumerate(output_specs, 1):
+        size = (_wechat_size(target_size) if scale is None else _scaled_target_size(target_size, scale))
+        outputs.append(_GifOutput(index, path, size, scale is None))
+    if len({item.path for item in outputs}) != len(outputs):
+        raise ValueError("不同缩放比例生成了同名 GIF，请调整比例。")
+
+    def notify(item, current, phase="encode"):
+        if phase == "done":
+            message = (f"已生成 GIF {item.index}/{total_outputs}: {item.path.name}"
+                       f" ({item.path.stat().st_size / 1_000_000:.2f} MB) | {timing.summary()}")
+        elif current == timing.encoded_frame_count:
+            message = f"正在写入 GIF {item.index}/{total_outputs}: {item.path.name} | {timing.summary()}"
+        else:
+            message = (f"GIF {item.index}/{total_outputs} 已准备编码帧 {current}/{timing.encoded_frame_count}"
+                       f" | {timing.summary()}")
+        _emit_progress(report, phase=phase, current=current, total=timing.encoded_frame_count, message=message,
+                       timing=timing, output_index=item.index, total_outputs=total_outputs)
+
+    for batch in _gif_output_batches(outputs, timing.encoded_frame_count):
         check_cancel()
-        variant_target_size = _scaled_target_size(target_size, scale if scale is not None else 1.0)
-        _emit_progress(
-            progress_callback,
-            phase="encode",
-            current=0,
-            total=timing.encoded_frame_count,
-            message=f"正在合成 GIF {index}/{total_outputs}: {variant_output_path.name} | {timing.summary()}",
-            timing=timing,
-            output_index=index,
-            total_outputs=total_outputs,
-        )
-        save_variant = _save_wechat_gif_variant if scale is None else _save_gif_variant
-        with tempfile.TemporaryDirectory(prefix=".birdstamp-gif-", dir=variant_output_path.parent) as folder:
-            staged = Path(folder) / variant_output_path.name
-            save_variant(
-                sampled_frame_paths,
-                staged,
-                durations_ms=timing.durations_ms,
-                loop=validated.loop,
-                target_size=variant_target_size,
-                background_color=validated.background_color,
-                frame_prepared_callback=lambda current: _emit_progress(
-                    report, phase="encode", current=current, total=timing.encoded_frame_count,
-                    message=f"GIF {index}/{total_outputs} 已准备编码帧 {current}/{timing.encoded_frame_count} | {timing.summary()}",
-                    timing=timing, output_index=index, total_outputs=total_outputs,
-                ),
-            )
-            check_cancel()
-            os.replace(staged, variant_output_path)
-        written_paths.append(variant_output_path)
-        _emit_progress(
-            progress_callback,
-            phase="done",
-            current=timing.encoded_frame_count,
-            total=timing.encoded_frame_count,
-            message=f"已生成 GIF {index}/{total_outputs}: {variant_output_path.name}"
-            f" ({variant_output_path.stat().st_size / 1_000_000:.2f} MB) | {timing.summary()}",
-            timing=timing,
-            output_index=index,
-            total_outputs=total_outputs,
-        )
+        with tempfile.TemporaryDirectory(prefix=".birdstamp-gif-", dir=output_path.parent) as folder:
+            _encode_output_batch(batch, sampled_frame_paths, validated, timing, target_size,
+                                 Path(folder), check_cancel, notify)
+            for item in batch:
+                check_cancel()
+                os.replace(Path(folder) / item.path.name, item.path)
+                written_paths.append(item.path)
+                notify(item, timing.encoded_frame_count, "done")
 
     return written_paths
+
+
+@dataclass(frozen=True)
+class _GifOutput:
+    index: int
+    path: Path
+    size: tuple[int, int]
+    wechat: bool
+
+
+def _wechat_size(size):
+    return _scaled_target_size(size, min(1., WECHAT_GIF_MAX_LONG_EDGE / max(size)))
+
+
+def _gif_output_batches(outputs, frame_count):
+    # 留一半给并行解码和缩放；每像素预留调色板、Pillow 副本及临时差分图。
+    limit = _gif_prepare_memory_budget() // 2
+    cores = min(4, max(1, getattr(os, "process_cpu_count", os.cpu_count)() or 1))
+    batch, used = [], 0
+    for item in outputs:
+        cost = frame_count * item.size[0] * item.size[1] * 4
+        if batch and (used + cost > limit or len(batch) >= cores):
+            yield batch
+            batch, used = [], 0
+        batch.append(item)
+        used += cost
+    if batch:
+        yield batch
+
+
+def _encode_output_batch(batch, paths, options, timing, target_size, folder, check_cancel, notify):
+    """同一组尺寸共享一次源图解码。不同编码器使用独立 P 帧，避免 Pillow 修改共享图像。"""
+    from birdstamp.export_workers import run_export_tasks
+
+    for item in batch:
+        notify(item, 0)
+    if len(batch) == 1:
+        item = batch[0]
+        save = _save_wechat_gif_variant if item.wechat else _save_gif_variant
+        save(paths, folder / item.path.name, durations_ms=timing.durations_ms, loop=options.loop,
+             target_size=target_size if item.wechat else item.size, background_color=options.background_color,
+             frame_prepared_callback=lambda current: notify(item, current))
+        return
+
+    counts = Counter(paths)
+    prepared = {item: {} for item in batch}
+    done = 0
+
+    def prepare(path):
+        frames = {}
+        try:
+            with Image.open(path) as source:
+                source.load()
+                for size in dict.fromkeys(item.size for item in batch):
+                    check_cancel()
+                    with normalize_gif_frame_size(source, size, background_color=options.background_color) as frame:
+                        frames[size] = frame.convert("P", palette=Image.Palette.ADAPTIVE)
+            return frames
+        except BaseException:
+            close_frames(frames)
+            raise
+
+    def close_frames(frames):
+        for image in frames.values():
+            image.close()
+
+    def accept(path, frames):
+        nonlocal done
+        try:
+            shared = {}
+            for item in batch:
+                if item.size not in shared:
+                    shared[item.size] = prepared[item][path] = frames.pop(item.size)
+                else:
+                    prepared[item][path] = shared[item.size].copy()
+            done += counts[path]
+            for item in batch:
+                notify(item, done)
+        finally:
+            close_frames(frames)
+
+    def encode(item):
+        check_cancel()
+        _write_palette_gif(paths, prepared[item], folder / item.path.name, timing.durations_ms,
+                           options.loop, item.wechat)
+
+    try:
+        # 原始包围画幅已覆盖全部输入，直接用于内存估算，避免再打开全部文件头。
+        workers = _palette_worker_count(len(counts), target_size[0] * target_size[1],
+                                        _gif_prepare_memory_budget() // 2)
+        run_export_tasks(counts, prepare, workers=workers, check_cancel=check_cancel,
+                         completed=accept, discard=close_frames)
+        with ThreadPoolExecutor(max_workers=len(batch), thread_name_prefix="birdstamp-gif-write") as pool:
+            for future in [pool.submit(encode, item) for item in batch]:
+                future.result()
+    finally:
+        for frames in prepared.values():
+            close_frames(frames)
+    for item in batch:
+        if item.wechat:
+            candidate = folder / item.path.name
+            size = candidate.stat().st_size
+            if size > WECHAT_GIF_MAX_BYTES:
+                check_cancel()
+                _save_wechat_gif_variant(
+                    paths, candidate, durations_ms=timing.durations_ms, loop=options.loop,
+                    target_size=target_size, background_color=options.background_color,
+                    frame_prepared_callback=lambda current: notify(item, current), previous_bytes=size,
+                )
 
 
 def _save_wechat_gif_variant(
@@ -350,6 +446,7 @@ def _save_wechat_gif_variant(
     target_size: tuple[int, int],
     background_color: str,
     frame_prepared_callback: Callable[[int], None] | None = None,
+    previous_bytes: int = 0,
 ) -> None:
     """Encode and measure each candidate; publish only a size-checked GIF.
 
@@ -357,10 +454,18 @@ def _save_wechat_gif_variant(
     convergence but never substitute for measuring the encoded file. Even an
     unusually long clip whose frame overhead exceeds the budget fails safely.
     """
-    size = _scaled_target_size(target_size, min(1.0, WECHAT_GIF_MAX_LONG_EDGE / max(target_size)))
+    size = _wechat_size(target_size)
+    byte_count = previous_bytes
     with tempfile.TemporaryDirectory(prefix=".birdstamp-wechat-", dir=output_path.parent) as temporary:
         candidate = Path(temporary) / "candidate.gif"
         while True:
+            if byte_count > WECHAT_GIF_MAX_BYTES:
+                if size == (1, 1):
+                    raise ValueError("微信表情 GIF 无法在保留全部帧和时长的情况下压缩到 5 MB，请减少照片数量。")
+                ratio = max(0.5, min(0.85, math.sqrt(WECHAT_GIF_MAX_BYTES / byte_count) * 0.95))
+                # 始终按原画幅计算，避免多次取整使宽高比逐渐偏移。
+                long_edge = max(1, int(max(size) * ratio))
+                size = _scaled_target_size(target_size, long_edge / max(target_size))
             _save_gif_variant(
                 frame_paths, candidate, durations_ms=durations_ms, loop=loop,
                 target_size=size, background_color=background_color,
@@ -370,12 +475,6 @@ def _save_wechat_gif_variant(
             if byte_count <= WECHAT_GIF_MAX_BYTES:
                 os.replace(candidate, output_path)
                 return
-            if size == (1, 1):
-                raise ValueError("微信表情 GIF 无法在保留全部帧和时长的情况下压缩到 5 MB，请减少照片数量。")
-            ratio = max(0.5, min(0.85, math.sqrt(WECHAT_GIF_MAX_BYTES / byte_count) * 0.95))
-            # Scale from the original canvas to avoid accumulating aspect-ratio rounding.
-            long_edge = max(1, int(max(size) * ratio))
-            size = _scaled_target_size(target_size, long_edge / max(target_size))
 
 
 def _gif_prepare_memory_budget() -> int:
@@ -394,9 +493,13 @@ def _gif_prepare_workers(frame_paths: Sequence[Path], target_size: tuple[int, in
     for path in frame_paths:
         with Image.open(path) as source:
             max_pixels = max(max_pixels, source.width * source.height)
+    return _palette_worker_count(len(frame_paths), max_pixels, _gif_prepare_memory_budget())
+
+
+def _palette_worker_count(count, max_pixels, budget):
     cpu_count = max(1, getattr(os, "process_cpu_count", os.cpu_count)() or 1)
-    memory_workers = max(1, _gif_prepare_memory_budget() // (max_pixels * 24))
-    return max(1, min(8, cpu_count, memory_workers, len(frame_paths)))
+    memory_workers = max(1, budget // (max_pixels * 24))
+    return max(1, min(8, cpu_count, memory_workers, count))
 
 
 def _prepare_gif_palette_frame(
@@ -471,23 +574,10 @@ def _save_gif_variant(
             frame_paths, target_size, background_color, prepared, frame_prepared_callback,
         )
         prepared_at = perf_counter()
-        frames = [prepared[path] for path in frame_paths]
-
-        primary = frames[0]
-        append_frames = frames[1:]
-        primary.save(
-            output_path,
-            format="GIF",
-            save_all=True,
-            append_images=append_frames,
-            duration=list(durations_ms),
-            loop=max(0, int(loop)),
-            optimize=optimize,
-            disposal=2,
-        )
+        _write_palette_gif(frame_paths, prepared, output_path, durations_ms, loop, optimize)
         _LOG.info("gif encode frames=%s unique_frames=%s size=%sx%s workers=%s "
                   "prepare_s=%.3f write_s=%.3f output=%s",
-                  len(frames), len(prepared), *target_size, workers,
+                  len(frame_paths), len(prepared), *target_size, workers,
                   prepared_at - started, perf_counter() - prepared_at, output_path)
     finally:
         for frame in prepared.values():
@@ -495,6 +585,12 @@ def _save_gif_variant(
                 frame.close()
             except Exception:
                 pass
+
+
+def _write_palette_gif(paths, prepared, output, durations, loop, optimize):
+    frames = [prepared[path] for path in paths]
+    frames[0].save(output, format="GIF", save_all=True, append_images=frames[1:],
+                   duration=list(durations), loop=max(0, int(loop)), optimize=optimize, disposal=2)
 
 
 def _scaled_target_size(target_size: tuple[int, int], scale: float) -> tuple[int, int]:

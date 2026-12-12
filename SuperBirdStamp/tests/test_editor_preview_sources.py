@@ -184,8 +184,10 @@ def test_first_repeat_cancels_slow_denoised_upgrade_even_if_next_quick_frame_mis
     paths = [_source(tmp_path, f'缺缓存{index}.png') for index in range(3)]
     for path in paths:
         _output(path)
-    _prepare(window, monkeypatch, paths)
     transport = window.sequence_transport
+    # 选图等待清晰预览时就可能触发整组预取。先隔离预取，稳定构造下一张缺缓存的情况。
+    transport._source_scan_timer.blockSignals(True)
+    _prepare(window, monkeypatch, paths)
     transport._source_scan_timer.stop()
     monkeypatch.setattr(transport, '_request_source_frames', lambda: None)
     transport._source_cache[window._source_signature(paths[1])] = (Image.new('RGB', (160, 80), 'green'), (160, 80))
@@ -204,6 +206,7 @@ def test_first_repeat_cancels_slow_denoised_upgrade_even_if_next_quick_frame_mis
         wait_until(entered.is_set)
         assert window.current_path == paths[1]
         assert window._preview_is_quick
+        assert window._source_signature(paths[2]) not in transport._source_cache
         _send(target, QEvent.Type.KeyPress, repeat=True)
         transport.timer.stop()
         release.set()

@@ -248,3 +248,33 @@ def test_gif_named_single_image_target_is_normalized_to_real_image_format():
     assert exporter._normalized_image_export_target(Path("out.gif"), default_suffix="png") == Path("out.png")
     with pytest.raises(ValueError, match="不支持"):
         exporter._save_image(Image.new("RGB", (2, 2)), Path("out.gif"), source_path=Path("source.jpg"))
+
+
+@pytest.mark.parametrize('suffix', ['.png', '.jpg'])
+def test_repeat_ordinary_export_reuses_only_unchanged_pairs(tmp_path, image_index, monkeypatch, suffix):
+    from birdstamp.gui import editor_exporter
+
+    jobs = _jobs(tmp_path)
+    targets = [tmp_path / f'结果{i}{suffix}' for i in range(len(jobs))]
+    exporter = _Exporter()
+    completed, failed = exporter._export_render_jobs_to_images(jobs, targets, label='导出')
+    assert not failed
+    exporter._remember_exported_images(jobs, targets, completed)
+    calls = []
+    original = editor_exporter.render_video_frame
+
+    def track(job, **kwargs):
+        calls.append(job.path)
+        return original(job, **kwargs)
+
+    monkeypatch.setattr(editor_exporter, 'render_video_frame', track)
+    copied = [tmp_path / f'新位置{i}{suffix}' for i in range(len(jobs))]
+    assert not exporter._export_render_jobs_to_images(jobs, copied, label='导出')[1]
+    assert not calls
+    for old, new in zip(targets, copied):
+        assert old.read_bytes() == new.read_bytes()
+        assert old.with_suffix('.xmp').read_bytes() == new.with_suffix('.xmp').read_bytes()
+    targets[0].with_suffix('.xmp').write_text('侧车已修改', encoding='utf8')
+    assert not exporter._export_render_jobs_to_images(jobs, targets, label='导出')[1]
+    assert calls == [jobs[0].path]
+    assert '侧车已修改' not in targets[0].with_suffix('.xmp').read_text(encoding='utf8')

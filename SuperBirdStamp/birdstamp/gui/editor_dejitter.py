@@ -1483,7 +1483,8 @@ class _BirdStampDejitterMixin:
         self._dejitter_export_last_output_dir = Path(destination)
         self._save_remembered_output_dir('last_dejitter_output_dir', Path(destination), workspace_setting=False)
         worker = EditorSequenceExportWorker(token=self._sequence_epoch, sequence=sequence,
-                                            destination=destination,
+                                            destination=destination, cache=SequencePreviewCache(),
+                                            sharp_frames=self._sequence_frames,
                                             intersection_only=self.dejitter_export_intersection_check.isChecked(),
                                             output_format=self.dejitter_output_format.currentData(), parent=self)
         self._sequence_worker = worker

@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QProgressBar,
     QRadioButton,
     QSizePolicy,
     QSpinBox,
@@ -257,6 +258,11 @@ class VideoExportPanel(CollapsibleSection):
         self.hint_label.setWordWrap(True)
         root.addWidget(self.hint_label)
 
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("视频导出进度")
+        self.progress.setRange(0, 10000)
+        self.progress.hide()
+        root.addWidget(self.progress)
         self.status_label = QLabel("")
         self.status_label.setStyleSheet("color: #7A7A7A; font-size: 11px;")
         self.status_label.setWordWrap(True)
@@ -579,9 +585,23 @@ class VideoExportPanel(CollapsibleSection):
         self.preserve_temp_files_check.setEnabled(not busy)
         self.export_button.setVisible(not busy)
         self.cancel_button.setVisible(busy)
+        if busy:
+            self.progress.setValue(0)
+            self.progress.setFormat("准备视频 · %p%")
+        self.progress.setVisible(busy)
+        self.status_label.setVisible(not busy)
         self.busyChanged.emit()
         if status_text is not None:
             self.set_status_text(status_text)
+
+    def set_export_progress(self, event):
+        if not self._busy:
+            return
+        stage = {"metadata": "元数据", "prepare": "裁切", "source": "渲染源帧",
+                 "render": "准备视频帧", "timeline": "重复播放帧", "encode": "编码", "done": "完成", "cancel": "正在停止"}
+        self.progress.setValue(max(self.progress.value(), int(event.fraction * 10000)))
+        self.progress.setFormat(f"{stage.get(event.phase, '视频')} {event.current}/{event.total} · %p%")
+        self.progress.setToolTip(event.message)
 
     def set_status_text(self, text: str) -> None:
         self.status_label.setText(str(text or "").strip())
@@ -601,6 +621,7 @@ class VideoExportWorker(QThread):
     """后台视频导出线程。"""
 
     progressTextChanged = pyqtSignal(str)
+    progressChanged = pyqtSignal(object)
     exportSucceeded = pyqtSignal(str)
     exportCancelled = pyqtSignal(str)
     exportFailed = pyqtSignal(str)
@@ -613,9 +634,11 @@ class VideoExportWorker(QThread):
         dirty_path_keys: set[str] | None = None,
         job_seeds: list[VideoExportJobSeed] | None = None,
         parent: QWidget | None = None,
+        *, owns_job_sources: bool = False,
     ) -> None:
         super().__init__(parent)
         self._jobs = jobs
+        self._owns_job_sources = owns_job_sources
         self._options = options
         self._template_paths = template_paths or {}
         self._dirty_path_keys = set(dirty_path_keys or set())
@@ -625,6 +648,10 @@ class VideoExportWorker(QThread):
     def cancel(self) -> None:
         self._cancel_event.set()
 
+    def _report_progress(self, event):
+        self.progressChanged.emit(event)
+        self.progressTextChanged.emit(event.message)
+
     def run(self) -> None:
         try:
             jobs = self._prepare_jobs() if self._job_seeds else self._jobs
@@ -633,7 +660,7 @@ class VideoExportWorker(QThread):
                 self._options,
                 template_paths=self._template_paths,
                 dirty_path_keys=self._dirty_path_keys,
-                progress_callback=lambda progress: self.progressTextChanged.emit(progress.message),
+                progress_callback=self._report_progress,
                 cancel_event=self._cancel_event,
             )
         except VideoExportCancelledError as exc:
@@ -642,6 +669,12 @@ class VideoExportWorker(QThread):
         except Exception as exc:
             self.exportFailed.emit(str(exc))
             return
+        finally:
+            if self._owns_job_sources:
+                for job in self._jobs:
+                    if job.source_image is not None:
+                        job.source_image.close()
+                    job.preview_overlay = None
         self.exportSucceeded.emit(str(output_path))
 
     def _prepare_jobs(self) -> list[VideoFrameJob]:

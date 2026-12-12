@@ -90,13 +90,31 @@ def prepare_export_job(job):
 
 
 def prepare_export_jobs(jobs, *, progress_callback=None, cancel_event=None, refresh=False):
-    for index, job in enumerate(jobs, 1):
+    from birdstamp.export_workers import run_export_tasks
+    from birdstamp.export_stage.sequence_export_workers import resolve_sequence_export_workers
+
+    def check_cancel():
         if cancel_event is not None and cancel_event.is_set():
             from birdstamp.export_stage.video_export_cancelled_error import VideoExportCancelledError
             raise VideoExportCancelledError("导出已取消。")
+
+    def prepare(job):
+        check_cancel()
         if refresh:
             job.export_metadata = None
         prepare_export_job(job)
+
+    count = 0
+
+    def completed(job, result):
+        nonlocal count
+        count += 1
         if progress_callback is not None:
-            progress_callback(index, len(jobs))
+            progress_callback(count, len(jobs))
+
+    check_cancel()
+    if jobs:
+        # 每个线程有独立的 ExifTool 会话，限制同时驻留的子进程数。
+        workers = min(8, resolve_sequence_export_workers(0, len(jobs)))
+        run_export_tasks(jobs, prepare, workers=workers, check_cancel=check_cancel, completed=completed)
     return jobs

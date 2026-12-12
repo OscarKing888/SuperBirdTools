@@ -170,3 +170,45 @@ def test_disk_budget_evicts_old_results_but_keeps_active_quick_frames(sequence, 
     assert (cache.root / current.input_key / 'manifest.json').is_file()
     assert (cache.root / current.input_key / 'quick-0.png').is_file()
     assert not list(cache.root.glob('*/sharp-*.png'))
+
+
+@pytest.mark.parametrize('mode', ['memory', 'disk', 'wrong_size', 'replaced', 'quick'])
+def test_export_only_reuses_native_sharp_frames(sequence, tmp_path, monkeypatch, mode):
+    from birdstamp.export_stage import sequence_export
+
+    seeds, _ = sequence
+    cache = SequencePreviewCache(tmp_path / 'cache')
+    first, quick, errors = run_worker(seeds, cache)
+    assert not errors and first and quick
+    result, frame = first[0]
+    key = path_key(seeds[0].path)
+    original = sequence_export.render_sequence_preview_frame
+    rendered = []
+
+    def track(sequence, path, **kwargs):
+        rendered.append(path)
+        return original(sequence, path, **kwargs)
+
+    monkeypatch.setattr(sequence_export, 'render_sequence_preview_frame', track)
+    if mode == 'wrong_size':
+        frame = replace(frame, image=frame.image.scaled(50, 30))
+    if mode == 'replaced':
+        with Image.new('RGB', result.output_size, 'yellow') as other:
+            other.save(cache._sharp_path(result, seeds[0].path))
+    if mode == 'quick':
+        frame = quick[0][1][key]
+    disk = mode in ('disk', 'replaced')
+    worker = workers.EditorSequenceExportWorker(
+        token=2, sequence=result, destination=tmp_path, output_format='png',
+        sharp_frames={} if disk else {key: frame}, cache=cache if disk else None)
+    worker.failed.connect(lambda _, message: errors.append(message))
+    worker.run()
+    assert not errors
+    expected_jobs = seeds[1:] if mode in ('memory', 'disk') else seeds
+    assert sorted(rendered) == sorted(seed.path for seed in expected_jobs)
+    assert len(worker.exported_paths) == len(seeds)
+    for path, seed in zip(worker.exported_paths, seeds):
+        with Image.open(path) as actual, original(result, seed.path).image as expected:
+            assert actual.size == expected.size == (195, 157)
+            assert actual.tobytes() == expected.tobytes()
+        assert path.with_suffix('.xmp').is_file()

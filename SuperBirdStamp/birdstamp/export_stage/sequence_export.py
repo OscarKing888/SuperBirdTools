@@ -12,6 +12,7 @@ from app_common.file_browser._work_pool import BrowserWorkPool
 from app_common.file_browser._work_policy import WorkKind
 from app_common.log import get_logger
 from birdstamp.export_metadata import save_export_image
+from birdstamp.image_pipeline import ImageProcContext
 
 from .sequence_export_workers import resolve_sequence_export_workers
 from .png_export_stage import PngExportStage
@@ -31,9 +32,10 @@ def sequence_export_targets(source_paths, folder, output_format):
 class SequenceExportAction(WorkerAction):
     """使用已分析的像素框完成一张原分辨率导出，不重复跟踪或读取模板。"""
 
-    def __init__(self, sequence, path, target, output_format, source_paths, *, cancelled):
+    def __init__(self, sequence, path, target, output_format, source_paths, *, cancelled, preview_loader=None):
         super().__init__(cancelled=cancelled)
         self.sequence, self.path, self.target = sequence, path, target
+        self.preview_loader = preview_loader
         self.output_format, self.source_paths = output_format, source_paths
 
     def _check_cancelled(self):
@@ -47,8 +49,16 @@ class SequenceExportAction(WorkerAction):
         # metadata before rendering; later edits belong to the next export.
         from app_common.exif_io.export_xmp import read_export_xmp
         xmp_snapshot = read_export_xmp(self.path)
-        context = PngExportStage().process(render_sequence_preview_frame(
-            self.sequence, self.path, validate_files=False, source_paths=self.source_paths))
+        preview = self.preview_loader(self.path) if self.preview_loader is not None else None
+        if preview is not None and (preview.size != self.sequence.output_size or preview.mode != 'RGB'):
+            preview.close()
+            preview = None
+        if preview is None:
+            context = render_sequence_preview_frame(
+                self.sequence, self.path, validate_files=False, source_paths=self.source_paths)
+        else:
+            context = ImageProcContext(preview, {}, source_path=self.path, source_paths=self.source_paths)
+        context = PngExportStage().process(context)
         rendered = monotonic()
         with context.image as image:
             self._check_cancelled()
@@ -64,7 +74,7 @@ class SequenceExportAction(WorkerAction):
 
 def export_aligned_sequence(sequence, destination, *, output_format='png', cancel_event,
                             progress=lambda message: None, render_workers=0, intersection_only=False,
-                            progress_counts=lambda current, total, stage: None):
+                            progress_counts=lambda current, total, stage: None, preview_loader=None):
     """有界并行导出；线程池退出后才回滚，避免迟到写入重新创建输出目录。"""
     if output_format not in {'png', 'jpg'}:
         raise ValueError('去抖动输出仅支持 PNG / JPG。')
@@ -75,6 +85,9 @@ def export_aligned_sequence(sequence, destination, *, output_format='png', cance
     if not sequence.files_current():
         raise ValueError('照片已变化，请重新分析。')
     if intersection_only:
+        # 交集导出的画布原点可能不同，只复用几何完全相同的清晰帧。
+        if sequence.intersection_box != (0, 0, *sequence.output_size):
+            preview_loader = None
         sequence = intersection_export_sequence(sequence)
     source_paths = tuple(job.path for job in sequence.jobs.values())
     total = len(source_paths)
@@ -97,7 +110,7 @@ def export_aligned_sequence(sequence, destination, *, output_format='png', cance
         # 编号先于提交分配，与完成顺序无关，同 stem/大小写/Unicode 也不会互相覆盖。
         actions = iter(tuple(SequenceExportAction(
             sequence, path, target,
-            output_format, source_paths, cancelled=cancelled,
+            output_format, source_paths, cancelled=cancelled, preview_loader=preview_loader,
         ) for path, target in zip(source_paths, sequence_export_targets(source_paths, folder, output_format))))
         pending = set()
         completed = 0
@@ -124,16 +137,18 @@ def export_aligned_sequence(sequence, destination, *, output_format='png', cance
                 render_seconds += render_time
                 write_seconds += write_time
                 completed += 1
-                progress(f'去抖动导出 {completed}/{total} · 最多 {workers} 张并行')
-                progress_counts(completed, total, '导出图片')
+                if completed < total:
+                    progress(f'去抖动导出 {completed}/{total} · 最多 {workers} 张并行')
+                    progress_counts(completed, total, '导出图片')
             refill()
-        progress_counts(0, 0, '校验导出结果')
         pool.shutdown()
         pool = None
         if cancel_event.is_set():
             raise VideoExportCancelledError('已取消整组导出，本次输出已撤销。')
         if not sequence.files_current():
             raise ValueError('导出期间原图已变化，本次输出已撤销，请重新分析。')
+        progress(f'去抖动导出 {completed}/{total} · 最多 {workers} 张并行')
+        progress_counts(completed, total, '导出图片')
         _LOG.info('sequence export complete photos=%s workers=%s elapsed_s=%.3f '
                   'render_sum_s=%.3f write_sum_s=%.3f',
                   total, workers, monotonic() - started, render_seconds, write_seconds)

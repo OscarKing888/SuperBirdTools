@@ -183,7 +183,7 @@ def test_static_image_export_uses_full_resolution_memory_budget(
     )
     monkeypatch.setattr(
         editor_exporter,
-        "resolve_video_render_workers",
+        "resolve_sequence_export_workers",
         resolve_workers,
     )
 

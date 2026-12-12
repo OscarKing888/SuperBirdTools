@@ -5,7 +5,7 @@ they deliberately do not alter the ordinary photo/video pipeline or its crop sta
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import math
 from pathlib import Path
@@ -15,6 +15,8 @@ import time
 from PIL import Image, ImageColor, ImageOps
 
 from app_common.image_output_paths import portable_key
+from birdstamp.export_workers import run_export_tasks
+from birdstamp.export_stage.sequence_export_workers import resolve_sequence_export_workers
 from birdstamp.image_pipeline import ImageProcContext, ImageProcExportStage, ImageProcOptionSpec, ImageProcStage
 
 
@@ -232,7 +234,7 @@ class SplitExportStage(ImageProcExportStage):
         return (ImageProcOptionSpec(key='format', label='输出格式', value_type='str', default='png'),
                 ImageProcOptionSpec(key='quality', label='JPEG 质量', value_type='int', default=95))
 
-    def export(self, context, directory, *, page_index=None, cancel, progress):
+    def export(self, context, directory, *, page_index=None, cancel, progress, parallel=True):
         from birdstamp.export_metadata import save_export_image
         from birdstamp.export_snapshot import capture_export_metadata
         options = SplitOptions.from_dict(context.settings)
@@ -240,7 +242,7 @@ class SplitExportStage(ImageProcExportStage):
         boxes = slice_boxes(context.image.size, options.count)
         snapshot = capture_export_metadata(context.source_path)
         indices = range(options.count) if page_index is None else (page_index,)
-        for done, index in enumerate(indices, 1):
+        def write_tile(index):
             check_cancel(cancel)
             target = Path(directory) / f'{context.source_path.stem}_{index + 1:02d}{suffix}'
             with context.image.crop(boxes[index]) as tile:
@@ -249,37 +251,91 @@ class SplitExportStage(ImageProcExportStage):
                 save_export_image(tile, target, source_path=context.source_path,
                                   format='JPEG' if suffix == '.jpg' else 'PNG',
                                   xmp_snapshot=snapshot.xmp, **kwargs)
-            progress(done, len(indices))
+        if not parallel or len(indices) == 1:
+            for done, index in enumerate(indices, 1):
+                write_tile(index)
+                progress(done, len(indices))
+        else:
+            completed_count = 0
+
+            def completed(index, result):
+                nonlocal completed_count
+                completed_count += 1
+                progress(completed_count, len(indices))
+
+            workers = resolve_sequence_export_workers(0, len(indices), max_frame_pixels=options.width * options.height)
+            run_export_tasks(indices, write_tile, workers=workers, check_cancel=lambda: check_cancel(cancel),
+                             completed=completed)
         check_cancel(cancel)
 
 
-def export_split(source, options, directory, crop=None, *, page_index=None,
-                 cancel=lambda: False, progress=lambda done, total: None):
-    """Publish all slices or one zero-based page with same-stem XMP in a new directory."""
+@dataclass(frozen=True)
+class SplitPreview:
+    source: Path
+    stamp: tuple[int, int]
+    options: SplitOptions
+    crop: tuple | None
+    canvas: Image.Image
+
+    def matches(self, source, stamp, options, crop):
+        # 编码格式和质量只影响文件写入，不能使完全相同的总画布失效。
+        geometry = replace(options, format=self.options.format, quality=self.options.quality)
+        return (self.source == source and self.stamp == stamp and self.options == geometry
+                and self.crop == crop and self.canvas.size == options.size)
+
+
+@dataclass(frozen=True)
+class SplitExportJob:
+    source: Path
+    directory: Path
+    crop: tuple[float, float, float, float] | None = None
+
+
+def _source_stamp(source):
+    stat = source.stat()
+    return stat.st_size, stat.st_mtime_ns
+
+
+def _stage_split(job, options, page_index, cancel, progress, preview, *, parallel):
     from birdstamp.decoders.image_decoder import decode_image
 
-    source, directory = Path(source), Path(directory)
+    source, directory = Path(job.source), Path(job.directory)
     if page_index is not None and (type(page_index) is not int or not 0 <= page_index < options.count):
         raise ValueError('导出张数编号必须在 1 到切分份数之间')
     check_cancel(cancel)
-    before = source.stat()
+    before = _source_stamp(source)
     directory.mkdir(parents=True, exist_ok=True)
-    # Immediate ownership also covers decode/metadata/write failure and cancellation.
-    with tempfile.TemporaryDirectory(prefix='.birdstamp-split-', dir=directory) as temporary:
-        staging = Path(temporary) / 'complete'
+    temporary = tempfile.TemporaryDirectory(prefix='.birdstamp-split-', dir=directory)
+    try:
+        staging = Path(temporary.name) / 'complete'
         staging.mkdir()
         check_cancel(cancel)
-        with decode_image(source) as image:
-            context = ImageProcContext(image=image, source_path=source, settings=asdict(options), crop_box=crop)
-            SplitCanvasStage().process(context)
-            try:
-                check_cancel(cancel)
-                SplitExportStage().export(context, staging, page_index=page_index,
-                                          cancel=cancel, progress=progress)
-            finally:
+        reused = preview is not None and preview.matches(source, before, options, job.crop)
+        if reused:
+            context = ImageProcContext(image=preview.canvas, source_path=source, settings=asdict(options))
+        else:
+            with decode_image(source) as image:
+                context = ImageProcContext(image=image, source_path=source, settings=asdict(options), crop_box=job.crop)
+                SplitCanvasStage().process(context)
+        try:
+            check_cancel(cancel)
+            SplitExportStage().export(context, staging, page_index=page_index,
+                                      cancel=cancel, progress=progress, parallel=parallel)
+        finally:
+            if not reused:
                 context.image.close()
-        after = source.stat()
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        return temporary, before
+    except BaseException:
+        temporary.cleanup()
+        raise
+
+
+def _publish_split(job, staged, page_index, cancel):
+    source, directory = Path(job.source), Path(job.directory)
+    temporary, before = staged
+    with temporary as folder:
+        staging = Path(folder) / 'complete'
+        if before != _source_stamp(source):
             raise RuntimeError('导出期间原图发生变化，请重新导出')
         check_cancel(cancel)
         for number in range(1, 1_000_001):
@@ -314,28 +370,51 @@ def export_split(source, options, directory, crop=None, *, page_index=None,
         raise FileExistsError('无法分配不重名的连屏目录')
 
 
-@dataclass(frozen=True)
-class SplitExportJob:
-    source: Path
-    directory: Path
-    crop: tuple[float, float, float, float] | None = None
+def export_split(source, options, directory, crop=None, *, page_index=None, preview=None,
+                 cancel=lambda: False, progress=lambda done, total: None):
+    """单张照片并行写切片，全部图片和 XMP 就绪后一次发布。"""
+    job = SplitExportJob(Path(source), Path(directory), crop)
+    staged = _stage_split(job, options, page_index, cancel, progress, preview, parallel=True)
+    return _publish_split(job, staged, page_index, cancel)
 
 
-def export_split_batch(jobs, options, *, page_index=None, cancel=lambda: False,
-                       progress=lambda done, total: None, published=lambda path: None):
-    """逐照片导出；每张原图的切片/XMP 完整发布，停止时保留已完成照片。"""
+def export_split_batch(jobs, options, *, page_index=None, cancel=lambda: False, preview=None,
+                       progress=lambda done, total: None, published=lambda path: None,
+                       slice_staged=lambda: None):
+    """按原顺序发布完整照片。slice_staged 由写入线程通知，progress 仍由协调线程顺序交接。"""
     jobs = tuple(jobs)
     if not jobs:
         raise ValueError('照片列表为空。')
     per_photo = options.count if page_index is None else 1
     total = len(jobs) * per_photo
     results = []
-    for index, job in enumerate(jobs):
-        check_cancel(cancel)
+    check_cancel(cancel)
+    # 多图时只开一层线程池，按原图和总画布中较大者限制并发。
+    pixels = options.size[0] * options.size[1]
+    if len(jobs) > 1:
+        for job in jobs:
+            check_cancel(cancel)
+            try:
+                # 只读尺寸头。RAW 或损坏的后续文件留到对应任务处理，保留前序照片。
+                with Image.open(job.source) as header:
+                    pixels = max(pixels, header.width * header.height)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                pixels = max(pixels, 24_000_000)
+    workers = resolve_sequence_export_workers(0, len(jobs), max_frame_pixels=pixels)
+
+    def prepare(job):
         try:
-            result = export_split(
-                job.source, options, job.directory, job.crop, page_index=page_index, cancel=cancel,
-                progress=lambda done, _total: progress(index * per_photo + done, total))
+            return _stage_split(job, options, page_index, cancel, lambda *_: slice_staged(),
+                                preview, parallel=False)
+        except SplitCancelled:
+            raise
+        except Exception as exc:
+            check_cancel(cancel)
+            raise RuntimeError(f'{job.source}：{exc}') from exc
+
+    def publish(job, staged):
+        try:
+            result = _publish_split(job, staged, page_index, cancel)
         except SplitCancelled:
             raise
         except Exception as exc:
@@ -343,4 +422,28 @@ def export_split_batch(jobs, options, *, page_index=None, cancel=lambda: False,
             raise RuntimeError(f'{job.source}：{exc}') from exc
         results.append(result)
         published(result)
+        for done in range(1, per_photo + 1):
+            progress((len(results) - 1) * per_photo + done, total)
+
+    if workers > 1:
+        run_export_tasks(jobs, prepare, workers=workers, check_cancel=lambda: check_cancel(cancel),
+                         completed=publish, ordered=True, discard=lambda staged: staged[0].cleanup())
+    else:
+        for index, job in enumerate(jobs):
+            check_cancel(cancel)
+            def report(done, _):
+                slice_staged()
+                progress(index * per_photo + done, total)
+
+            try:
+                result = export_split(
+                    job.source, options, job.directory, job.crop, page_index=page_index, cancel=cancel,
+                    preview=preview, progress=report)
+            except SplitCancelled:
+                raise
+            except Exception as exc:
+                check_cancel(cancel)
+                raise RuntimeError(f'{job.source}：{exc}') from exc
+            results.append(result)
+            published(result)
     return tuple(results)
