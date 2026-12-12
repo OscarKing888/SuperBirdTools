@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QImage
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from birdstamp import config
 from birdstamp.gui import editor
@@ -37,14 +37,29 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(instance, '_on_output_settings_changed', lambda *args: (
         instance._refresh_global_export_settings_snapshot(), instance._mark_all_photo_exports_dirty()))
     yield instance
+    close_test_window(instance, tmp_path)
+
+
+def close_test_window(instance, tmp_path):
     # 关闭会等待所属 worker；隔离目录的 monkeypatch 必须持续到真正关闭。
     import time
     from PyQt6.QtCore import QEvent
+
+    def discard_test_changes(parent, action, message, buttons, default):
+        # 只回答本测试临时工作区的退出确认，不吞掉运行中的其它对话框。
+        assert parent is instance and action == '退出'
+        assert instance._workspace_path.resolve().is_relative_to(tmp_path.resolve())
+        assert message.endswith(str(instance._workspace_path))
+        assert buttons & QMessageBox.StandardButton.Discard
+        return QMessageBox.StandardButton.Discard
+
     deadline = time.monotonic() + 10
-    while not instance.close():
-        assert time.monotonic() < deadline, '测试窗口未能结束后台任务'
-        _APP.processEvents()
-        time.sleep(.01)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, 'question', discard_test_changes)
+        while not instance.close():
+            assert time.monotonic() < deadline, '测试窗口未能结束后台任务'
+            _APP.processEvents()
+            time.sleep(.01)
     instance.deleteLater()
     _APP.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     _APP.processEvents()

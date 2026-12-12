@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 
 import pytest
+from PIL import Image
 
 from birdstamp.gui import editor_sequence_preview_worker as workers, editor_options
 from birdstamp.gui.editor_sequence_preview_worker import EditorSequencePreviewWorker
@@ -10,7 +11,7 @@ from birdstamp.gui.sequence_preview_cache import SequencePreviewCache
 from birdstamp.gui.editor_utils import path_key
 from birdstamp.gui.editor import BirdStampEditorWindow
 from test_dejitter_tab import sequence, setup_tab, analyze
-from test_editor_dejitter import window, _APP
+from test_editor_dejitter import window, close_test_window
 from test_reference_tracking import wait_until
 
 
@@ -46,6 +47,25 @@ def test_cache_reloads_geometry_tracking_quick_and_sharp_without_recompute(seque
     for key, original in quick[0][1].items():
         assert restored[0][1][key].image == original.image
         assert restored[0][1][key].source_image == original.source_image
+
+
+def test_bird_detection_cache_roundtrip_and_legacy_quick_size_limit(sequence, tmp_path):
+    seeds, _ = sequence
+    cache = SequencePreviewCache(tmp_path / 'cache')
+    _, quick, errors = run_worker(seeds, cache)
+    assert not errors
+    result, frames = quick[0]
+    result.bird_boxes = {'参考.png:12:345': None, '白鹭.png:32:456': (.1, .2, .6, .7)}
+    cache.save(result, frames)
+    restored, _ = cache.load(seeds)
+    assert restored.bird_boxes == result.bird_boxes
+    folder = cache.root / result.input_key
+    manifest = folder / 'manifest.json'
+    raw = json.loads(manifest.read_text(encoding='utf-8'))
+    manifest.write_text(json.dumps(dict(raw, version=5)), encoding='utf-8')
+    with Image.new('RGB', (257, 16)) as image:
+        image.save(folder / 'source-0.png')
+    assert cache.load(seeds) is None
 
 
 @pytest.mark.parametrize('change', ['source', 'xmp', 'strength', 'regions', 'order', 'union', 'corrupt', 'algorithm',
@@ -129,14 +149,12 @@ def test_workspace_restores_into_new_window_and_close_keeps_cache_reference(wind
         assert len(fresh._sequence_quick_frames) == len(paths)
         assert fresh.dejitter_analysis_progress.value() == fresh.dejitter_analysis_progress.maximum() == len(paths)
         assert '分析完成' in fresh.dejitter_analysis_progress.format()
+        assert not fresh._workspace_dirty
         fresh._invalidate_sequence_preview(shutdown=True)
         saved = fresh._collect_workspace_payload(workspace_path)
         assert saved['editor_state']['sequence_preview']['input_key'] == input_key
     finally:
-        fresh.close()
-        wait_until(lambda: fresh._sequence_worker is None)
-        fresh.deleteLater()
-        _APP.processEvents()
+        close_test_window(fresh, tmp_path)
 
 
 def test_disk_budget_evicts_old_results_but_keeps_active_quick_frames(sequence, tmp_path, monkeypatch):

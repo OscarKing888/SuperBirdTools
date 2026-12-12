@@ -8,6 +8,7 @@ import pytest
 
 from app_common.exif_io import metadata_store
 from app_common.file_browser import _workers
+from SuperViewer.superviewer import tagged_file_list
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until, _APP
 
 
@@ -16,11 +17,59 @@ def capture_qt_errors(monkeypatch):
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *error: errors.append(error))
     yield
-    # Window shutdown can race the intentionally blocked background health
-    # probe. Do not leak that temporary negative result into later test windows.
-    from app_common.exif_io.exiftool_path import _is_usable_exiftool
-    _is_usable_exiftool.cache_clear()
     assert not errors, [repr(error[1]) for error in errors]
+
+
+def test_tag_config_follows_latest_directory_scan_without_gui_io(window, tmp_path, monkeypatch):
+    panel = window._file_list
+    first, second = tmp_path / "旧目录", tmp_path / "新目录"
+    for folder, tag in ((first, "飞行"), (second, "捕食")):
+        config = folder / ".superpicky" / "tags.cfg"
+        config.parent.mkdir(parents=True)
+        config.write_text(tag + "\n", encoding="utf-8")
+    lookup = tagged_file_list.find_superpicky_tag_config_path
+    gui_thread = threading.get_ident()
+    calls = []
+    started, release = threading.Event(), threading.Event()
+
+    def delayed_lookup(path):
+        calls.append(threading.get_ident())
+        if path == str(first):
+            started.set()
+            release.wait(5)
+        return lookup(path)
+
+    monkeypatch.setattr(tagged_file_list, "find_superpicky_tag_config_path", delayed_lookup)
+    try:
+        panel.load_directory(str(first))
+        _wait_until(started.is_set)
+        assert not panel.tag_edits_allowed() and not panel.available_photo_tags()
+        panel.load_directory(str(second))
+        _wait_until(lambda: panel._available_tags == ["捕食"])
+        assert panel.tag_edits_allowed()
+    finally:
+        release.set()
+        _wait_until(lambda: not panel.has_pending_directory_scans())
+    assert len(calls) == 2 and gui_thread not in calls
+    assert panel.available_photo_tags() == ["捕食"]
+    assert panel._tag_config.path == second / ".superpicky" / "tags.cfg"
+
+
+def test_failed_directory_tag_read_blocks_old_library_until_refresh(window, tmp_path):
+    panel = window._file_list
+    folder = tmp_path / "照片"
+    config = folder / ".superpicky" / "tags.cfg"
+    config.parent.mkdir(parents=True)
+    config.write_bytes(b"\xff\xff")
+    panel.load_directory(str(folder))
+    _wait_until(lambda: not panel.has_pending_directory_scans())
+    assert not panel.tag_edits_allowed() and not panel.available_photo_tags()
+    assert not panel._tag_filter_menu_button.isEnabled()
+    config.write_text("水鸟\n", encoding="utf-8-sig")
+    panel.load_directory(str(folder), force_reload=True)
+    _wait_until(lambda: not panel.has_pending_directory_scans())
+    assert panel.tag_edits_allowed() and panel.available_photo_tags() == ["水鸟"]
+    assert panel._tag_filter_menu_button.isEnabled()
 
 
 def test_watch_consumes_other_connection_edit_import_and_sync_error(window, tmp_path, monkeypatch):

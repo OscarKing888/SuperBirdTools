@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import math
 
 from .editor_utils import path_key
 
@@ -11,7 +10,7 @@ from PyQt6.QtGui import QImage
 
 from birdstamp.export_stage.sequence_preview import prepare_sequence_preview, render_sequence_preview_frame
 from birdstamp.export_stage.sequence_photo_error import SequencePhotoError, sequence_photo_errors
-from . import editor_options
+from .sequence_preview_cache import quick_frame_edge
 from birdstamp.image_dejitter.sequence_geometry import render_aligned_thumbnail
 from birdstamp.image_dejitter.rigid_alignment import render_alignment
 from .sequence_preview_frame import SequencePreviewFrame
@@ -47,10 +46,7 @@ class EditorSequencePreviewWorker(QThread):
     def run(self):
         sources = {}
         sources_lock = threading.Lock()
-        # 按组大小缩小快速预览，原图缩略图 + 对齐缩略图总量有明确上限。
-        edge = min(256, editor_options.DEJITTER_QUICK_MAX_EDGE,
-                   max(1, int(math.sqrt(editor_options.DEJITTER_QUICK_CACHE_BYTES /
-                                        (8 * max(1, len(self.seeds)))))))
+        edge = quick_frame_edge(len(self.seeds))
 
         def capture(path, image):
             # 各 action 并行缩小独占原图；只在交接有界小图时锁住字典。

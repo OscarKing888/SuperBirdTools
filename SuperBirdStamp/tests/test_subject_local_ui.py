@@ -31,7 +31,9 @@ def test_method_form_persists_and_keeps_basic_rotation(window,tmp_path):
     window._restore_workspace_payload(read_workspace_json(path),path)
     assert controls.method.currentData()=='subject_local'
     assert controls.mode.currentData()=='follow' and controls.window.value()==9
+    assert not window._workspace_dirty
     controls.method.setCurrentIndex(0)
+    assert window._workspace_dirty
     assert window.dejitter_alignment_combo.isEnabled()
     assert window.dejitter_alignment_combo.currentData()=='rigid'
 
@@ -124,6 +126,7 @@ def test_follow_bird_controls_persist_and_target_button_detects_only(window,tmp_
     controls.follow.setChecked(False)
     window._restore_workspace_payload(read_workspace_json(path),path)
     assert controls.follow.isChecked() and controls.follow_window.value()==11
+    assert not window._workspace_dirty
     # 跟随模式下“选择目标鸟”只识别鸟，不运行选区推荐。
     started=[]
     monkeypatch.setattr(panel,'detect_targets',lambda:started.append('detect'))
@@ -133,4 +136,5 @@ def test_follow_bird_controls_persist_and_target_button_detects_only(window,tmp_
     # 高级方法隐藏两段式选项，且不把它写入设置。
     controls.method.setCurrentIndex(controls.method.findData('subject_local'))
     assert controls.follow.isHidden()
+    assert window._workspace_dirty
     assert window._build_current_render_settings()[FOLLOW_KEY] is False

@@ -4,7 +4,7 @@ import json
 import pytest
 from PyQt6.QtCore import QEvent, Qt
 
-from test_editor_dejitter import window, _APP
+from test_editor_dejitter import window, _APP, close_test_window
 from test_reference_tracking import REGIONS, wait_until
 from test_dejitter_tab import setup_tab, analyze
 from test_editor_ab_preview import finish
@@ -34,6 +34,15 @@ def move(canvas, start=(.25,.35), end=(.275,.33125)):
     send(canvas,QEvent.Type.MouseButtonPress,start)
     send(canvas,QEvent.Type.MouseMove,end)
     send(canvas,QEvent.Type.MouseButtonRelease,end)
+
+
+def resume_region_edit(window):
+    # 分析会退出编辑。工具栏的选区按钮保留当前照片，侧栏的按钮会跳回参考图。
+    assert window._current_edit_mode_id() == EDIT_MODE_NONE
+    button = window._edit_mode_buttons[EDIT_MODE_REFERENCE_REGION]
+    assert button.isVisible() and button.isEnabled()
+    button.click()
+    assert window._current_edit_mode_id() == EDIT_MODE_REFERENCE_REGION
 
 
 def test_a_reference_edits_source_coordinates_while_b_shows_other_original(window,monkeypatch):
@@ -82,7 +91,8 @@ def test_target_manual_match_preserves_reference_and_enters_analysis(window,monk
     assert window._sequence_preview.output_size == (195,157)
     assert window._sequence_preview.tracking[path_key(paths[1])].manual_indices == (0,)
     # 分析结果缓存不能使撤销后的手动位置复活。
-    window._set_dejitter_view('edit')
+    resume_region_edit(window)
+    assert canvas.edit_mode() == EDIT_MODE_REFERENCE_REGION
     window._commit_manual_region_match(paths[1],0,None)
     assert not window._manual_record_for_path(paths[1])
     assert window._tracking_result_for_path(paths[1]).boxes[0] is None
@@ -94,12 +104,17 @@ def test_target_manual_match_preserves_reference_and_enters_analysis(window,monk
 def test_a_original_remains_editable_when_b_is_result_and_a_result_cannot_edit(window,monkeypatch):
     paths,_,ab = setup_ab(window,monkeypatch)
     analyze(window)
+    assert ab.preview.canvas.edit_mode() == EDIT_MODE_NONE
+    resume_region_edit(window)
+    window.dejitter_view_tabs.setCurrentIndex(1)
+    assert window._sequence_result_mode()
     assert window.preview_label.canvas.edit_mode() == EDIT_MODE_NONE
     assert ab.preview.canvas.edit_mode() == EDIT_MODE_REFERENCE_REGION
     move(ab.preview.canvas)
     assert window._sequence_preview is None
     assert window._dejitter_reference_regions[0] == pytest.approx((.125,.13125,.425,.53125))
     analyze(window)
+    resume_region_edit(window)
     ab.mode.setCurrentIndex(1)
     finish(ab)
     assert ab.preview.canvas.edit_mode() == EDIT_MODE_NONE
@@ -153,13 +168,12 @@ def test_workspace_restores_manual_input_and_cached_analysis(window,monkeypatch,
         assert fresh._manual_boxes_for_path(paths[1]) == window._manual_boxes_for_path(paths[1])
         assert fresh._sequence_preview.input_key == window._sequence_preview.input_key
         assert fresh._dejitter_reference_regions == REGIONS
+        assert not fresh._workspace_dirty
         fresh._commit_source_reference_regions(paths[0],(REGIONS[0],))
         assert not fresh._dejitter_manual_matches
+        assert fresh._workspace_dirty
     finally:
-        fresh.close()
-        wait_until(lambda:fresh._sequence_worker is None)
-        fresh.deleteLater()
-        _APP.processEvents()
+        close_test_window(fresh, tmp_path)
 
 
 def test_b_switch_with_same_region_geometry_cancels_previous_photo_gesture(window,monkeypatch):
@@ -185,6 +199,7 @@ def test_failure_ab_manual_repair_reanalyzes_whole_group(window,monkeypatch):
     assert window._sequence_preview.partial and len(window._sequence_preview.jobs) == 1
     assert window.current_path == paths[1] and ab.path == paths[0]
     wait_until(lambda: window._preview_decode_worker is None)
+    resume_region_edit(window)
     canvas = window.preview_label.canvas
     assert canvas.edit_mode() == EDIT_MODE_REFERENCE_REGION
     assert not any(row[2] for row in canvas._reference_diagnostics)
@@ -223,7 +238,7 @@ def test_conflicting_manual_regions_remain_failed_after_analysis(window,monkeypa
     window._commit_manual_region_match(paths[1],1,(.5,.3,.85,.75))
     analyze(window)
     assert window._sequence_preview.partial
-    window._set_dejitter_view('edit')
+    resume_region_edit(window)
     result = window._tracking_result_for_path(paths[1])
     assert result.matched_count == 0 and '冲突' in result.error
     canvas = window.preview_label.canvas

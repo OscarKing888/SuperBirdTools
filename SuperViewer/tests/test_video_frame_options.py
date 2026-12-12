@@ -62,10 +62,12 @@ def test_video_options_draft_validation_layout_and_roundtrip(tmp_path, monkeypat
         assert form.validation_error()
         form.directory.setText(str(tmp_path / "固定根目录"))
         assert not form.validation_error()
-        dialog.tabs.setCurrentIndex(2)
+        dialog.tabs.setCurrentIndex(next(i for i in range(dialog.tabs.count())
+                                         if dialog.tabs.widget(i).isAncestorOf(form)))
         dialog.resize(760, 520)
         dialog.show()
         _APP.processEvents()
+        assert form.isVisible()
         for widget in (form.mode, form.directory, form.browse, form.suffix, form.example):
             assert form.rect().contains(widget.geometry())
         assert dialog.buttons.geometry().bottom() < dialog.height()

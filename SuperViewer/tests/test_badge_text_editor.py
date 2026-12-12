@@ -26,6 +26,13 @@ def click(widget):
     _APP.processEvents()
 
 
+def show_form(dialog, form):
+    tabs = dialog.tabs
+    tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.widget(i).isAncestorOf(form)))
+    _APP.processEvents()
+    assert form.isVisible()
+
+
 def edit_text(form, level, text, *, accept=True):
     _APP.processEvents()
     errors = []
@@ -79,11 +86,11 @@ def test_edit_confirm_save_refresh_and_reopen(isolated_options, monkeypatch):
 
     def interact():
         try:
-            for index, form, level, text in (
-                (3, dialog._rarity_badges_form, 'legendary', 'SSR'),
-                (4, dialog._conservation_badges_form, 'en', '重点保护'),
+            for form, level, text in (
+                (dialog._rarity_badges_form, 'legendary', 'SSR'),
+                (dialog._conservation_badges_form, 'en', '重点保护'),
             ):
-                dialog.tabs.setCurrentIndex(index)
+                show_form(dialog, form)
                 edit_text(form, level, text)
                 assert form.previews[level].text() == text
             assert not isolated_options.exists()
@@ -138,10 +145,9 @@ def test_editor_cancel_keyboard_collapse_and_small_window(isolated_options, sche
     dialog = SuperViewerUserOptionsDialog(options=options.normalize_user_options({}))
     try:
         dialog.resize(640, 420)
-        dialog.tabs.setCurrentIndex(3)
         dialog.show()
-        _APP.processEvents()
         form = dialog._rarity_badges_form
+        show_form(dialog, form)
         page = dialog.tabs.currentWidget()
         page.ensureWidgetVisible(form.edit_buttons['legendary'])
         edit_text(form, 'legendary', 'SSR')
@@ -174,10 +180,9 @@ def test_editor_cancel_keyboard_collapse_and_small_window(isolated_options, sche
 def test_editor_length_limit_and_empty_restore(isolated_options):
     dialog = SuperViewerUserOptionsDialog(options=options.normalize_user_options({}))
     try:
-        dialog.tabs.setCurrentIndex(3)
         dialog.show()
-        _APP.processEvents()
         form = dialog._rarity_badges_form
+        show_form(dialog, form)
         edit_text(form, 'legendary', 'S' * 40)
         assert form.selected_options()['rarity_badge_legendary_text'] == 'S' * 32
         edit_text(form, 'legendary', '')

@@ -60,7 +60,14 @@ def test_swatch_and_icon_open_same_dialog_picker_commits_once(monkeypatch):
 def test_all_template_colors_and_effect_settings_save_reload(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'get_user_data_dir', lambda: tmp_path / 'user')
     monkeypatch.setattr(TemplateManagerDialog, '_refresh_preview', lambda self: None)
-    dialog = TemplateManagerDialog(tmp_path / 'templates', Image.new('RGB', (300,200)))
+    # 内置模板可能仅含图层。显式创建待编辑的 EXIF 字段以验证旧模板的兼容性。
+    folder = tmp_path / 'templates'
+    folder.mkdir()
+    editor_template.save_template_payload(folder / '字段颜色.json', {
+        'name': '字段颜色', 'fields': [{'tag': 'EXIF:Model', 'name': '机身'}],
+    })
+    dialog = TemplateManagerDialog(folder, Image.new('RGB', (300,200)), initial_template='字段颜色')
+    assert dialog.field_list.currentRow() == 0
     assert isinstance(dialog.field_color_editor, ColorEditor)
     assert isinstance(dialog.banner_color_editor, ColorEditor)
     assert isinstance(dialog._gradient_editor._top_color, ColorEditor)
@@ -77,6 +84,18 @@ def test_all_template_colors_and_effect_settings_save_reload(tmp_path, monkeypat
     assert field['shadow_color'] == '#127856'
     assert field['stroke_width'] == 4.5
     assert loaded['banner_color'] == 'none'
+    # 当前图层模板也通过实际控件保存，验证同一组效果不会在转换后丢失。
+    panel = dialog.overlay_panel
+    panel.add('text')
+    selected = panel.selected_id
+    panel.widgets['shadow_enabled'].setChecked(True)
+    panel.widgets['shadow_color'].set_value('#127856', emit=True)
+    panel.widgets['stroke_enabled'].setChecked(True)
+    panel.widgets['stroke_width'].setValue(4.5)
+    loaded = editor_template.load_template_payload(path)
+    layer = next(item for item in loaded['overlays'] if item['id'] == selected)
+    assert layer['shadow_enabled'] and layer['stroke_enabled']
+    assert layer['shadow_color'] == '#127856' and layer['stroke_width'] == 4.5
     padding = CropPaddingEditorWidget()
     padding.fill_editor.set_value('#246810', emit=True)
     assert padding.get_values()['crop_padding_fill'] == '#246810'

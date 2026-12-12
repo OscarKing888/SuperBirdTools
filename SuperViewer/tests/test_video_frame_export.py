@@ -339,7 +339,3 @@ def test_main_window_video_menu_exports_and_closes(clip, tmp_path, monkeypatch, 
         wait_until(lambda: window._shutdown_finalized)
         window.deleteLater()
         _APP.processEvents()
-        # A cancelled background health probe can cache False; do not leak that
-        # process-wide result into later metadata tests in this pytest process.
-        from app_common.exif_io.exiftool_path import _is_usable_exiftool
-        _is_usable_exiftool.cache_clear()

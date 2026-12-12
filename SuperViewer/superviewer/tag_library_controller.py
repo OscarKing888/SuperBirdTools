@@ -54,13 +54,13 @@ class TagLibraryController:
 
     @property
     def available(self):
-        return not (self.busy or self.refreshing or self.blocked)
+        return not (self.busy or self.refreshing or self.blocked or self.panel._tag_config_pending)
 
     def check_recovery(self):
         self.blocked = bool(recovery_directories(self.panel._tag_config))
 
     def edit(self):
-        if self.busy or self.refreshing or self.panel._tag_shutdown_requested:
+        if self.busy or self.refreshing or self.panel._tag_shutdown_requested or self.panel._tag_config_pending:
             return
         try:
             self.panel._load_tag_config_if_changed()

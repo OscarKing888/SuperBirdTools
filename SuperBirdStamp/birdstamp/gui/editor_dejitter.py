@@ -1136,10 +1136,13 @@ class _BirdStampDejitterMixin:
         if sequence_input_key(seeds, self.template_paths) != sequence.input_key:
             self._invalidate_sequence_preview()
             return
-        self._sequence_cache_key = None if sequence.partial else sequence.input_key
+        # 恢复已有工作区或把快速帧换成清晰帧时，磁盘上的分析引用没有变化。
+        cache_key = None if sequence.partial else sequence.input_key
+        if self._sequence_cache_key != cache_key:
+            self._sequence_cache_key = cache_key
+            self._schedule_workspace_autosave()
         if frame is not None and self._sequence_progress_kind == 'analysis' and not sequence.partial:
             self._finish_sequence_progress('分析完成', complete=True)
-        self._schedule_workspace_autosave()
         if frame is not None:
             key = path_key(frame.path)
             old = self._sequence_frames.pop(key, None)

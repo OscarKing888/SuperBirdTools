@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PIL import Image
-from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtGui import QCloseEvent, QPixmap
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from birdstamp import config
@@ -436,6 +436,19 @@ def test_restored_selection_does_not_mark_named_workspace_dirty(window, tmp_path
     assert window.current_path == photo
     assert not window._workspace_dirty
     assert window.windowTitle().startswith(f"{named} - ")
+
+
+def test_automatic_preview_upgrade_is_clean_but_user_zoom_marks_dirty(window, tmp_path):
+    window._save_workspace_to_path(tmp_path / "预览缩放.json")
+    canvas = window.preview_label.canvas
+    canvas.set_source_pixmap(QPixmap(256, 128))
+    canvas.set_source_pixmap(QPixmap(1200, 600))
+    assert not window._workspace_dirty
+    zoom, center = canvas.viewport_state()
+    canvas.apply_viewport_state((zoom * 1.5, center))
+    assert not window._workspace_dirty
+    canvas.set_display_scale_percent(canvas.current_display_scale_percent() * 1.25)
+    assert window._workspace_dirty
 
 
 def test_partial_named_restore_close_preserves_previous_complete_autosave(window, tmp_path):

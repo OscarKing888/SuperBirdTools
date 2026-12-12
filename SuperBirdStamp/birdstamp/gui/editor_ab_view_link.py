@@ -50,9 +50,10 @@ class ABViewLink(QObject):
                 target = self.states.get(canvas)
                 if target is None:
                     continue
-                canvas.apply_viewport_state((target[0] * zoom_ratio,
-                                             (target[1][0] + center_delta[0],
-                                              target[1][1] + center_delta[1])))
+                canvas.apply_viewport_state(
+                    (target[0] * zoom_ratio, (target[1][0] + center_delta[0], target[1][1] + center_delta[1])),
+                    from_interaction=True,
+                )
                 # 边界可能限制目标视野；后续变化从实际位置继续计算。
                 self.states[canvas] = canvas.viewport_state()
         finally:

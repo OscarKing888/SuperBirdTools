@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from typing import Iterable
 
@@ -38,6 +39,8 @@ from .photo_tags import (
     TagStates,
     TagWriteResult,
     find_superpicky_tag_config_path,
+    iter_tag_tree_leaves,
+    parse_tag_tree_text,
     photo_tag_filter_matches,
 )
 from .qt_compat import QMenu, QMessageBox, QPixmap, QThread, QTimer, QToolButton, QWidget, pyqtSignal
@@ -124,6 +127,25 @@ def _config_signature(path: os.PathLike[str] | None) -> tuple[str, int, int] | N
     except OSError:
         return path_key, -1, -1
     return path_key, int(stat.st_mtime_ns), int(stat.st_size)
+
+
+def _directory_tag_config(path, fallback):
+    candidate = find_superpicky_tag_config_path(path)
+    if candidate is not None and candidate.is_file():
+        return os.fspath(candidate), "superpicky:" + os.path.normcase(os.path.abspath(candidate.parent))
+    return fallback, "fallback:" + os.path.normcase(os.path.abspath(fallback)) if fallback else ""
+
+
+def _read_directory_tags(path, *, fallback):
+    from .tag_library_transaction import recovery_directories
+
+    config_path, scope = _directory_tag_config(path, fallback)
+    config = PhotoTagConfig(config_path)
+    signature = _config_signature(config.path)
+    # 首次进入目录时区分配置缺失和读取失败，读失败不能把已有库当空库编辑。
+    data = config.read_bytes()
+    tree = parse_tag_tree_text(data.decode("utf-8-sig")) if data is not None else []
+    return config_path, scope, signature, tree, iter_tag_tree_leaves(tree), bool(recovery_directories(config))
 
 
 def _norm_paths(paths: Iterable[str]) -> list[str]:
@@ -358,6 +380,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self._tag_config = PhotoTagConfig(self._fallback_tag_config_path)
         self._tag_config_signature: tuple[str, int, int] | None = None
         self._tag_config_scope_key = ""
+        self._tag_config_pending = False
         self._available_tags: list[str] = []
         self._available_tag_tree: list[TagTreeNode] = []
         self._active_tag_filters: set[str] = set()
@@ -518,11 +541,15 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
 
     def available_photo_tags(self) -> list[str]:
         """Return the current configured SuperViewer tag vocabulary."""
+        if self._tag_config_pending:
+            return []
         self._load_tag_config_if_changed()
         return list(self._available_tags)
 
     def available_photo_tag_tree(self) -> list[TagTreeNode]:
         """Return the active config's display groups and assignable leaves."""
+        if self._tag_config_pending:
+            return []
         self._load_tag_config_if_changed()
         return list(self._available_tag_tree)
 
@@ -535,7 +562,7 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
     def photo_tags_for_path(self, path: str) -> set[str]:
         """Return configured tags currently assigned to *path*."""
         self._load_tag_config_if_changed()
-        if not path:
+        if not path or self._tag_config_pending:
             return set()
         return self._tags_for_path(path)
 
@@ -554,14 +581,9 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         self._clear_tags_for_paths(_norm_paths(paths))
 
     def _set_tag_config_directory(self, path: str | os.PathLike[str] | None) -> bool:
-        config_path_obj = find_superpicky_tag_config_path(path)
-        if config_path_obj is not None and config_path_obj.is_file():
-            config_path = os.fspath(config_path_obj)
-            scope_dir = os.path.dirname(config_path)
-            scope_key = "superpicky:" + os.path.normcase(os.path.abspath(scope_dir))
-        else:
-            config_path = self._fallback_tag_config_path
-            scope_key = "fallback:" + os.path.normcase(os.path.abspath(config_path)) if config_path else ""
+        return self._set_tag_config_scope(*_directory_tag_config(path, self._fallback_tag_config_path))
+
+    def _set_tag_config_scope(self, config_path, scope_key):
         current_path = os.fspath(self._tag_config.path) if self._tag_config.path is not None else None
         if scope_key == self._tag_config_scope_key and config_path == current_path:
             return False
@@ -665,8 +687,6 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             return
         self._remember_directory_selection()
         self.tag_library.dirty_paths.clear()
-        tag_config_scope_changed = self._set_tag_config_directory(path)
-        self._load_tag_config_if_changed(force=tag_config_scope_changed)
         if ((force_reload and not preserve_meta_cache)
                 or os.path.normcase(os.path.normpath(path)) != os.path.normcase(self.get_current_dir() or "")):
             self._local_metadata_updates_by_path = {}
@@ -685,12 +705,39 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             path,
             force_reload=force_reload,
             preserve_meta_cache=preserve_meta_cache,
-            reuse_cached_listing=reuse_cached_listing,
+            # 上一次扫描的配置尚未交付时，不能只复用列表后就停止该扫描。
+            reuse_cached_listing=reuse_cached_listing and not self._tag_config_pending,
         )
         # 列表模式的空模型重建会消费待选请求；保留外部打开文件的明确选择，
         # 等真正扫描结果到达后应用，优先于目录记忆。
         if pending_paths and self._directory_scan_worker is not None and not self._pending_selection_paths:
             self.set_pending_selection(pending_paths, pending_current, apply_immediately=False)
+
+    def _configure_directory_scan(self, worker):
+        self._tag_config_pending = True
+        worker.context_loader = partial(_read_directory_tags, fallback=self._fallback_tag_config_path)
+        worker.context_ready.connect(self._on_directory_tags)
+        self._tag_filter_menu_button.setEnabled(False)
+        self.command_history_changed.emit()
+
+    def _on_directory_tags(self, path, context):
+        if (self._background_shutdown_requested or not self._is_current_directory_scan_sender()
+                or path != self._current_dir):
+            return
+        self._tag_config_pending = context is None
+        self._tag_filter_menu_button.setEnabled(context is not None)
+        if context is None:
+            # 刷新成功前禁用编辑，避免把上一目录的标签配置用于新目录。
+            self.tag_library.blocked = True
+            self._apply_tag_config([], [], force=True, preserve_history=False)
+            self._show_meta_progress_status("读取标签配置失败，请刷新目录", busy=False)
+        else:
+            config_path, scope, signature, tree, tags, blocked = context
+            changed = self._set_tag_config_scope(config_path, scope)
+            self._tag_config_signature = signature
+            self.tag_library.blocked = blocked
+            self._apply_tag_config(tree, tags, force=changed, preserve_history=False)
+        self.command_history_changed.emit()
 
     def _apply_directory_listing_result(
         self,
@@ -1295,6 +1342,8 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
         )
 
     def _load_tag_config_if_changed(self, *, force: bool = False, preserve_history: bool = False) -> bool:
+        if self._tag_config_pending:
+            return False
         library = getattr(self, "tag_library", None)
         if library is not None and library.busy and not preserve_history:
             return False
@@ -1303,6 +1352,11 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             return False
         self._tag_config_signature = signature
         new_tree, new_tags = self._tag_config.load_tree_and_tags()
+        if library is not None:
+            library.check_recovery()
+        return self._apply_tag_config(new_tree, new_tags, force=force, preserve_history=preserve_history)
+
+    def _apply_tag_config(self, new_tree, new_tags, *, force, preserve_history):
         if new_tree == self._available_tag_tree and new_tags == self._available_tags and not force:
             return False
         if new_tags != self._available_tags:
@@ -1318,8 +1372,6 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
             self._photo_tag_loader_covers_all_files = False
         self._available_tags = new_tags
         self._available_tag_tree = new_tree
-        if library is not None:
-            library.check_recovery()
         self._active_tag_filters.intersection_update(new_tags)
         self._rebuild_tag_filter_bar()
         return True
@@ -1640,6 +1692,9 @@ class SuperViewerTaggedFileListPanel(FileListPanel):
     def _add_photo_tag_menu_actions(self, menu, paths: list[str]) -> None:
         self._load_tag_config_if_changed()
         tag_menu = menu.addMenu("打标签")
+        if self._tag_config_pending:
+            tag_menu.setEnabled(False)
+            return
         norm_paths = _norm_paths(paths)
         writes_allowed = self._sidecar_writes_allowed("保存标签")
         tag_menu.setEnabled(bool(norm_paths) and writes_allowed)

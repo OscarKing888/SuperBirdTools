@@ -21,7 +21,7 @@ from birdstamp.export_stage.sequence_intersection import (
 from birdstamp.export_stage.sequence_preview import prepare_sequence_preview, render_sequence_preview_frame
 from birdstamp.export_stage.sequence_export import export_aligned_sequence
 from birdstamp.export_stage.video_export_cancelled_error import VideoExportCancelledError
-from birdstamp.gui.sequence_preview_cache import SequencePreviewCache
+from birdstamp.gui.sequence_preview_cache import CACHE_VERSION, SequencePreviewCache
 from birdstamp.gui.editor_preview_canvas import EditorPreviewCanvas, EditorPreviewOverlayState
 from birdstamp.gui import editor_sequence_preview_worker as workers
 
@@ -88,7 +88,7 @@ def test_no_common_rectangle_rejects_only_intersection_export_before_creating_fi
         compute_intersection_box(padded,cancelled=lambda:True)
 
 
-@pytest.mark.parametrize('version', [2,3,4])
+@pytest.mark.parametrize('version', [2, 3, 4, 5, CACHE_VERSION])
 def test_cache_roundtrip_and_old_cache_geometry_upgrade(rotated_seeds,tmp_path,monkeypatch,version):
     seeds=[replace(s,settings={**s.settings,'dejitter_pad_to_union':True}) for s in rotated_seeds]
     cache=SequencePreviewCache(tmp_path/'cache')
@@ -110,6 +110,9 @@ def test_cache_roundtrip_and_old_cache_geometry_upgrade(rotated_seeds,tmp_path,m
     assert restored[0][0].intersection_box == sequence.intersection_box
     assert restored[0][0].union_box == sequence.union_box
     assert restored[0][1].image == first[0][1].image
+    for invalid in (1, CACHE_VERSION + 1, 2.0):
+        manifest.write_text(json.dumps(dict(raw, version=invalid)), encoding='utf-8')
+        assert cache.load(seeds) is None
     raw['version']=3
     raw['intersection_box']=[-1,0,20,30]
     manifest.write_text(json.dumps(raw),encoding='utf-8')

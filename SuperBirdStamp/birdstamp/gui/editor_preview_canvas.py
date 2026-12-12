@@ -93,6 +93,7 @@ class EditorPreviewCanvas(CropResolutionOverlayMixin, FocusCenteredPreviewCanvas
     crop_drag_finished = pyqtSignal()
     viewport_interacted = pyqtSignal()
     viewport_content_changed = pyqtSignal()
+    scale_edited = pyqtSignal()
 
     def __init__(
         self,
@@ -147,16 +148,19 @@ class EditorPreviewCanvas(CropResolutionOverlayMixin, FocusCenteredPreviewCanvas
         center = self._view_center_ratio()
         return (self._zoom, center) if center is not None else None
 
-    def apply_viewport_state(self, state):
+    def apply_viewport_state(self, state, *, from_interaction=False):
         if state is None or self._source_pixmap is None:
             return
         zoom, center = state
+        previous = self._zoom
         self._zoom = max(self._min_zoom, min(self._max_zoom, zoom))
         self._apply_view_center_ratio(center)
         self._clamp_offset()
         self._update_cursor()
         self.update()
         self._emit_display_scale_percent_changed()
+        if from_interaction and self._zoom != previous:
+            self.scale_edited.emit()
 
     def set_source_pixmap(self, pixmap, **kwargs):
         session = getattr(self, "overlay_session", None)
@@ -171,14 +175,20 @@ class EditorPreviewCanvas(CropResolutionOverlayMixin, FocusCenteredPreviewCanvas
         self.viewport_content_changed.emit()
 
     def set_display_scale_percent(self, value, *, preserve_view=True):
+        previous = self._zoom
         changed = super().set_display_scale_percent(value, preserve_view=preserve_view)
         if changed:
+            if self._zoom != previous:
+                self.scale_edited.emit()
             self.viewport_interacted.emit()
         return changed
 
     def wheelEvent(self, event):
+        previous = self._zoom
         super().wheelEvent(event)
         if event.isAccepted():
+            if self._zoom != previous:
+                self.scale_edited.emit()
             self.viewport_interacted.emit()
 
     def paintEvent(self, event) -> None:  # type: ignore[override]

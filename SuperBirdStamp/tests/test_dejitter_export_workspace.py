@@ -94,6 +94,7 @@ def test_export_saves_original_then_loads_only_exported_images(window, monkeypat
     assert workspace_photos(target)[1] == outputs
     assert workspace_photos(original)[1] == paths
     finish(window)
+    assert not window._workspace_dirty
 
 
 def test_unchecked_export_preserves_workspace_and_photo_list(window, monkeypatch, tmp_path):

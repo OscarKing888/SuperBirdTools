@@ -294,6 +294,8 @@ EXIF 页直接列出 ExifTool 从 RAW 及其他图像读取的已知标签，包
 
 `PhotoTagConfig.load_tree()` / `load_tree_and_tags()` 解析缩进式 `tags.cfg`，返回 `TagTreeNode` 树及去重后的叶子词表。空行和 `#` 注释被忽略，平面配置仍可用；分组只有导航作用，只有叶子会成为 XMP Subject。标签库配置优先从照片库 `.superpicky/tags.cfg` 解析，回退到应用配置。
 
+切换目录时，[SuperViewerTaggedFileListPanel._configure_directory_scan](../superviewer/tagged_file_list.py) 为本次 [DirectoryScanWorker](../../app_common/file_browser/_workers.py) 提供标签读取函数。先交付可用列表快照，再由扫描线程查找配置、解析词表和检查未完成的标签事务。只有当前扫描的结果可以启用对应目录的标签编辑。读取失败时禁用旧库，刷新成功后恢复。
+
 标签管理页的“编辑标签…”由 [`tag_library_dialog.py`](../superviewer/tag_library_dialog.py) 提供树形草稿编辑；[`TagLibraryDraft`](../superviewer/tag_library_model.py) 按节点身份记录增删、改名和移动，支持同名叶子统一改名，保留配置注释和换行风格。空分组不能保存，以免旧格式读回时被解释成照片标签。`PhotoTagConfig.read_bytes()` / `save_bytes()` 对配置做严格快照检查和原子提交。
 
 [`ImageInfoTabPanel_Tags`](../superviewer/image_info_tab_tags.py) 的勾选/清除作用于列表或缩略图的实际多选快照，空选择不回退到仍保留的预览图，视频不参与。顶部显示选中数量；复选框区分全选、部分选中和未选中，点击部分选中项会统一添加，再次点击会统一移除。沿用列表公开 set/clear 方法与逐照片撤销/重做，保留配置外关键词和无关元数据。Viewer 的 `photo_selection_changed` 在选择、视图切换及恢复后通知标签页，页内单次计时器合并刷新；非当前照片的标签缓存更新也会刷新多选汇总，隐藏页/长按播放/关闭期间不派发刷新。独立使用页面时保留单图 API；业务写入 API 已支持批量，无新增 CLI。回归见 [`test_tag_multi_selection.py`](../tests/test_tag_multi_selection.py)。

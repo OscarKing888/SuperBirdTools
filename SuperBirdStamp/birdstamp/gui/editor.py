@@ -2229,7 +2229,8 @@ class BirdStampEditorWindow(
         self._update_dejitter_reference_clear_enabled()
         if hasattr(self.preview_label, "display_scale_percent_changed"):
             self.preview_label.display_scale_percent_changed.connect(self._sync_preview_scale_combo)
-            self.preview_label.display_scale_percent_changed.connect(self._on_workspace_state_changed)
+        # 异步换帧、窗口布局也会刷新显示比例，只有交互缩放才改变工作区。
+        canvas.scale_edited.connect(self._on_workspace_state_changed)
         self._sync_preview_scale_combo(self.preview_label.current_display_scale_percent())
         from .editor_ab_preview import ABPreview
         self.ab_preview = ABPreview(self, right_layout)

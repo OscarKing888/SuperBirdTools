@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +26,12 @@ from .sequence_preview_frame import SequencePreviewFrame
 
 CACHE_VERSION = 6
 _log = get_logger('birdstamp.sequence_cache')
+
+
+def quick_frame_edge(count):
+    """新建和恢复缓存共用同一上限，每张照片分配原图、成片各一份。"""
+    budget = editor_options.DEJITTER_QUICK_CACHE_BYTES // (8 * max(1, count))
+    return min(256, editor_options.DEJITTER_QUICK_MAX_EDGE, max(1, math.isqrt(budget)))
 
 
 class SequencePreviewCache:
@@ -91,10 +98,11 @@ class SequencePreviewCache:
                 shutil.rmtree(staging, ignore_errors=True)
 
     @staticmethod
-    def _read_image(path, budget):
+    def _read_image(path, budget, *, max_edge=None):
         reader = QImageReader(str(path))
         size = reader.size()
-        if not size.isValid() or size.width()*size.height()*4 > budget:
+        if (not size.isValid() or size.width()*size.height()*4 > budget
+                or (max_edge is not None and max(size.width(), size.height()) > max_edge)):
             raise ValueError('成片缓存图像尺寸无效或超过预算')
         image = reader.read()
         if image.isNull() or image.sizeInBytes() > budget:
@@ -111,7 +119,9 @@ class SequencePreviewCache:
             if manifest.stat().st_size > 64*1024*1024:
                 raise ValueError('成片缓存清单过大')
             raw = json.loads(manifest.read_text(encoding='utf-8'))
-            if raw['version'] != CACHE_VERSION or raw['input_key'] != key:
+            # 格式版本只控制几何字段的兼容。分析版本、文件、设置仍须匹配当前签名。
+            version = raw['version']
+            if type(version) is not int or version not in (2, 3, 4, 5, CACHE_VERSION) or raw['input_key'] != key:
                 return None
             records = raw['frames']
             if [path_key(seed.path) for seed in seeds] != [path_key(Path(r['path'])) for r in records]:
@@ -127,9 +137,14 @@ class SequencePreviewCache:
                     any(type(v) is not int for v in sequence.canvas_box) or
                     (sequence.canvas_box[2]-sequence.canvas_box[0],sequence.canvas_box[3]-sequence.canvas_box[1]) != sequence.output_size):
                 raise ValueError('成片缓存画布无效')
-            sequence.bird_boxes = {tuple(signature): tuple(box) for signature, box in raw.get('bird_boxes', [])}
+            # 编辑器以字符串签名为键，未检测到鸟的 None 也是有效的缓存结果。
+            for signature, box in raw.get('bird_boxes', []):
+                if not isinstance(signature, str) or (box is not None and len(box) != 4):
+                    raise ValueError('成片缓存鸟体框无效')
+                sequence.bird_boxes[signature] = tuple(box) if box is not None else None
             frames = {}
             budget = editor_options.DEJITTER_QUICK_CACHE_BYTES
+            edge = quick_frame_edge(len(records))
             for index, record in enumerate(records):
                 if cancelled():
                     return None
@@ -159,9 +174,9 @@ class SequencePreviewCache:
                     tracking['error'], tuple(tracking['scores']), tuple(tracking['reasons']),
                     tuple(tuple(b) for b in tracking['predicted_boxes']), tuple(tracking.get('manual_indices', ())),
                     observation=LocalObservation(**tracking['observation']) if tracking.get('observation') else None)
-                image = self._read_image(folder / f'quick-{index}.png', budget)
+                image = self._read_image(folder / f'quick-{index}.png', budget, max_edge=edge)
                 budget -= image.sizeInBytes()
-                source = self._read_image(folder / f'source-{index}.png', budget)
+                source = self._read_image(folder / f'source-{index}.png', budget, max_edge=edge)
                 budget -= source.sizeInBytes()
                 sequence.jobs[frame_key] = VideoFrameJob(path, record['settings'], record['raw_metadata'], {})
                 sequence.source_sizes[frame_key] = size
@@ -183,7 +198,7 @@ class SequencePreviewCache:
                                                         sequence.frame_crop_plan(frame_key), source,alignment,sequence.canvas_box)
             if not sequence.files_current() or sequence_input_key(sequence.jobs.values()) != key:
                 return None
-            if raw['version'] == 2:
+            if version == 2:
                 # Geometry-only upgrade in the owned worker; no photo decode/matching.
                 from birdstamp.export_stage.sequence_intersection import compute_intersection_box
                 sequence.intersection_box = compute_intersection_box(sequence, cancelled=cancelled)
@@ -198,7 +213,7 @@ class SequencePreviewCache:
             # 完整范围只需四角几何；旧缓存可直接补算，新缓存同时核验坐标。
             from birdstamp.export_stage.sequence_intersection import compute_union_box
             sequence.union_box = compute_union_box(sequence, cancelled=cancelled)
-            if raw['version'] == CACHE_VERSION and raw.get('union_box') != list(sequence.union_box):
+            if version >= 4 and raw.get('union_box') != list(sequence.union_box):
                 raise ValueError('成片缓存完整范围与对齐几何不一致')
             os.utime(folder, None)
             return sequence, frames
