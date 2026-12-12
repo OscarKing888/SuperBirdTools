@@ -34,9 +34,9 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L0 外壳 | 现有 `QMainWindow`、应用菜单/状态栏 | 不因分组重排改启动、后台线程和关闭行为 |
 | L0/L2 Viewer 布局切换 | 主工具栏右端两个原生 `QAction`、[`ViewerMainSplitter`](../SuperViewer/superviewer/view_layout.py) 继承 `TriangleToggleSplitter`、已有目录和文件视图 | 两个布局共用三列 128 px 档缩略图和最小宽度的详情栏。「默认布局」以最小宽度展开目录树；「选图模式」收起目录树，腾出的宽度全部给单图预览。窄窗口自动缩小卡片。两个按钮均可重复应用，分隔条仍可拖动，布局随原有配置保存。 |
 | L1 用户选项 | [`SettingsDialog / SettingsPage`](../app_common/settings_dialog.py) | 用 `add_page` 注册页面；确认/取消固定在滚动区外 |
-| L2 左侧页面导航 | [`SidebarTabWidget`](../app_common/sidebar_tabs.py) | 复用统一的左侧图标/文字页签 |
+| L2 左侧页面导航 | [`SidebarTabWidget`](../app_common/sidebar_tabs.py) | 左侧图标和文字横排。高度不足时可用滚动箭头访问首尾页，上下键跳过隐藏或禁用的页面。换肤保留当前页和输入 |
 | L0/L2 BirdStamp 工作区外观 | [工作区配色与样式](../SuperBirdStamp/birdstamp/gui/editor_workspace_style.py)、原生 `QTabBar`、`QPalette` | 顶部模式与去抖动视图使用蓝色底线页签。侧栏分组、列表和底栏沿用同一深浅配色，独立滚动与动作接线由各原控件管理。见[工作区设计](ui-design/birdstamp-workspace.md) |
-| L2 可调分栏 | `QSplitter`；需折叠整块侧栏时用 [`TriangleToggleSplitter`](../app_common/triangle_toggle_splitter.py) | 分栏折叠与表单分组折叠是不同职责；不以分组替代整幅画布/目录树 |
+| L2 可调分栏 | 需要收起整块侧栏时用 [`TriangleToggleSplitter`](../app_common/triangle_toggle_splitter.py)，其余使用 `QSplitter` | 画布、目录树等独立分栏与相邻可见栏交换空间，保留其他栏的折叠状态和手动调整。表单内部使用折叠分组 |
 | L2 BirdStamp 模板管理布局 | [TemplateDockWorkspace](../SuperBirdStamp/birdstamp/gui/template_dock_workspace.py)，原生 `QSplitter`、`QMainWindow` 和 `QDockWidget` | 模板列表 │ 预览编辑 │ 当前模板。列表常驻。两个编辑面板可拖动分隔线、换位、叠放和浮动。「布局」菜单可找回面板并恢复默认排列。模板属性自行滚动，预览工具在窄栏换行，画布随空间伸缩。停靠状态和栏宽存为本机视图偏好。 |
 | L2 滚动与操作区 | BirdStamp [EditorWorkspaceSplitter](../SuperBirdStamp/birdstamp/gui/editor_workspace_layout.py)、原生模式栏、[ExportActionBar](../SuperBirdStamp/birdstamp/gui/editor_compact_panels.py) | 左侧照片树，中央预览，右侧参数或图层。右栏滚动显示任务参数。底栏右端聚合输出类型、设置与执行；原生 QFrame 浮层承载当前模式的输出表单，共用 QScrollArea。范围、进度和取消常驻。照片列表使用可换行的原生图标工具栏，复用 QAction 与快捷键。本机记住手动栏宽及显隐。小窗口进入 A/B 时临时收起照片栏，展开参数栏。见[布局与交互](ui-design/birdstamp-workspace.md) |
 | L3 有标题分组 | [`CollapsibleSection`](../app_common/collapsible_section.py) | 替代应用自建 `QGroupBox`；内容放 `body` 或 `set_content_widget`；默认展开 |
@@ -46,7 +46,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L4 表单 | `QFormLayout` / `QGridLayout` | 同级字段共享标签/控件列。BirdStamp 的[选项表单](../SuperBirdStamp/birdstamp/gui/editor_workspace_style.py)将左侧字段标题右对齐并垂直居中。窄宽度换行或滚动，不裁掉编辑控件 |
 | L5 BirdStamp 字体选择 | `FontPicker` 复用共享 `FilterableComboBox`，候选项由 BirdStamp 字样委托绘制 | 文字和徽章的“内容 → 字体”直接展开搜索。每行保留系统界面字体的名称，下方用候选字体显示字样。后台准备目录和可见行字样，列表负责滚动，名称与字样跟随 Qt 调色板。选择才写入图层，旧模板的字体可以原值恢复。见[布局与覆盖](ui-design/birdstamp-font-picker.md)。 |
 | L4 导出选项行 | BirdStamp [`ExportChoiceRow`](../SuperBirdStamp/birdstamp/gui/editor_export_choices.py) 与 `QFormLayout` | GIF 缩放选项和视频的同组选项共用按内容换行的布局。浮层读取当前表单的首选宽度，长表单在底栏上方纵向滚动。 |
-| L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证，切换模式保留输入。BirdStamp 连屏切图从底栏浮层打开此表单 |
+| L4 成片输出设置 | [`ImageOutputOptionsForm`](../app_common/image_output_form.py) | 共享五种目录规则、格式和目录验证。切换模式保留输入，仅子目录和平级目录模式要求有效的目录名称。其他模式下无效草稿不覆盖原有目录名。BirdStamp 连屏切图从底栏浮层打开此表单 |
 | L3/L5 Viewer 索尼创意外观 | [SonyLookSection](../SuperViewer/superviewer/sony_look_section.py)、共享折叠分组、原生下拉框与复选框、支持本地拖放的 `LocalPathEdit` 和现有主预览 | Camera RAW 滚动区顶部。「RAW 原片」的「按拍摄时」优先用同名 10 位机内 HIF，缺少时用 ARW 内嵌的全尺寸 JPEG。状态行显示实际底图。下方选择「品牌风格 LUT」，紧接的共享 ScalarEditor 以滑块和整数百分比输入调节强度。默认 100%，设为「无」时禁用强度。拖动自动预览，导出取当前百分比。预览复选框旁的「导入 .cube…」打开本地文件选择器，导入后的风格出现在同一下拉框。内置降噪与批量降噪设置共用[两组 ScalarEditor 百分比滑块与整数输入框](../SuperViewer/superviewer/denoise_strength_fields.py)，也可选择“仅降噪（无外观）”。自适应增强支持独立调节、主体保护、基础校色和品牌风格分层。原生风格列表、预设、批量应用和主图对比见[鸟片处理](ui-design/viewer-bird-raw.md)。“预览降噪”独立对照原片，导出使用当前参数。原生「导出格式」下拉框默认 PNG 16 位，可选 PNG 8 位与主图对照。切换导出格式不重新显影。折叠保留设置及任务。见[页内设计](ui-design/viewer-photo-edit.md#索尼创意外观) |
 | L5 照片编辑参数 | [`ScalarEditor / CurveEditor / ColorWheel / HistogramView`](../app_common/photo_edit/qt_controls.py) | 滑块与数字双向同步；曲线与色轮支持鼠标和键盘；一次拖动一条撤销；界面色来自 palette，曲线/直方图色表示图像通道 |
 | L4/L5 Viewer 调色曲线 | 原生 `QPushButton` 定位首组曲线、[`AdjustmentForm`](../SuperViewer/superviewer/photo_edit_forms.py) 的原生复选框、共享 `CurveEditor`、三行 `ScalarEditor` | RGB 总曲线默认分区调节。曲线图与滑块共用 [`ToneCurve`](../app_common/photo_edit/tone_curve.py) 的暗部、中灰、高光控制点和动态范围。保持两端固定，左右键选区，上下键调值。取消勾选可自由编辑，已有自定义曲线及单色通道保留点编辑。定位只展开和滚动，沿用分组、外层滚动区和固定操作栏。见[分区设计](ui-design/viewer-photo-edit.md#调色页分区曲线) |
@@ -111,6 +111,7 @@ group.set_expanded(False)
 - `title()` / `setTitle()` 管理标题；`is_expanded()` / `set_expanded()` 管理显隐；`toggled(bool)` 仅报告折叠变化。
 - `group.layout()` 是标题与正文的容器布局；正文修改用 `group.body.layout()`。不要覆盖、重设外层布局。
 - 小实心三角、高 DPI 绘制、标题点击/空格、键盘焦点、单层外框及连续背景由共享组件负责。
+  横向并排时收起分组仍保留短标题，长标题按可用空间省略。切换主题同步更新标题和正文，保留折叠状态。
   标题/正文之间不另画分割线，不铺不同标题底色，不复制组件 QSS 到窗口。
 - 颜色取 Qt palette，跟随深浅主题；不使用固定黑/白底。组件独立使用也必须完整，不能依赖 BirdStamp 主窗口样式。
 - 默认展开；已有高级参数和长说明可默认收起。折叠状态默认只在当前窗口生效，既有持久化字段保留。

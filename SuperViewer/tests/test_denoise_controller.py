@@ -254,6 +254,34 @@ def test_batch_denoise_sliders_preserve_integer_values_on_collapse_and_page_swit
         dialog.deleteLater()
 
 
+def test_disabled_output_names_do_not_block_settings_confirmation(tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog, QMessageBox
+    from app_common import superviewer_user_options as settings
+    from SuperViewer.superviewer import bird_archive_ui
+
+    monkeypatch.setattr(settings, 'get_user_config_dir', lambda: str(tmp_path))
+    monkeypatch.setattr(settings, '_get_app_dir', lambda: str(tmp_path))
+    monkeypatch.setattr(bird_archive_ui, 'settings_path', lambda: tmp_path / 'archive.json')
+    messages = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *args: messages.append(args[1]))
+    dialog = SuperViewerUserOptionsDialog(options={'denoise_subdir': '降噪照片', 'photo_edit_subdir': '编辑成片'})
+    try:
+        dialog._edit_denoise_subdir.clear()
+        dialog.accept()
+        assert messages == ['批量降噪']
+        dialog._combo_denoise_mode.setCurrentIndex(dialog._combo_denoise_mode.findData('source_dir'))
+        photo = dialog._photo_edit_output
+        photo.subdir.setText('CON')
+        photo.mode.setCurrentIndex(photo.mode.findData('ask'))
+        dialog.accept()
+        assert messages == ['批量降噪']
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog.selected_options()['denoise_subdir'] == '降噪照片'
+        assert dialog.selected_options()['photo_edit_subdir'] == '编辑成片'
+    finally:
+        dialog.deleteLater()
+
+
 def test_denoise_settings_round_trip_and_output_mode_controls():
     options = {"denoise_output_mode": "fixed", "denoise_output_directory": "/tmp/降噪",
                "denoise_format": "jpeg", "denoise_strength": 65, "denoise_chroma_strength": 98, "denoise_workers": 3,

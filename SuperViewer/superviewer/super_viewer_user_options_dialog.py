@@ -7,6 +7,7 @@ import os
 
 from app_common.settings_dialog import SettingsDialog
 from app_common.collapsible_section import CollapsibleSection
+from app_common.image_output_form import ImageOutputOptionsForm, SUBDIR_MODES, selected_output_subdir
 from app_common.superviewer_user_options import (
     BIRD_SHARPNESS_PARAM_KEYS,
     BIRD_SHARPNESS_WORKERS_MAX,
@@ -207,7 +208,8 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
             self._combo_denoise_mode.addItem(label, value)
         self._combo_denoise_mode.setCurrentIndex(self._combo_denoise_mode.findData(opts["denoise_output_mode"]))
         denoise_output.addRow("输出位置", self._combo_denoise_mode)
-        self._edit_denoise_subdir = QLineEdit(str(opts["denoise_subdir"]), denoise)
+        self._initial_denoise_subdir = str(opts["denoise_subdir"])
+        self._edit_denoise_subdir = QLineEdit(self._initial_denoise_subdir, denoise)
         denoise_output.addRow("子目录名称", self._edit_denoise_subdir)
         self._edit_denoise_directory = QLineEdit(str(opts["denoise_output_directory"]), denoise)
         self._button_denoise_directory = QPushButton("浏览…", denoise)
@@ -248,7 +250,6 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         # 长行折到下一行后让滚动页按实际宽度分配高度，避免顶对齐把输入框压扁。
         denoise_layout.setAlignment(getattr(Qt, "AlignmentFlag", Qt).AlignLeft)
 
-        from app_common.image_output_form import ImageOutputOptionsForm
         photo_edit = QWidget(tabs)
         photo_edit_layout = QVBoxLayout(photo_edit)
         self._photo_edit_output = ImageOutputOptionsForm(opts, photo_edit)
@@ -379,7 +380,7 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
 
     def _update_denoise_mode(self, *_args) -> None:
         mode = self._combo_denoise_mode.currentData()
-        self._edit_denoise_subdir.setEnabled(mode in {"source_subdir", "sibling_dir"})
+        self._edit_denoise_subdir.setEnabled(mode in SUBDIR_MODES)
         self._edit_denoise_directory.setEnabled(mode == "fixed")
         self._button_denoise_directory.setEnabled(mode == "fixed")
 
@@ -392,7 +393,8 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
         if error:
             QMessageBox.information(self, "视频处理", error)
             return
-        if not valid_denoise_subdir(self._edit_denoise_subdir.text().strip()):
+        if (self._combo_denoise_mode.currentData() in SUBDIR_MODES
+                and not valid_denoise_subdir(self._edit_denoise_subdir.text().strip())):
             QMessageBox.information(self, "批量降噪", "请输入兼容 Windows 的单个子目录名称，不能包含斜线或保留字符。")
             return
         if self._combo_denoise_mode.currentData() == "fixed" and not self._edit_denoise_directory.text().strip():
@@ -420,7 +422,9 @@ class SuperViewerUserOptionsDialog(SettingsDialog):
             KEY_BIRD_HOVER_COLOR: self._bird_hover_color.color,
             KEY_BIRD_SHARPNESS_WORKERS: self._spin_bird_sharpness_workers.value(),
             "denoise_output_mode": str(self._combo_denoise_mode.currentData()),
-            "denoise_subdir": self._edit_denoise_subdir.text().strip(),
+            "denoise_subdir": selected_output_subdir(
+                self._combo_denoise_mode.currentData(), self._edit_denoise_subdir.text(),
+                self._initial_denoise_subdir, "denoised"),
             "denoise_output_directory": self._edit_denoise_directory.text().strip(),
             "denoise_format": str(self._combo_denoise_format.currentData()),
             "denoise_strength": int(self._denoise_strength.value()),
