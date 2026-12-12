@@ -358,8 +358,8 @@ class OverlayPanel(QWidget):
                 node['align'] = 'center'
             node[key] = value
             # 改生长方向时保留整组当前位置，以相应边为固定边。
-            scene = getattr(self, 'layout_scene', lambda: None)()
-            if key == 'direction' and scene is not None:
+            scene = getattr(self, 'layout_scene', lambda: None)() if key == 'direction' else None
+            if scene is not None:
                 from birdstamp.overlays.layout import anchor_group
                 ay = 1 if value == 'up' else 0 if value == 'down' else node['anchor_y']
                 doc = anchor_group(doc, node['id'], (None if to_row else node['anchor_x'], ay), scene)
@@ -440,12 +440,24 @@ class OverlayPanel(QWidget):
             return
         self._end_percent_drag()
         if self.context != str(context):
-            self._context_generation += 1
+            self.cancel_pending_imports()
         elif self.doc != doc:
             self._history.pop(self.context, None)
         self._text_timer.stop()
         self.context=str(context); self.doc=doc; self.following=following
         self._refresh()
+
+    def cancel_pending_imports(self):
+        # 任务可能仍在解码，切换或关闭编辑器后不再接收其结果。
+        self._context_generation += 1
+
+    def move_history(self, old_context: str, new_context: str | None):
+        """重命名时沿用原文档的历史，删除后不让同名新文档继承。"""
+        history = self._history.pop(old_context, None)
+        if new_context is not None:
+            self._history.pop(new_context, None)
+            if history is not None:
+                self._history[new_context] = history
 
     def _font_preview_text(self):
         return self.text.toPlainText() if self.widgets['text_mode'].currentData() == 'literal' else ''
@@ -551,7 +563,9 @@ class OverlayPanel(QWidget):
                 elif isinstance(widget,(QDoubleSpinBox,PercentEditor)): widget.setValue(float(value or 0)*widget.property('factor'))
                 elif isinstance(widget,QLineEdit): widget.setText(str(value or ''))
                 elif isinstance(widget,QPlainTextEdit):
-                    if widget.toPlainText()!=str(value or ''): widget.setPlainText(str(value or ''))
+                    # 展开精确位置等视图变化不能用旧文档覆盖防抖期间的文字和光标。
+                    if not self._text_timer.isActive() and widget.toPlainText()!=str(value or ''):
+                        widget.setPlainText(str(value or ''))
                 elif isinstance(widget,ColorEditor): widget.set_value(str(value or '#000000'))
                 elif key=='text_source':
                     value=value or {}; target=(value.get('type'),value.get('key'))
@@ -571,7 +585,7 @@ class OverlayPanel(QWidget):
             self.reset_layout_button.setEnabled(not item['locked'])
         self._updating=False
 
-    def commit(self,doc,*,following=False):
+    def commit(self,doc,*,following=False,select_id=None):
         doc=document(doc)
         if self.doc==doc and self.following==following: return
         undo,redo=self._history.setdefault(self.context,([],[]))
@@ -587,7 +601,12 @@ class OverlayPanel(QWidget):
             elif b: b.pop(0)
             if not a and not b: del self._history[key]
         self.doc=doc; self.following=following
+        # 历史记录保存操作前的选择，新图层的 ID 只属于操作后的文档。
+        if select_id is not None:
+            self.selected_id = select_id
         self._refresh(); self.changed.emit(deepcopy(doc))
+        if select_id is not None:
+            self.selectionChanged.emit(self.selected_id)
 
     def _travel(self,back):
         self.flush_text()
@@ -631,16 +650,16 @@ class OverlayPanel(QWidget):
         if kind=='background': item.update(banner_color='#000000',banner_background_style='solid')
         doc=deepcopy(self.doc)
         if asset: doc['overlay_assets'][asset[0]]=asset[1]
-        doc['overlays'].append(item); self.selected_id=item['id']
-        self.commit(doc)
-        self.activateRequested.emit(); self.selectionChanged.emit(self.selected_id)
+        doc['overlays'].append(item)
+        self.commit(doc, select_id=item['id'])
+        self.activateRequested.emit()
 
     def delete(self):
         self.flush_text()
         item=self.selected()
         if not item or item['locked']: return
         doc=deepcopy(self.doc); doc['overlays']=[i for i in doc['overlays'] if i['id']!=item['id']]
-        self.commit(doc); self.select('')
+        self.commit(doc, select_id='')
 
     def duplicate(self):
         self.flush_text()
@@ -648,7 +667,8 @@ class OverlayPanel(QWidget):
         if not item: return
         doc=deepcopy(self.doc); item=deepcopy(item); item.update(id=uuid.uuid4().hex,name=item['name']+' 副本',locked=False)
         if item['layout_mode']=='manual': item['x']+=.02; item['y']+=.02
-        doc['overlays'].append(item); self.selected_id=item['id']; self.commit(doc)
+        doc['overlays'].append(item)
+        self.commit(doc, select_id=item['id'])
 
     def _visibility_changed(self, row):
         if self._updating: return

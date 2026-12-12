@@ -24,7 +24,7 @@ class OverlaySession(QObject):
         self.canvas, self.panel = canvas, panel
         self.committed = committed
         panel.manual_geometry = lambda: self.selected_layer().manual_item(self.scene.size) if self.selected_layer() else None
-        panel.layout_scene = lambda: self.scene
+        panel.layout_scene = self._scene_for_edit
         self.scene = None
         self.base = None
         self.crop = (0,0,1,1)
@@ -58,6 +58,13 @@ class OverlaySession(QObject):
 
     def active(self):
         return self.canvas.edit_mode()==EDIT_MODE_OVERLAY and self.scene is not None
+
+    def _scene_for_edit(self):
+        # 提交输入会同步清空旧场景。只有需要命中或计算位置时才提前刷新待绘制的预览。
+        self.panel.flush_text()
+        if self.scene is None and self.canvas.edit_mode() == EDIT_MODE_OVERLAY:
+            self.committed()
+        return self.scene
 
     def target(self):
         rect=self.canvas.display_rect()
@@ -119,9 +126,12 @@ class OverlaySession(QObject):
         return outline, grip, text
 
     def press(self,event):
-        if not self.active() or self.space or event.button()!=Qt.MouseButton.LeftButton: return False
-        self.panel.flush_text()
+        if self.canvas.edit_mode() != EDIT_MODE_OVERLAY or self.space or event.button() != Qt.MouseButton.LeftButton:
+            return False
         self.canvas.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._scene_for_edit()
+        if not self.active():
+            return False
         layer=self.selected_layer(); handle=None
         control = self.group_control(layer) if layer else None
         by_grip = bool(control and control[1].contains(event.position()))
@@ -403,7 +413,10 @@ class OverlaySession(QObject):
         if kind in (QEvent.Type.FocusOut,QEvent.Type.WindowDeactivate,QEvent.Type.Hide):
             if self.drag: self.cancel()
             self.space=False
-        if not self.active(): return False
+        if self.canvas.edit_mode() != EDIT_MODE_OVERLAY:
+            return False
+        if self.scene is None and kind == QEvent.Type.KeyPress and not self.panel.isEnabled():
+            return False
         if (self.drag and self.drag['started'] and kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
                 and event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat()):
             modifiers = self.drag['modifiers']
@@ -413,6 +426,8 @@ class OverlaySession(QObject):
             return True
         if kind==QEvent.Type.MouseButtonDblClick:
             self.cancel()
+            if self._scene_for_edit() is None:
+                return False
             point=self.to_scene(event.position())
             layer=next((v for v in reversed(self.scene.layers) if not v.item['locked'] and v.contains(point)),None)
             if layer:
@@ -433,8 +448,10 @@ class OverlaySession(QObject):
         if event.matches(QKeySequence.StandardKey.Redo): self.panel.redo(); return True
         if key in (Qt.Key.Key_Delete,Qt.Key.Key_Backspace): self.panel.delete(); return True
         directions={Qt.Key.Key_Left:(-1,0),Qt.Key.Key_Right:(1,0),Qt.Key.Key_Up:(0,-1),Qt.Key.Key_Down:(0,1)}
+        if key not in directions or self._scene_for_edit() is None:
+            return False
         layer=self.selected_layer()
-        if key in directions and layer and not layer.item['locked']:
+        if layer and not layer.item['locked']:
             dx,dy=directions[key]; step=10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
             item=replace(layer,center=(layer.center[0]+dx*step,layer.center[1]+dy*step)).manual_item(self.scene.size)
             chain=flow.ancestors(self.panel.doc,layer.item['id'])

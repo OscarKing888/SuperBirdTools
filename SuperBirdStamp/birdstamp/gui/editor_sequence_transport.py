@@ -467,12 +467,14 @@ class SequenceTransport(QObject):
         ab = self.editor.ab_preview
         source_ready = len(self._list_paths()) > 1 and not self.editor._sequence_exporting
         result_ready = len(self.paths) > 1 and not self.editor._sequence_exporting
-        ab.a_panel.play.setEnabled(ab.enabled.isChecked() and
+        # 修复时 A 固定为衔接图。禁止 A 侧按钮误驱动当前激活的 B 侧。
+        a_navigable = ab.enabled.isChecked() and not self.editor.dejitter_repair.showing_pair()
+        ab.a_panel.play.setEnabled(a_navigable and
                                    (result_ready if ab.mode.currentIndex() == 1 else source_ready))
         ab.b_panel.play.setEnabled(result_ready if self.editor._sequence_result_mode() else source_ready)
         # A/B 首帧/末帧按本侧当前模式的序列判断边界；A 侧关闭对照时不可用。
         for panel, side_result, side_path, side_on in (
-                (ab.a_panel, ab.mode.currentIndex() == 1, ab.path, ab.enabled.isChecked()),
+                (ab.a_panel, ab.mode.currentIndex() == 1, ab.path, a_navigable),
                 (ab.b_panel, self.editor._sequence_result_mode(), self.editor.current_path, True)):
             side_paths = self.paths if side_result else self._list_paths()
             side_ready = side_on and len(side_paths) > 1 and not self.editor._sequence_exporting

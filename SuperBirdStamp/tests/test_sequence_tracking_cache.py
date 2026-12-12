@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 from PIL import Image
 
-from test_dejitter_relay import BASE, RELAY, prepare, seeds_for, write_frames, window, _select, _analyze  # noqa: F401
+from test_dejitter_relay import BASE, RELAY, prepare, seeds_for, write_frames, window, _select, _analyze, wait_repair  # noqa: F401
 from birdstamp.export_stage import sequence_analysis, sequence_relay
 from birdstamp.export_stage.sequence_tracking_cache import SequenceTrackingCache, tracking_reuse_plan
 from birdstamp.gui.editor_utils import path_key
@@ -117,22 +117,27 @@ def test_gui_button_continues_relay_from_anchor(window, monkeypatch, tmp_path, d
     assert window._sequence_preview.partial
     _select(window, paths[3])
     window._update_dejitter_controls()
-    assert actions.currentWidget() is relay and relay.isVisible() and not analyze.isVisible()
+    wait_repair(window)
+    assert actions.currentWidget() is analyze and analyze.isVisible() and not relay.isVisible()
     assert window.dejitter_analyze_action.isVisible() and not window.dejitter_relay_action.isVisible()
-    relay_rect = relay.geometry()
-    relay.click()
-    assert actions.currentWidget() is analyze and analyze.geometry() == relay_rect
+    assert '已完成 3 / 6 张' in window.dejitter_repair_status.text()
+    assert '含失配记录' in window._analysis_resume_detail()
+    window.dejitter_manual_relay.click()
+    assert not analyze.isEnabled()
+    decoded.clear()
     window._commit_source_reference_regions(paths[3], (RELAY,))
-    window._update_dejitter_controls()
-    assert window.dejitter_preprocess_btn.text() == '继续接力分析 · 从第 4 张起'
+    wait_repair(window)
+    assert set(decoded) == {'照片2.png', '照片3.png'}
+    assert analyze.text() == '继续分析剩余 3 张'
     assert analyze.isVisible() and not relay.isVisible()
-    assert '复用已对齐的 2 张' in window.dejitter_preprocess_btn.toolTip()
+    assert '复用 2 张的跟踪缓存' in analyze.toolTip()
     step, hint = window._dejitter_next_step()
-    assert '继续接力分析' in hint
+    assert '检查通过' in hint
     decoded.clear()
     _analyze(window)
     assert not window._sequence_preview.partial and len(window._sequence_preview.jobs) == 6
-    assert set(decoded) == {'照片2.png', '照片3.png', '照片4.png', '照片5.png'}
+    # 衔接图已在预检中按相同参数匹配，整组分析不再读取这张照片。
+    assert set(decoded) == {'照片3.png', '照片4.png', '照片5.png'}
     assert set(window._sequence_quick_frames) == {path_key(p) for p in paths}  # 复用的照片也有快速预览
     assert window.dejitter_preprocess_btn.text() == '分析并预览成片'
 

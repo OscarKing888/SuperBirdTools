@@ -103,6 +103,58 @@ def test_pending_edit_does_not_replace_next_template(dialog):
     assert dialog.overlay_panel.doc['overlays'][0]['text'] != '刚刚编辑的中文'
 
 
+@pytest.mark.parametrize('pending_text', [True, False])
+def test_immediate_canvas_press_uses_latest_text_geometry(dialog, pending_text):
+    from test_overlay_editor import mouse
+    from PyQt6.QtCore import QEvent
+
+    dialog.show()
+    _APP.processEvents()
+    panel, session = dialog.overlay_panel, dialog.overlay_session
+    position = session.to_widget(session.selected_layer().center)
+    panel.text.setPlainText('立即拖动这段文字')
+    if not pending_text:
+        panel.flush_text()
+        assert session.scene is None and dialog._preview_refresh_timer.isActive()
+    # 分别覆盖输入防抖、文字已提交但画面尚未刷新这两个时间窗口。
+    assert session.press(mouse(QEvent.Type.MouseButtonPress, position))
+    assert session.drag and session.selected_layer().item['text'] == '立即拖动这段文字'
+    assert not dialog._preview_refresh_timer.isActive()
+    assert session.release(mouse(QEvent.Type.MouseButtonRelease, position))
+    saved = templates.load_template_payload(dialog.template_paths['a'])
+    assert saved['overlays'][0]['text'] == '立即拖动这段文字'
+
+
+def test_geometry_toggle_preserves_uncommitted_literal_text(dialog):
+    panel = dialog.overlay_panel
+    panel.text.setPlainText('展开精确位置前输入')
+    panel.advanced_geometry.click()
+    assert panel.text.toPlainText() == '展开精确位置前输入'
+    panel.advanced_geometry.click()
+    panel.flush_text()
+    assert panel.selected()['text'] == '展开精确位置前输入'
+
+
+@pytest.mark.parametrize('operation', ['add', 'duplicate'])
+def test_layer_undo_and_redo_restore_selection(dialog, operation):
+    panel = dialog.overlay_panel
+    original = panel.selected_id
+    if operation == 'add':
+        panel.add('text')
+    else:
+        panel.duplicate()
+    added = panel.selected_id
+    assert added != original
+    panel.undo()
+    assert panel.selected_id == original and panel.properties.isEnabled()
+    panel.redo()
+    assert panel.selected_id == added and panel.list.currentRow() == 0
+    panel.delete()
+    assert not panel.selected_id
+    panel.undo()
+    assert panel.selected_id == added
+
+
 @pytest.mark.parametrize('finish', ['close', 'reject', 'accept'])
 def test_dialog_exit_flushes_text_and_cancels_pending_render(dialog, finish):
     dialog.overlay_panel.text.setPlainText('退出前最后输入')

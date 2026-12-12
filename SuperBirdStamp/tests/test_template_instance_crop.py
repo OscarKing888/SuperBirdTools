@@ -18,6 +18,38 @@ def _assert_settings_preserved(before, after, *changed_keys):
         assert after[key] == before[key], key
 
 
+def test_custom_crop_ratio_survives_template_selection_reset_and_restore(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(TemplateManagerDialog, '_load_preview_source', lambda self: None)
+    monkeypatch.setattr(TemplateManagerDialog, '_preview_source_bird_box', lambda self: None)
+    path = window.template_dir / '自定义三比二.json'
+    editor_template.save_template_payload(path, dict(ratio=1.5, fields=[], center_mode='image'))
+    original = path.read_bytes()
+    dialog = TemplateManagerDialog(window.template_dir, Image.new('RGB', (600, 400)), initial_template='默认')
+    try:
+        assert dialog.template_ratio_combo.currentData() == 'no_crop'
+        dialog._reload_template_list(path.stem)
+        assert dialog.template_ratio_combo.currentData() == 1.5
+        assert dialog.template_ratio_combo.currentText() == '3:2'
+        count = dialog.template_ratio_combo.count()
+        dialog._reload_template_list('默认')
+        dialog._reload_template_list(path.stem)
+        assert dialog.template_ratio_combo.count() == count
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+    window._reload_template_combo(preferred=path.stem)
+    window.ratio_combo.setCurrentIndex(window.ratio_combo.findData('no_crop'))
+    window.reset_override_btn.click()
+    assert window._selected_ratio() == 1.5
+    workspace_path = tmp_path / '比例.birdstamp-workspace.json'
+    payload = window._collect_workspace_payload(workspace_path)
+    payload['editor_state']['current_render_settings']['ratio'] = 1.234567
+    window._restore_workspace_payload(payload, workspace_path, mark_as_current_workspace=False, autosave_after_restore=False)
+    assert window._selected_ratio() == 1.234567
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize(('legacy_file', 'snapshot', 'expected_name', 'expected_edge'), [
     (True, True, 'default', 800),
     (False, True, 'default', 400),

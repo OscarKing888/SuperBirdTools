@@ -29,6 +29,7 @@ class ABPreview(QObject):
         self.editor = editor
         self.path = None
         self.active_side = 'b'
+        self._panel_roles = None
         self.paths = ()
         self.worker = None
         self.bird_worker = None
@@ -106,8 +107,17 @@ class ABPreview(QObject):
 
     def _update_active_panels(self):
         compare_mode = self.enabled.isChecked()
+        repairing = self.editor.dejitter_repair.showing_pair()
+        roles = (compare_mode, self.active_side, repairing)
+        if roles == self._panel_roles:
+            return  # 分析进度、播放和检查消息更新不需要重排两侧工具栏。
+        self._panel_roles = roles
         self.a_panel.set_active(self.active_side == 'a', compare_mode=compare_mode)
         self.b_panel.set_active(self.active_side == 'b', compare_mode=compare_mode)
+        if repairing:
+            self.a_panel.toolbar.setToolTip('衔接图只用于对照，请在 B 图上修改选区。')
+            self.a_panel.name_label.setText('A · 衔接图')
+            self.b_panel.name_label.setText('B · 待修复')
 
     def _schedule_alignment(self):
         if not self.stopping and not self.geometry_timer.isActive():
@@ -143,6 +153,8 @@ class ABPreview(QObject):
     def _on_a_mode_changed(self, _index):
         self.editor.sequence_transport.stop(commit=False)
         self.sync(force=True)
+        if self.editor.dejitter_repair.anchor is not None:
+            self.editor._update_dejitter_controls()
         self.editor.sequence_transport.sync()
 
     def _on_a_source_mode_changed(self, _mode):
@@ -170,6 +182,8 @@ class ABPreview(QObject):
             self._cancel()
             self.request = None
             self.activate('b')
+        if self.editor._dejitter_tab_active():
+            self.editor._update_dejitter_controls()
         self.editor._restore_selected_preview_source()
         self.editor._refresh_preview_label(preserve_view=True)
         self.editor.sequence_transport.sync()
@@ -194,11 +208,15 @@ class ABPreview(QObject):
         self.editor.sequence_transport.jump(index)
 
     def activate(self, side, *, sync_selection=True):
+        if side == 'a' and self.editor.dejitter_repair.showing_pair():
+            return  # 只允许在 B 修复；A 仍可缩放与平移。
         if self.stopping or (side == 'a' and not self.enabled.isChecked()) or side == self.active_side:
             return
         self.editor.sequence_transport.stop(commit=False)
         self.active_side = side
         self._update_active_panels()
+        if self.editor._dejitter_tab_active():
+            self.editor._update_dejitter_controls()
         if sync_selection:
             item = self.editor._find_photo_item_by_path(self.selected_path()) if self.selected_path() else None
             if item is not None:
@@ -209,6 +227,8 @@ class ABPreview(QObject):
 
     def select_a(self, path):
         self.path = Path(path)
+        if self.editor._dejitter_tab_active() and not self.editor._sequence_fast_preview_active():
+            self.editor._update_dejitter_controls()
         self.sync()
         self.editor.sequence_transport.sync()
 
@@ -220,7 +240,7 @@ class ABPreview(QObject):
         return False
 
     def compare_analysis_failure(self, failed_path, reference_path):
-        """左侧显示失败匹配实际使用的参考图，右侧选中失败原图。"""
+        """A 显示衔接图或所用参考图，B 选中需要处理的原图。"""
         if self.stopping or failed_path is None or not reference_path:
             return
         editor = self.editor
@@ -438,7 +458,8 @@ class ABPreview(QObject):
             self.upgrade.start()
 
     def _can_edit(self):
-        return (self._accept(self.token) and self.image is not None and self.mode.currentIndex() == 0
+        return (not self.editor.dejitter_repair.showing_pair()
+                and self._accept(self.token) and self.image is not None and self.mode.currentIndex() == 0
                 and self.editor._region_edit_enabled(self.path, original=True))
 
     def _edit_reference_regions(self, regions):
@@ -520,6 +541,13 @@ class ABPreview(QObject):
             if apply_alignment_crop(state, sequence, key):
                 options.show_crop_effect = self.a_panel.overlays.crop.isChecked()
         if self.frame is None:
+            repair = editor.dejitter_repair
+            if repair.showing_pair():
+                state.reference_regions = ()
+                state.reference_diagnostics = tuple(
+                    (box, f'衔接{i}', True) for i, box in enumerate(
+                        repair.matches.boxes if repair.matches else (), 1) if box is not None)
+                options.show_crop_effect = False
             state.region_drafts = editor.dejitter_recommendation.draft_overlays(self.path)
             transform_source_overlays(state, self.camera_crop_box)
         self.preview.apply_overlay_options(options)

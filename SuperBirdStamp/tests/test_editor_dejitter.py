@@ -19,6 +19,9 @@ _APP = QApplication.instance() or QApplication([])
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     from birdstamp.gui import bird_detect_worker, editor_core
+    from birdstamp.image_dejitter import bird_observation_cache
+    # 中断后会自动寻找接力区。通用窗口测试只使用合成纹理，不加载实际识鸟模型。
+    monkeypatch.setattr(bird_observation_cache, 'detect_cached', lambda *args, **kwargs: ())
     monkeypatch.setattr(config, 'get_user_data_dir', lambda: tmp_path / 'user')
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'cache'))
     # These GUI/transport tests exercise pixel handoff, not the detector. Patch

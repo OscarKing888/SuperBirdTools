@@ -128,18 +128,20 @@ class _BirdStampDejitterRelayMixin:
                      if isinstance(r, dict) and r.get('reference') and path_key(Path(r['reference'])) == key]:
             self._dejitter_manual_matches.pop(path, None)
 
-    def _commit_relay_regions(self, path, regions):
+    def _commit_relay_regions(self, path, regions, *, verify=True):
         key = path_key(Path(path))
+        repair = self.dejitter_repair
+        completed = repair.completed if repair.anchor and repair.anchor.path == Path(path) else None
         self._dejitter_relay_anchors[key] = relay_record(path, regions)
         self._relay_changed()
         self._drop_manual_matches_for_source(path)
         self._invalidate_reference_tracking('接力选区已变化，请重新分析。')
-        self._sequence_message = (f'接力参考图 {Path(path).name}：{len(regions)} 个接力选区。点击分析按钮继续，'
-                                  '之前已对齐的照片直接复用，只重新对齐使用接力选区的照片。'
-                                  if regions else f'接力参考图 {Path(path).name} 尚未框选，分析时不会使用。')
+        self._sequence_message = f'接力参考图 {Path(path).name} · {len(regions)} 个接力选区'
         self._update_dejitter_reference_clear_enabled()
         self._apply_preview_overlay_options_from_ui()
         self._on_output_settings_changed()
+        if verify and self._dejitter_tab_active():
+            repair.begin(path, completed=completed)
         self._update_dejitter_controls()
         self._schedule_workspace_autosave()
 
@@ -155,6 +157,8 @@ class _BirdStampDejitterRelayMixin:
             return '参考图本身不需要接力。'
         if self._relay_anchor_for_path(path) is not None:
             return '当前照片已是接力参考图。'
+        if any(not a.regions for a in self._relay_plan()[2]):
+            return '请先补框或移除未完成的接力。'
         paths = tuple(self._list_photo_paths())
         keys = [path_key(p) for p in paths]
         if path_key(Path(path)) not in keys:
@@ -171,32 +175,19 @@ class _BirdStampDejitterRelayMixin:
         return paths[anchor.bridge] if anchor is not None and anchor.bridge < len(paths) else None
 
     def _on_dejitter_relay_add(self):
-        path = self.current_path
+        repair = self.dejitter_repair
+        path = repair.anchor.path if repair.anchor else self.ab_preview.selected_path()
         reason = self._relay_add_block_reason(path)
         if reason:
             self._sequence_message = f'无法接力追踪：{reason}'
             self._update_dejitter_controls()
             return
-        # 空记录先成为可框选的接力参考图；框选前分析会忽略它。
+        self.dejitter_recommendation.cancel()
+        # 只在用户明确选择手动框选时创建草稿。空草稿不能进入分析。
         self._dejitter_relay_anchors[path_key(Path(path))] = relay_record(path, ())
         self._relay_changed()
-        anchor = self._relay_anchor_for_path(path)
-        bridge = self._relay_bridge_path(anchor)
-        from .edit_modes import EDIT_MODE_REFERENCE_REGION
-        self._set_dejitter_view('edit')
-        self._set_edit_mode_button_checked(EDIT_MODE_REFERENCE_REGION)
-        ab = getattr(self, 'ab_preview', None)
-        if ab is not None and ab.enabled.isChecked() and bridge is not None:
-            # A 显示衔接照片，便于挑选两张都清晰可见的纹理；B 保持当前接力参考图。
-            ab.activate('b', sync_selection=False)
-            ab.select_a(bridge)
-        position = self._relay_position(path)
-        self._sequence_message = (
-            f'已将第 {position + 1} 张（{Path(path).name}）设为接力参考图。请在这张照片框选新的稳定纹理'
-            f'（也须在衔接照片第 {anchor.bridge + 1} 张 {bridge.name} 中可见），然后重新分析；之后的照片改为匹配接力选区。')
         self._update_dejitter_reference_clear_enabled()
-        self._update_dejitter_controls()
-        self._refresh_preview_label(preserve_view=True)
+        repair.begin(path, completed=repair.completed)
 
     def _on_dejitter_relay_remove(self):
         # 接力段内任一张照片都可移除其所属接力，不必先找到接力参考图本身。
@@ -225,7 +216,7 @@ class _BirdStampDejitterRelayMixin:
             return '当前照片匹配原参考图的选区。'
         bridge = self._relay_bridge_path(owner)
         if not owner.regions:
-            return (f'当前接力参考图尚未框选；框选前分析时忽略，其后照片仍匹配上一组选区。'
+            return (f'当前接力参考图尚未框选。请补框或移除接力后继续。'
                     + (f'\n新纹理须同时出现在衔接照片第 {owner.bridge + 1} 张（{bridge.name}）中。' if bridge else ''))
         if self._relay_anchor_for_path(self.current_path) is not None:
             return (f'这张是接力参考图，经衔接照片第 {owner.bridge + 1} 张（{bridge.name}）接回原参考图。'
@@ -268,6 +259,6 @@ class _BirdStampDejitterRelayMixin:
                 used = span([i for i, o in enumerate(owners) if o is not None and o.index == anchor.index])
                 text = f'接力 · 第 {anchor.index + 1} 张 · {len(anchor.regions)} 个选区 · 用于{used}'
             else:
-                text = f'接力 · 第 {anchor.index + 1} 张 · 未框选（分析时忽略）'
+                text = f'接力 · 第 {anchor.index + 1} 张 · 未框选（待补框）'
             rows.append((anchor.path, text, current is not None and current.index == anchor.index))
         return rows

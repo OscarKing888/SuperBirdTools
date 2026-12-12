@@ -75,7 +75,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 | L4 徽章配置表单 | Viewer [`MetadataBadgesForm`](../SuperViewer/superviewer/rarity_badge.py) | 显示文本输入框旁提供“编辑”按钮，使用原生 `QInputDialog`；应用更新草稿及预览，设置页确定后统一保存，取消不写配置 |
 | L5 面板布尔选项 | `QCheckBox` | 启用/禁用与展开/收起分开；折叠不取消功能 |
 | L5 工具栏显示开关 | [`ToggleToolButton`](../app_common/toggle_button.py) | 蓝底白字选中态；与根规范一致。折叠标题是 disclosure，不使用蓝色开关样式 |
-| L5 BirdStamp 去抖动选区 | [去抖动面板](../SuperBirdStamp/birdstamp/gui/editor_dejitter.py)、原生 `QStackedWidget`、`QPushButton` 和 `QMenu` | 分析、接力、续算和取消在选区组共用主按钮位置，次要操作由同排的「更多」承载。见[工作区设计](ui-design/birdstamp-workspace.md#去抖动选区操作) |
+| L4/L5 BirdStamp 去抖动选区 | [去抖动面板](../SuperBirdStamp/birdstamp/gui/editor_dejitter.py)、`CollapsibleSection`、原生 `QLabel`、`QStackedWidget`、`QPushButton` 和 `QMenu` | 分析、中断修复、续算和取消共用主按钮位置。双图分工与预检反馈在选区组内，接力链默认收起。见[工作区设计](ui-design/birdstamp-workspace.md#去抖动选区操作) |
 | L5 动作 | `QPushButton` / `QToolButton`、已有菜单动作 | 主次动作位置一致，保留忙碌、取消及键盘行为 |
 | L0/L5 对话框语言 | [套件 Qt 界面语言](../app_qt_language.py)、Qt 的 `qtbase_zh_CN`、`QMessageBox` 和 `QDialogButtonBox` | BirdStamp、Viewer 和更新器在创建窗口前安装简体中文翻译。保存确认显示「保存」「不保存」「取消」。沿用原生标准按钮角色、默认键和 Esc。macOS 应用包声明支持简体中文。系统界面使用其他语言或 macOS 从 Python 源码启动时，由 Qt 绘制文件、字体、颜色等对话框。 |
 | L4/L5 BirdStamp 模板裁切操作 | [TemplateCropHeader](../SuperBirdStamp/birdstamp/gui/editor_compact_panels.py)、原生 `QGridLayout`、`QComboBox` 和 `QPushButton` | 模板选择跨表单左侧标签列，动作按字号和可用宽度等宽排列。布局见[工作区设计](ui-design/birdstamp-workspace.md#参数标题)。 |

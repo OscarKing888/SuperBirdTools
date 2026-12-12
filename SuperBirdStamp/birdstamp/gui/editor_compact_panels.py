@@ -233,7 +233,8 @@ class ExportActionBar(QFrame):
         running = set()
         if e.video_export_panel._busy:
             running.add(1)
-        if e._sequence_progress_kind is not None and e._sequence_worker is not None:
+        if (e._sequence_progress_kind is not None and e._sequence_worker is not None
+                or e.dejitter_recommendation.task_kind == 'repair'):
             running.add(2)
         if e.collage.worker is not None and e.collage.worker.output is not None:
             running.add(3)
@@ -245,13 +246,15 @@ class ExportActionBar(QFrame):
     def sync_dejitter_cancel(self):
         e = self.editor
         button = e.dejitter_preprocess_btn
-        running = e._sequence_worker is not None and e._sequence_progress_kind is not None
+        checking = e.dejitter_recommendation.task_kind == 'repair' and e._sequence_worker is None
+        running = checking or (e._sequence_worker is not None and e._sequence_progress_kind is not None)
         # 选区折叠、滚出视口或切到其他模式时，底栏进度旁仍可取消原任务。
         fallback = running and not button.visibleRegion().contains(button.rect().center())
         self.dejitter_cancel.setVisible(fallback)
         if fallback:
-            self.dejitter_cancel.setText('取消导出' if e._sequence_exporting else '取消分析')
-            self.dejitter_cancel.setEnabled(not e._sequence_worker.isInterruptionRequested())
+            worker = e.dejitter_recommendation.worker if checking else e._sequence_worker
+            self.dejitter_cancel.setText('取消检查' if checking else '取消导出' if e._sequence_exporting else '取消分析')
+            self.dejitter_cancel.setEnabled(not worker.isInterruptionRequested())
 
     def _directory_keys(self):
         index = self.editor.export_tabs.currentIndex()

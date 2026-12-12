@@ -1,14 +1,16 @@
 # Editor UI utilities: color, font, screen picker, placeholder, metadata context.
 from __future__ import annotations
 
+import math
 import re
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QAbstractSpinBox, QFormLayout, QLabel, QSizePolicy, QWidget
+from PyQt6.QtWidgets import QApplication, QAbstractSpinBox, QComboBox, QFormLayout, QLabel, QSizePolicy, QWidget
 
 from birdstamp.config import resolve_bundled_path
 from birdstamp.gui.editor_workspace_style import OPTION_LABEL_ALIGNMENT
@@ -172,6 +174,29 @@ def sanitize_template_name(text: str) -> str:
     safe = re.sub(r"[\\/:*?\"<>|]+", "_", text)
     safe = safe.replace(" ", "_").strip("._")
     return safe
+
+
+def crop_ratio_index(combo: QComboBox, value: Any, *, add_missing: bool = False) -> int:
+    """模板与逐图设置共用比例匹配。恢复预设外的比例时保留实际数值。"""
+    from birdstamp.gui.editor_core import RATIO_FREE, RATIO_NO_CROP, parse_ratio_value
+
+    ratio = parse_ratio_value(value)
+    for index in range(combo.count()):
+        option = combo.itemData(index)
+        if option == ratio:
+            return index
+        if isinstance(ratio, float) and isinstance(option, (int, float)) and math.isclose(option, ratio):
+            return index
+    if not add_missing:
+        return -1
+    if isinstance(ratio, float):
+        fraction = Fraction(ratio).limit_denominator(100)
+        label = (f"{fraction.numerator}:{fraction.denominator}"
+                 if math.isclose(float(fraction), ratio) else f"{ratio:.8g}:1")
+    else:
+        label = {None: "原比例", RATIO_NO_CROP: "不裁切", RATIO_FREE: "自由"}[ratio]
+    combo.addItem(label, ratio)
+    return combo.count() - 1
 
 
 def build_metadata_context(path: Path | PhotoInfo, raw_metadata: dict[str, Any]) -> dict[str, str]:

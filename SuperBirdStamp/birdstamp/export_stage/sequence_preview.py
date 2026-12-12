@@ -22,7 +22,7 @@ from birdstamp.image_pipeline import ImageProcContext, ImageProcPipeline
 from birdstamp.image_pipeline.image_proc_stage.image_proc_sequence_align_stage import ImageProcSequenceAlignStage
 from .render_job_seed import prepare_render_jobs
 from .sequence_analysis import analyze_sequence_frames
-from .sequence_photo_error import SequencePhotoError, sequence_photo_errors
+from .sequence_photo_error import MATCH_STAGE, OVERLAP_STAGE, SequencePhotoError, sequence_photo_errors
 from .video_export_cancelled_error import VideoExportCancelledError
 
 
@@ -146,10 +146,10 @@ def common_alignment_crop(regions, tracking, source_sizes, reference_size, stren
                        for region, box in zip(regions, result.boxes) if box is not None]
             if not offsets:
                 raise SequencePhotoError(key, f'参考区失配，{result.error or "没有可靠匹配"}。'
-                                              '请在参考图调整或追加选区；若此后画面已变化，可在这张照片“接力追踪”后重新分析。')
+                                              '请检查原选区或接力追踪。', stage=MATCH_STAGE)
             translation = select_translation(regions, result, (width, height), reference_size, options=options)
             if translation is None:
-                raise SequencePhotoError(key, '多个参考区运动不一致且没有可区分的可靠匹配，请调整参考选区。')
+                raise SequencePhotoError(key, '多个参考区运动不一致且没有可区分的可靠匹配，请调整参考选区。', stage=MATCH_STAGE)
             dx, dy, _ = translation
         dx, dy = round(dx * blend), round(dy * blend)
         shifts[key] = (dx, dy)
@@ -160,7 +160,7 @@ def common_alignment_crop(regions, tracking, source_sizes, reference_size, stren
         left, top, right, bottom = bounds
         if right <= left or bottom <= top:
             # 分析结果已按列表排序，记录加入后首次使共同画幅为空的照片。
-            raise SequencePhotoError(key, '对齐后没有整组共同覆盖的画面，请开启补边保留完整画面，或调整照片范围及参考区。')
+            raise SequencePhotoError(key, '对齐后没有整组共同覆盖的画面，请开启补边保留完整画面，或调整照片范围及参考区。', stage=OVERLAP_STAGE)
     boxes = {key: (left + dx, top + dy, right + dx, bottom + dy) for key, (dx, dy) in shifts.items()}
     return boxes, (right - left, bottom - top)
 
@@ -189,7 +189,7 @@ def prepare_rigid_geometry(regions, tracking, sizes, reference_size, reference_k
                 strength=settings.get('dejitter_reference_strength',100),options=options,is_reference=key==reference_key)
         except ValueError as exc:
             raise SequencePhotoError(key,f'参考区失配：{result.error or exc}。'
-                                         '若此后画面已变化，可在这张照片“接力追踪”后重新分析。') from exc
+                                         '请检查原选区或接力追踪。', stage=MATCH_STAGE) from exc
         alignments[key] = alignment
     if adjust is not None:
         alignments = adjust(alignments)
@@ -198,7 +198,7 @@ def prepare_rigid_geometry(regions, tracking, sizes, reference_size, reference_k
             raise VideoExportCancelledError('已取消去抖动分析。')
         footprint = alignment.footprint(sizes[key],safe=not union)
         if not footprint:
-            raise SequencePhotoError(key,'旋转后没有可用的完整画幅。')
+            raise SequencePhotoError(key,'旋转后没有可用的完整画幅。', stage=OVERLAP_STAGE)
         footprints.append(footprint)
         if not union:
             intersection = footprint if intersection is None else intersect_convex(intersection,footprint)
@@ -207,7 +207,7 @@ def prepare_rigid_geometry(regions, tracking, sizes, reference_size, reference_k
             except InterruptedError as exc:
                 raise VideoExportCancelledError('已取消去抖动分析。') from exc
             if not usable:
-                raise SequencePhotoError(key,'对齐后没有整组共同覆盖的画面，请开启补边或调整照片范围。')
+                raise SequencePhotoError(key,'对齐后没有整组共同覆盖的画面，请开启补边或调整照片范围。', stage=OVERLAP_STAGE)
     if union:
         canvas = outward_bounds(footprints)
     else:
@@ -216,7 +216,7 @@ def prepare_rigid_geometry(regions, tracking, sizes, reference_size, reference_k
         except InterruptedError as exc:
             raise VideoExportCancelledError('已取消去抖动分析。') from exc
     if canvas is None:
-        raise SequencePhotoError(next(reversed(tracking)),'对齐后没有完整像素的共同画面，请开启补边。')
+        raise SequencePhotoError(next(reversed(tracking)),'对齐后没有完整像素的共同画面，请开启补边。', stage=OVERLAP_STAGE)
     boxes = {key:box for key,alignment in alignments.items()
              if (box:=alignment.source_pixel_box(canvas)) is not None}
     return boxes,(canvas[2]-canvas[0],canvas[3]-canvas[1]),alignments,canvas
