@@ -148,6 +148,62 @@ def test_tag_lookup_uses_owned_shared_loader_once(tag_panel, tmp_path, monkeypat
         panel._metadata_loader = None
 
 
+def test_missing_selection_tags_follow_active_batch_without_duplicate_reads(tag_panel, tmp_path, monkeypatch):
+    from PIL import Image
+    from app_common.file_browser._workers import MetadataLoader
+
+    app, panel = tag_panel
+    paths = [str(tmp_path / f"白鹭{n}.jpg") for n in (1, 2)]
+    for path, tag in zip(paths, ("飞行", "捕食")):
+        Image.new("RGB", (80, 60)).save(path)
+        assert PhotoMetaDataXMP().write_subjects(path, [tag])
+
+    started = threading.Event()
+    release = threading.Event()
+    batches = []
+    read = MetadataLoader._read_metadata_batch
+
+    def blocked_first(loader, batch):
+        batches.append(list(batch))
+        if paths[0] in batch:
+            started.set()
+            assert release.wait(5)
+        return read(loader, batch)
+
+    monkeypatch.setattr(MetadataLoader, "_read_metadata_batch", blocked_first)
+    try:
+        assert panel.photo_tags_for_path(paths[0]) == set()
+        assert started.wait(3)
+        for path in (*paths, paths[1]):
+            assert panel.photo_tags_for_path(path) == set()
+        assert batches == [paths[:1]]
+    finally:
+        release.set()
+    _wait_until(app, lambda: panel._metadata_loader is None and panel._meta_apply_started_at == 0, timeout=6)
+    assert batches == [paths[:1], paths[1:]]
+    assert panel._photo_tag_cache == {paths[0]: {"飞行"}, paths[1]: {"捕食"}}
+
+
+@pytest.mark.parametrize("scope_changed", [False, True])
+def test_pending_tag_reads_wait_for_gui_and_drop_stale_paths(tag_panel, tmp_path, monkeypatch, scope_changed):
+    _, panel = tag_panel
+    current, wanted, removed, cached = [str(tmp_path / f"白鹭{i}.jpg") for i in range(4)]
+    started = []
+    monkeypatch.setattr(panel, "_start_metadata_loader", lambda paths: started.append(list(paths)))
+    panel._begin_meta_apply_session(1, [current])
+    panel._meta_apply_loader_finished = True
+    panel._enqueue_meta_apply({current: {"rating": 2}})
+    panel._start_photo_tag_cache_loader_if_needed([current, wanted, removed, cached], reason="selection")
+    assert not started
+    panel._forget_trashed_metadata([removed])
+    panel._meta_cache[cached] = {"tags": ["捕食"]}
+    if scope_changed:
+        panel._stop_photo_tag_cache_loader()
+    panel._apply_meta_batch_tick()
+    assert started == ([] if scope_changed else [[wanted]])
+    assert not panel._photo_tag_pending_paths
+
+
 def test_tag_lookup_seeds_memory_without_new_metadata_work(tag_panel, tmp_path, monkeypatch):
     _, panel = tag_panel
     path = os.path.normpath(str(tmp_path / "cached.jpg"))

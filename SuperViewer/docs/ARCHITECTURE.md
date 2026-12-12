@@ -110,15 +110,15 @@ Viewer 缩略图由 [`BirdThumbnailModel` / `BirdThumbnailDelegate`](../supervie
 
 两种视图共用 `FileListPanel._tree_last_sort_column` / `_tree_last_sort_order`。Viewer 的缩略图排序栏由 `show_thumbnail_sort_controls` 启用，可选现有列表字段及升降序，并与表头双向同步；共享浏览器默认不显示此栏。排序键位于 [`_models.py`](../../app_common/file_browser/_models.py) 的 `file_sort_key()`，同值按文件名、完整路径稳定排序。缩略图从元数据缓存计算顺序，不依赖隐藏列表是否已填充；`ThumbnailListModel.reorder_paths()` 原地重排并映射持久索引，保留多选、当前项和已解码图片。筛选重建、视图切换与元数据批次完成后使用当前排序，后台每个元数据小批不触发全量重排。此功能仅管理窗口内浏览顺序，不增加 CLI 或持久化设置。回归见 [视图排序](../../app_common/tests/test_file_browser_view_sort.py) 和 [排序栏](../tests/test_thumbnail_sort_controls.py)。
 
-`MetadataLoader.metadata_batch_ready` 进入 `_on_metadata_batch_ready()` 后先更新模型缓存，再经 `_enqueue_meta_apply()` / `_apply_meta_batch_tick()` 按数量和时间预算更新行。结果槽只入队，由定时器合并小批；批量应用以 `notify_burst_groups=False` 保留分组失效/重算、用视口重绘更新底色，避免整表背景信号反复穿过排序代理。普通单次模型编辑仍通知全部受影响行。新增字段应补齐缓存解析和模型显示，不能在结果槽里同步循环更新整目录控件。
+`MetadataLoader.metadata_batch_ready` 进入 `_on_metadata_batch_ready()` 后先更新模型缓存，再经 `_enqueue_meta_apply()` / `_apply_meta_batch_tick()` 按数量和时间预算更新行。结果槽只入队，由定时器合并小批；批量应用以 `notify_burst_groups=False` 保留分组失效/重算、用视口重绘更新底色，避免整表背景信号反复穿过排序代理。普通单次模型编辑仍通知全部受影响行。新增字段应补齐缓存解析和模型显示，不能在结果槽里同步循环更新整目录控件。元数据排序或异步填表后的延迟定位保留列表横向滚动位置，避免在查看拍摄参数或评分时被带回第一列。
 
 HIF/HEIF/HEIC 即使已有完整报告或 XMP 拍摄字段，仍在 `MetadataLoader._read_metadata_batch()` 的后台文件读取路径取得相机焦点及 `CameraOrientation`，不能把未读取的焦点标成不存在。缩略图和预览共用这份方向正确的焦点缓存，迟到批次不会清除原图焦点或用报告坐标覆盖它；RAW 的报告快速路径仍使用内嵌焦点读取器。回归见共享 [`test_file_browser_heif_focus.py`](../../app_common/tests/test_file_browser_heif_focus.py)。
 
-每个 `FileListPanel` 还持有独立的 [`MetadataMemoryCache`](../../app_common/file_browser/_metadata_memory.py)，跨目录保留已合并的浏览器元数据（包括自定义标签集的 HIF 与 RAW 焦点结果），与当前视图的 `_meta_cache` 分开管理。上限为 20,000 条和默认估算 256 MiB；“用户选项 → 浏览与性能 → 加载与缓存 → 元数据内存缓存”通过共享 `superviewer_user_options` 的配置键 `metadata_memory_mb` 设置 64–4096 MiB。确认后由 `FileListPanel.apply_user_options()` 调用 `set_max_bytes()` 即时调整，调大保留已有条目，调小按原策略淘汰，不重读元数据、不改变读取代次；取消不生效。优先淘汰当前目录范围外的 LRU，再淘汰范围内 LRU；闲置 15 分钟的条目在下一次缓存操作时清理。`MetadataLoader` 在后台核验源文件、实际解析到的 XMP 路径及两者的纳秒时间/大小/文件身份，并比较标签集和报告行；命中不再解析 XMP、查询元数据磁盘缓存或读取原图 EXIF。侧车查找仍沿用大小写及派生图片父目录规则。读取前后指纹变化、取消及已知失败不进入缓存，返回深副本，显式清理的代次防止旧 worker 回填。
+每个 `FileListPanel` 还持有独立的 [`MetadataMemoryCache`](../../app_common/file_browser/_metadata_memory.py)，跨目录保留已合并的浏览器元数据（包括自定义标签集的 HIF 与 RAW 焦点结果），与当前视图的 `_meta_cache` 分开管理。上限为 20,000 条和默认估算 256 MiB；“用户选项 → 浏览与性能 → 加载与缓存 → 元数据内存缓存”通过共享 `superviewer_user_options` 的配置键 `metadata_memory_mb` 设置 64–4096 MiB。确认后由 `FileListPanel.apply_user_options()` 调用 `set_max_bytes()` 即时调整，调大保留已有条目，调小按原策略淘汰，不重读元数据、不改变读取代次；取消不生效。优先淘汰当前目录范围外的 LRU，再淘汰范围内 LRU；闲置 15 分钟的条目在下一次缓存操作时清理。`MetadataLoader` 在后台核验源文件、实际解析到的 XMP 路径及两者的纳秒时间/大小/文件身份，并比较侧车 SHA-256、标签集和报告行。内存整批命中后跳过可重建的磁盘缓存、XML 解析和原图 EXIF 读取，仍向持久化的 `MetadataStore` 批量核对完整性、版本和待同步编辑，详见[浏览器批量读取](../../docs/metadata-store.md#浏览器批量读取)。侧车查找仍沿用大小写及派生图片父目录规则。读取前后指纹变化、取消及已知失败不进入缓存，返回深副本，显式清理的代次防止旧 worker 回填。
 
 “包含子目录”只改变显示范围，保留本地编辑保护和已加载的元数据，并复用当前目录的 shallow/recursive 列表；切回其他目录仍重新扫描文件列表，元数据在 worker 中按指纹复用。显式刷新使该目录及后代的会话缓存失效，重新加载报告；关闭窗口清空缓存。`[metadata.memory]` 日志记录命中/未命中、条目数、估算字节数和耗时。此策略仅用于浏览器会话缓存，无 CLI 参数；回归见 [`test_metadata_memory_cache.py`](../../app_common/tests/test_metadata_memory_cache.py) 及 [`test_directory_scope.py`](../tests/test_directory_scope.py)。
 
-[`MetadataSQLiteCache`](../../app_common/exif_io/metadata_sqlite.py) 在内存未命中后批量读取合并结果，命中跳过 XML、RAW 焦点提取与视频 ffprobe。`xmp-v1` 另存逐资源的解析行，`browser-v2` 保存合并后的拍摄/XMP/report/焦点/视频信息（v2 失效 Canon AF 支持前的无焦点来源缓存）；改变字段解释时应升级对应 namespace。签名包含源文件和实际侧车的设备/文件身份、纳秒 mtime/ctime、大小，以及请求标签集、报告行。SQL 内采用 JSON 序列化，不使用 pickle。这层保存可重建的来源数据；已提交未同步编辑由独立 `MetadataStore` 持久保存并覆盖这些来源。
+[`MetadataSQLiteCache`](../../app_common/exif_io/metadata_sqlite.py) 在内存未命中后批量读取合并结果，命中跳过 XML、RAW 焦点提取与视频 ffprobe。`xmp-v1` 另存逐资源的解析行，`browser-v3` 保存合并后的拍摄/XMP/report/焦点/视频信息（v3 使未分离文件内字段与侧车、报告覆盖顺序不正确的旧记录失效）；改变字段解释时应升级对应 namespace。签名包含源文件和实际侧车的设备/文件身份、纳秒 mtime/ctime、大小，以及侧车摘要、请求标签集、报告行。SQL 内采用 JSON 序列化，不使用 pickle。这层保存可重建的来源数据；已提交未同步编辑由独立 `MetadataStore` 持久保存并覆盖这些来源。
 
 缓存存于本机 `~/Library/Caches/SuperBirdTools/metadata-v1.sqlite3`（macOS）或 `%LOCALAPPDATA%/SuperBirdTools/Cache/metadata-v1.sqlite3`（Windows）；诊断可用 `SUPERBIRD_METADATA_CACHE_DIR` 覆盖。独立只读连接批量查询，[WAL](https://www.sqlite.org/wal.html) 写入由一个后台线程执行，GUI 保存只入队；16 MiB 待写预算防止慢盘积压，最多 100,000 条/估算 512 MiB 数据，超额按最早写入淘汰，数据库页面复用。退出通过 `close_cache()` / atexit 排空队列并关闭连接；损坏、权限或锁冲突降级为源读取，不影响 XMP 保存。旧 `meta_disk_cache.py` 仍只缓存原图派生字段。
 
@@ -172,6 +172,12 @@ RAW 焦点读取（[`raw_focus_metadata.py`](../../app_common/raw_focus_metadata
 Viewer 通过 `fast_thumbnail_cache_check=True` 启用文件存在检查：后台预生成和快速预览选址只检查对应尺寸缓存文件是否存在，不打开 JPEG 读取尺寸，也不以源文件时间戳自动失效。源图变化、缓存过旧或损坏时，用户在列表/缩略图网格多选后右键“刷新缩略图”，调用共享 `FileListPanel.refresh_thumbnails(paths)`；无需重载目录或重置模型。后台直接解码实际源图，原子替换当前启用档位及已有其他档位；不读取旧的临时预览/哈希缓存来生成刷新结果，不改原图、XMP、report.db。无缓存作用域时使用本机回退缓存，不自行创建 `.superpicky`。
 
 刷新复用 `PersistentThumbCacheWorker` 和有界共享池，与同源文件的自动生成串行；重复请求只保留最新代次，切换目录仍完成已明确请求的文件，关窗协作取消并等待实际线程结束。失败保留旧文件并计入原进度条的失败数，成功分批失效对应内存/模型缩略图，旧解码的内存写回受版本保护；列表选择、排序、滚动与元数据保持。显示持久 JPEG 时直接读取该文件，不再生成同尺寸哈希副本。BirdStamp 默认继续严格尺寸/时间校验。入口为 UI 菜单及共享 Python API，不新增 CLI。回归见共享 `test_thumbnail_refresh.py` 与 Viewer [`test_viewer_thumbnail_refresh.py`](../tests/test_viewer_thumbnail_refresh.py)。
+
+Viewer 通过 [`PersistentThumbnailPlanAction`](../../app_common/file_browser/_thumbnail.py) 在共享池里按目录查找缓存和报告根目录。GUI 仅处理当前请求，缺少缓存根时才询问，切换目录会取消旧目录的自动生成，保留已请求的手动刷新。执行时按源文件复核缓存归属，一次解码生成全部缺失档位，直接写入分档目录。需要解码时，在解码前后核对原图和实际预览文件的身份、大小及纳秒时间戳。如果文件发生变化，放弃此次写入并保留已有缓存。
+
+视口优先查对应档位的内存图。临时哈希缓存按路径合并写入，通过 Qt 写时复制和同目录原子替换发布，积压达到 128 张或 64 MiB 时跳过额外临时写入。此限制不影响持久档位和手动刷新。
+
+[`thumb_stream.py`](../../app_common/thumb_stream.py) 在同一次打开 JPEG 时检查编码并对普通 JPEG 使用缩小解码。HEIF 插件按需注册，RAW 预览回退复用已提取的字节。
 
 BirdStamp 的 [`editor_shared_thumb_cache.py`](../../SuperBirdStamp/birdstamp/gui/editor_shared_thumb_cache.py) 复用同一 `_browser_core.py` 作用域、精确档位校验和原子写入接口，读取并生成 `.superpicky/thumb_cache/256`，也能读取 Viewer 的本地 256 缓存。Viewer 因此可直接使用 BirdStamp 生成的共享 256 档；缺少 `.superpicky` 时 BirdStamp 自动在照片所在目录创建；创建失败记录日志并在本窗口会话避免重复尝试，创建或共享写入失败均回退自己的本地缓存，不弹框、不创建 `report.db`。
 
@@ -296,6 +302,8 @@ EXIF 页直接列出 ExifTool 从 RAW 及其他图像读取的已知标签，包
 
 切换目录时，[SuperViewerTaggedFileListPanel._configure_directory_scan](../superviewer/tagged_file_list.py) 为本次 [DirectoryScanWorker](../../app_common/file_browser/_workers.py) 提供标签读取函数。先交付可用列表快照，再由扫描线程查找配置、解析词表和检查未完成的标签事务。只有当前扫描的结果可以启用对应目录的标签编辑。读取失败时禁用旧库，刷新成功后恢复。
 
+标签由共享 `MetadataLoader` 补读。[`_start_photo_tag_cache_loader_if_needed()`](../superviewer/tagged_file_list.py) 先复用已加载字段，等候当前批次时只排入未覆盖的路径。[`_finish_meta_apply()`](../superviewer/tagged_file_list.py) 在上一批完成界面更新后重新检查缺失项并合并补读；切目录、删除文件和关闭窗口会移除过期请求。回归见 [标签读取并发测试](../tests/test_photo_tag_concurrency.py)。
+
 标签管理页的“编辑标签…”由 [`tag_library_dialog.py`](../superviewer/tag_library_dialog.py) 提供树形草稿编辑；[`TagLibraryDraft`](../superviewer/tag_library_model.py) 按节点身份记录增删、改名和移动，支持同名叶子统一改名，保留配置注释和换行风格。空分组不能保存，以免旧格式读回时被解释成照片标签。`PhotoTagConfig.read_bytes()` / `save_bytes()` 对配置做严格快照检查和原子提交。
 
 [`ImageInfoTabPanel_Tags`](../superviewer/image_info_tab_tags.py) 的勾选/清除作用于列表或缩略图的实际多选快照，空选择不回退到仍保留的预览图，视频不参与。顶部显示选中数量；复选框区分全选、部分选中和未选中，点击部分选中项会统一添加，再次点击会统一移除。沿用列表公开 set/clear 方法与逐照片撤销/重做，保留配置外关键词和无关元数据。Viewer 的 `photo_selection_changed` 在选择、视图切换及恢复后通知标签页，页内单次计时器合并刷新；非当前照片的标签缓存更新也会刷新多选汇总，隐藏页/长按播放/关闭期间不派发刷新。独立使用页面时保留单图 API；业务写入 API 已支持批量，无新增 CLI。回归见 [`test_tag_multi_selection.py`](../tests/test_tag_multi_selection.py)。
@@ -355,14 +363,14 @@ flowchart LR
 只负责提交有界窗口与回传信号，不另开 executor。优先级为可见缩略图 > 预取 >
 持久缩略图，同时至少保留 2 个元数据并发额度。线程没有固定任务类型：
 [`WorkerAction.execute()`](../../app_common/file_browser/_work_action.py) 是统一入口，
-`MetadataReadAction`、`ThumbnailAction`、`PersistentThumbnailAction` 分别封装具体操作，
+`MetadataReadAction`、`ThumbnailAction`、`PersistentThumbnailPlanAction`、`PersistentThumbnailAction` 分别封装元数据读取、视口缩略图、目录计划和分档生成，
 [`BrowserWorkPolicy`](../../app_common/file_browser/_work_policy.py) 只选择下一类任务和额度。
 生产者通过 `begin_producer()` / `end_producer()` 声明未提交完的任务需求，避免小批次
 补位间隙误判整类工作结束；持久缩略图协调器进入空闲时就释放需求，不等 QThread 退出。
 最后一项缩略图完成且需求释放后，元数据自动占用全部空闲 worker；反向也一样。
 总线程数有界；分析批次运行中保持线程总数与分析额度不变。新缩略图到来时，借出的线程完成当前小批次后优先转回缩略图。
 Qt 进度回调只更新界面/初始需求提示，实际任务完成和需求释放直接唤醒调度。
-小批次（最多 8 文件）完成即回传、补位，不等待同批最慢文件。
+小批次（最多 8 文件）完成即回传、补位，不等待同批最慢文件。共享池的缩略图协调器通过完成回调、优先级变化及停止事件唤醒，空闲时不轮询。取消时先移除排队项，再通知等待者；运行中的任务按请求身份过滤结果，快速切回同一目录时也不会把旧结果交给新请求。回归见 [共享池](../../app_common/tests/test_browser_work_pool.py) 和 [Viewer 集成](../tests/test_browser_pool_integration.py)。
 
 清晰度批次由 [`BirdSharpnessController`](../superviewer/bird_sharpness_controller.py) 在启动时读取
 [`get_bird_sharpness_workers()`](../../app_common/superviewer_user_options.py)，再调用
