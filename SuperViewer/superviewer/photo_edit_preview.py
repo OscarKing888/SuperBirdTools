@@ -1,24 +1,31 @@
 """Editing-to-preview adapter. Each A/B viewport keeps its own mode and request."""
 from __future__ import annotations
-import numpy as np
+from functools import partial
+from math import ceil, sqrt
 try:
     from PyQt6.QtCore import QObject
-    from PyQt6.QtGui import QImage
 except ImportError:
     from PyQt5.QtCore import QObject
-    from PyQt5.QtGui import QImage
 
-from app_common.photo_edit.pipeline import render_recipe
+from app_common.photo_edit.pipeline import render_recipe, rgb_histogram
 from app_common.video import is_video
 from .photo_edit_controller import source_key
+from .photo_edit_sources import CameraRawInput, CameraRawInputs
+from .photo_edit_live import LiveCurvePreview, display_image, prepare_curve_cache
 
 
 def render_for_viewer(snapshot,**kwargs):
-    result = render_recipe(snapshot,**kwargs)
-    pixels = np.ascontiguousarray(np.rint(result.rgba*255).astype(np.uint8))
-    height,width = pixels.shape[:2]
-    format = getattr(QImage,"Format",QImage).Format_RGBA8888
-    result.display_image = QImage(pixels.data,width,height,pixels.strides[0],format).copy()
+    # 直方图只需分析有界样本，画布也无需额外计算一遍全幅统计。
+    proxy = kwargs.get("proxy", True)
+    if not proxy and kwargs.get("cache") is not None:
+        kwargs["prepare_curve"] = partial(prepare_curve_cache, cache=kwargs["cache"],
+                                          developed=kwargs.get("developed"), cancelled=kwargs.get("cancelled"))
+    result = render_recipe(snapshot, histogram=proxy, **kwargs)
+    if not proxy:
+        result.display_image = display_image(result.rgba, kwargs.get("cancelled"))
+        # 直接从本帧取样，避免显示完成后又为面板解码、渲染和压缩一张代理图。
+        stride = max(1, ceil(sqrt(result.rgba.size / (4 * 65536))))
+        result.histogram = rgb_histogram(result.rgba[::stride, ::stride])
     return result
 
 
@@ -27,10 +34,15 @@ class PhotoEditPreviewBridge(QObject):
         super().__init__(owner)
         self.controller,self.ab,self.panels = controller,ab,(camera_panel,color_panel)
         self.sony_section = camera_panel.sony_looks
+        self.inputs = controller.camera_inputs = CameraRawInputs(self.sony_section, ab)
+        self.curves = controller.curve_preview = LiveCurvePreview(controller, ab, self._invalidate)
         self.sony_section.applied.connect(self._show_sony_look)
+        self.sony_section.denoised_ready.connect(self._denoised_ready)
+        self.sony_section.target_changing.connect(self._target_changing)
         self.sony_section.original_requested.connect(self._show_sony_original)
         self._sony_looks = {}
         self._sony_comparison = {}
+        self._denoise_after_drag = None
         self._changing_sony_view = False
         self._view_state = {}
         self._requests = {}
@@ -53,6 +65,14 @@ class PhotoEditPreviewBridge(QObject):
             panel.undo_button.clicked.connect(self._resume_recipe_history)
             panel.redo_button.clicked.connect(self._resume_recipe_history)
 
+    def _invalidate(self, preview):
+        # 已经开始的同图渲染可以完成解码、预热内存，撤销发布资格即可。
+        self.controller.cancel_render(preview, keep_source=preview.source_identity_path())
+        for panel in self.panels:
+            self.controller.cancel_render(panel)
+        self._requests.pop(preview, None)
+        self._descriptions.pop(preview, None)
+
     def _resume_recipe_history(self):
         preview = self.ab.active_panel()
         if preview in self._sony_looks:
@@ -60,18 +80,47 @@ class PhotoEditPreviewBridge(QObject):
         else:
             self.sony_section.cancel_pending_preview()
 
+    def _target_changing(self, source):
+        self._denoise_after_drag = None
+        preview = self.ab.active_panel()
+        if self.inputs.current(source, preview) is None:
+            self.inputs.select(preview, None)
+            self._sony_looks.pop(preview, None)
+            self._sony_comparison.pop(preview, None)
+
     def activate_editing(self,source):
         preview = self.ab.active_panel()
         if source_key(source)==source_key(preview.source_identity_path()):
             self.look_overlay.clear(preview)
-            if self._sony_comparison.pop(preview, None) or self.sony_section.preview_pending():
+            developed = self.inputs.current(source, preview)
+            if not developed and (self._sony_comparison.pop(preview, None) or self.sony_section.preview_pending()):
                 self.sony_section.sync_comparison(False)
             if self._sony_looks.pop(preview, None) is not None:
                 preview.refresh_edited_preview()
             self.sony_section.cancel_pending_preview()
             # 用户执行编辑动作后必须看到结果，即使上一次停留在“调整前”。
-            preview.set_edit_before(False)
-            preview.set_preview_source_mode("edited")
+            self._set_sony_view(preview, before=False)
+
+    def _denoised_ready(self, source, result):
+        preview = self.ab.active_panel()
+        if (self._suspended or self.controller._closing
+                or source_key(source) != source_key(preview.source_identity_path())):
+            return
+        if self.curves.dragging and self.curves.targets(preview):
+            # 不打断进行中的手势。只记录显影目录，松手时再核对该结果仍属于当前选择。
+            self._denoise_after_drag = (preview, source, result.workspace)
+            return
+        # 仅对照原片也能复用已完成的降噪。未预览的品牌 LUT 不叠入调色。
+        self._remember_development(preview, source, result, result.base_strength, "Camera RAW 降噪")
+        self._sony_looks.pop(preview, None)
+        self._sony_comparison.pop(preview, None)
+        self.controller.state_changed.emit(source)
+
+    def _remember_development(self, preview, source, result, strength, label):
+        self.curves.cancel(preview)
+        size = result.image.width(), result.image.height()
+        display = result.image if result.brand_strength == strength else None
+        self.inputs.select(preview, CameraRawInput(source_key(source), result.workspace, strength, size, label, display))
 
     def _show_sony_original(self, source):
         preview = self.ab.active_panel()
@@ -107,15 +156,27 @@ class PhotoEditPreviewBridge(QObject):
             description = {AS_SHOT: AS_SHOT_LABEL, NO_LOOK: "内置降噪", PRESET_ID: "内置降噪 · 经典细节增强",
                            ADAPTIVE_ID: "内置降噪 · 自适应细节增强",
                            RAW_BASE_LABEL: RAW_BASE_LABEL}.get(label, f"索尼外观 {label}")
+        result = self.sony_section.current_result()
+        if result is not None:
+            self._remember_development(preview, source, result, brand_strength, description)
+        session = self.controller.session(source)
+        if session and not session.state.current.recipe.is_identity():
+            # 已有调整必须在新母片上重算，不能用裸显影图覆盖调色结果。
+            self._sony_looks.pop(preview, None)
+            self._set_sony_view(preview, before=False)
+            self.controller.state_changed.emit(source)
+            return
         self._sony_looks[preview] = (source_key(source), description, image)
         if preview.preview_source_mode() == "edited" and not preview.edit_before():
             preview.refresh_edited_preview()
         else:
             self._set_sony_view(preview, before=False)
         preview.show_cached_edited_preview(source, image, description)
+        self.controller.state_changed.emit(source)
 
     def sync_target(self,source):
-        if source_key(source)!=source_key(self.controller.current_source):
+        if (source_key(source)!=source_key(self.controller.current_source) or
+                self.curves.dragging and not self.curves.targets(self.ab.active_panel())):
             self.controller.finish_gesture()
         name = self.ab.active_viewport().name if self.ab.enabled.isChecked() else ""
         for panel in self.panels:
@@ -138,6 +199,11 @@ class PhotoEditPreviewBridge(QObject):
         mode, before = preview.preview_source_mode(), preview.edit_before()
         previous = self._view_state.get(preview)
         self._view_state[preview] = (path, mode, before)
+        if previous != (path, mode, before):
+            if self.curves.dragging and self.curves.targets(preview):
+                self.controller.finish_gesture()
+            else:
+                self.curves.cancel(preview)
         if self._sony_comparison.get(preview) != path:
             if not self.look_overlay.layer.get("partial") or source_key(self.sony_section.photo) != path:
                 self.look_overlay.clear(preview)
@@ -151,6 +217,8 @@ class PhotoEditPreviewBridge(QObject):
         look = self._sony_looks.get(preview)
         if look is not None and look[0] != source_key(preview.source_identity_path()):
             del self._sony_looks[preview]
+        if not self.inputs.current(path, preview):
+            self.inputs.select(preview, None)
         if (preview.preview_source_mode()!="edited" or preview.edit_before()
                 or not preview.source_identity_path() or is_video(preview.source_identity_path())):
             if not self.look_overlay.layer.get("partial"):
@@ -163,19 +231,37 @@ class PhotoEditPreviewBridge(QObject):
         session = self.controller.session(preview.source_identity_path())
         if session is None:
             return None
-        return (source_key(session.state.source),session.state.active,
+        base = self.inputs.current(session.state.source, preview)
+        return (source_key(session.state.source),session.state.fingerprint,session.state.active,base.key if base else None,
                 session.state.current.recipe.signature(),preview.edit_before())
 
     def _state_changed(self,source):
         if self._suspended:
             return
+        if self._denoise_after_drag and not self.curves.dragging:
+            preview, path, workspace = self._denoise_after_drag
+            self._denoise_after_drag = None
+            result = self.sony_section.current_result()
+            if (preview is self.ab.active_panel() and result is not None and result.workspace is workspace
+                    and source_key(path) == source_key(preview.source_identity_path())):
+                self._denoised_ready(path, result)
+                if source_key(source) == source_key(path):
+                    return  # 新底图已触发两页同步及一次最终渲染。
+        session = self.controller.session(source)
         for preview in self._previews:
-            if (preview not in self._sony_looks and preview.preview_source_mode()=="edited" and not preview.edit_before()
+            if (preview.preview_source_mode()=="edited" and not preview.edit_before()
                     and source_key(preview.source_identity_path())==source_key(source)):
+                if preview in self._sony_looks:
+                    if not session or session.state.current.recipe.is_identity() and self.inputs.current(source, preview):
+                        continue
+                    self._sony_looks.pop(preview, None)
                 description = self._description(preview)
+                if self.curves.targets(preview) and self.curves.dragging:
+                    continue
                 if description!=self._descriptions.get(preview):
                     self._descriptions[preview] = description
-                    preview.refresh_edited_preview()
+                    # 其他参数的手势仍合并高开销请求，已提交的曲线直接开始精算。
+                    preview.refresh_edited_preview(debounce=bool(session and session.history.gesture_active))
 
     def _request(self,preview,token,path):
         if self._suspended or is_video(path) or preview.preview_source_mode()!="edited" or preview.edit_before():
@@ -194,10 +280,18 @@ class PhotoEditPreviewBridge(QObject):
         if self._suspended or not request or request[0]!=request_id:
             return
         _,token,path = request
-        consumer.apply_edited_preview(token,path,result.display_image,
-            full=True,camera_crop=result.camera_crop)
+        base = self.inputs.current(source, consumer)
+        label = base.label if base else {"embedded-jpeg": "内嵌 JPEG", "raw": "RAW 显影",
+                                        "denoised": "降噪成片"}.get(result.input_kind)
+        if consumer.apply_edited_preview(token,path,result.display_image,
+                full=True,camera_crop=result.camera_crop, label="编辑效果" + (" · " + label if label else "")):
+            self.curves.cancel(consumer)
+            if consumer is self.ab.active_panel():
+                for panel in self.panels:
+                    panel.accept_preview_histogram(source, result.histogram)
 
     def _failed(self,source,consumer,request_id,error):
         request = self._requests.get(consumer)
         if request and request[0]==request_id:
+            self.curves.cancel(consumer)
             consumer.set_edit_preview_error(request[1],request[2],error)

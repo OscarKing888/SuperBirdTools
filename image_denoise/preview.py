@@ -115,7 +115,7 @@ def _output_metadata(path: Path) -> dict[str, str]:
 
 
 def find_denoised_preview(source, options: DenoiseOptions | None = None, *, cancelled=None,
-                          history_path: Path | None = None):
+                          history_path: Path | None = None, verified_only=False):
     """按来源校验成片；旧版无来源记录的成片仅在无同名歧义的源子目录兼容。"""
     source = Path(source)
     options = options or DenoiseOptions()
@@ -129,11 +129,16 @@ def find_denoised_preview(source, options: DenoiseOptions | None = None, *, canc
         pass  # "ask" has no selected directory until a job starts.
     if options.output_directory:
         directories.insert(0, Path(options.output_directory).expanduser())
+    # Camera RAW 默认把无风格的降噪结果导出到原图旁。先探测同名侧车，
+    # 避免每次选中普通照片都遍历一遍可能有数万张照片的原目录。
+    if any((source.parent / f"{source.stem}_denoised{suffix}.xmp").is_file()
+           for suffix in ("", "_detail", "_adaptive")):
+        directories.append(source.parent)
     candidates = [Path(recent)] if recent else []
     if history_path is not None:
         candidates.extend(_history_candidates(source, Path(history_path), cancelled=cancelled))
     visited = set()
-    stem = re.compile(re.escape(_name_key(source.stem)) + r"_denoised(?:_[0-9]+)?$")
+    stem = re.compile(re.escape(_name_key(source.stem)) + r"_denoised(?:_detail|_adaptive)?(?:_[0-9]+)?$")
     for directory in directories:
         check_cancelled(cancelled)
         if _key(directory) in visited:
@@ -142,7 +147,7 @@ def find_denoised_preview(source, options: DenoiseOptions | None = None, *, canc
         try:
             for item in directory.iterdir():
                 check_cancelled(cancelled)
-                if item.suffix.lower() in {".tif", ".tiff", ".jpg", ".jpeg"} and stem.fullmatch(_name_key(item.stem)):
+                if item.suffix.lower() in {".tif", ".tiff", ".jpg", ".jpeg", ".png"} and stem.fullmatch(_name_key(item.stem)):
                     candidates.append(item)
         except OSError:
             continue
@@ -162,7 +167,7 @@ def find_denoised_preview(source, options: DenoiseOptions | None = None, *, canc
                         or values.get("denoise_source_mtime_ns") != str(stat.st_mtime_ns)):
                     continue
             else:
-                if not values.get("creator", "").startswith("SuperViewer RGB denoise"):
+                if verified_only or not values.get("creator", "").startswith("SuperViewer RGB denoise"):
                     continue
                 # 固定目录可能合并来自不同目录的同名照片，旧成片不能靠名称猜。
                 if _key(path.parent.parent) != _key(source.parent):

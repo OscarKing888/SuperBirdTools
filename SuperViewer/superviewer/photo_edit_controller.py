@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 import os
 from pathlib import Path
 import threading
@@ -20,6 +21,7 @@ from app_common.photo_edit.session import EditSession
 from app_common.photo_edit.storage import RecipeStore, RecoveryStore, EditConflict
 from app_common.photo_edit.pipeline import render_recipe, resolve_input
 from app_common.superviewer_user_options import get_runtime_user_options, get_user_state_dir
+from .photo_edit_sources import automatic_denoised_input
 
 _log = get_logger("superviewer.photo_edit")
 
@@ -74,11 +76,15 @@ class PhotoEditController(QObject):
         self.store = store or RecipeStore()
         self.recovery = RecoveryStore(directory/"recovery")
         self.renderer = renderer or render_recipe
+        self.camera_inputs = None
+        self.curve_preview = None
         self.sessions = OrderedDict()
         self.current_source = ""
         self._workers = {}
         self._loading = set()
         self._load_pending = OrderedDict()
+        self._pending_denoise = {}
+        self._checking_denoise = {}
         self._saving = set()
         self._load_errors = {}
         self._render_pending = OrderedDict()
@@ -108,8 +114,13 @@ class PhotoEditController(QObject):
         session = self.sessions.get(key)
         return session.error if session else self._load_errors.get(key,"")
 
-    def _launch(self, function, done):
+    def developed_input(self, source, consumer=None):
+        return self.camera_inputs.current(source, consumer) if self.camera_inputs else None
+
+    def _launch(self, function, done, *, developed=None):
         worker = EditWorker(function,self)
+        if developed is not None:
+            self.camera_inputs.section.retain_resources(worker, (developed.workspace,))
         self._workers[worker] = done
         worker.finished.connect(lambda worker=worker:self._finished(worker))
         worker.start()
@@ -122,6 +133,10 @@ class PhotoEditController(QObject):
                 done(worker.value,worker.error)
             except Exception:
                 _log.error("Photo edit completion failed: %s",traceback.format_exc())
+        # 失败回溯可能持有 NumPy 的文件映射，先释放再归还显影目录。
+        worker.error = worker.value = worker.function = None
+        if self.camera_inputs:
+            self.camera_inputs.section.retain_resources(worker)
         worker.deleteLater()
 
     def select(self, source):
@@ -146,6 +161,7 @@ class PhotoEditController(QObject):
         key = source_key(source)
         if key in self.sessions:
             self.sessions.move_to_end(key)
+            self._check_pending_denoise(source)
             return
         if key in self._loading or key in self._load_errors:
             return
@@ -156,12 +172,17 @@ class PhotoEditController(QObject):
                 self._load_pending.popitem(last=False)
             return
         self._loading.add(key)
+        discover = not self.batch.locks(source)
         def load(cancelled):
             check_cancelled(cancelled)
             state = self.store.load(source)
             draft = self.recovery.load(source)
             check_cancelled(cancelled)
             session = EditSession(state)
+            if discover and not draft:
+                entry = automatic_denoised_input(state, cancelled)
+                if entry is not None:
+                    self._install_denoised(session, entry)
             if draft and draft.to_dict()!=state.to_dict():
                 session.state = draft
                 session.serial = 1
@@ -176,6 +197,7 @@ class PhotoEditController(QObject):
             if isinstance(error,ImageProcessingCancelled):
                 return
             if error:
+                self._pending_denoise.pop(key, None)
                 self._load_errors[key] = str(error)
                 while len(self._load_errors)>32:
                     self._load_errors.pop(next(iter(self._load_errors)))
@@ -187,11 +209,13 @@ class PhotoEditController(QObject):
                         self.render_failed.emit(str(source),consumer,request[1],str(error))
             else:
                 self.sessions[key] = session
+                self._check_pending_denoise(source)
                 self._trim_sessions()
                 if session.dirty and not session.conflict:
                     self._save_timer.start()
             self.state_changed.emit(str(source))
-            self._start_render()
+            if not self._render_timer.isActive():
+                self._start_render()
         self._launch(load,done)
 
     def _drain_loads(self):
@@ -206,18 +230,30 @@ class PhotoEditController(QObject):
             if (key!=source_key(self.current_source) and key not in self._saving and not session.dirty
                     and not self.batch.retains(key)):
                 del self.sessions[key]
+                self._pending_denoise.pop(key, None)
 
-    def edit(self, recipe, *, commit=True):
+    def edit(self, recipe, *, commit=True, curve_id=None):
         session = self.session()
         if (not session or self._closing or self._suspended or self._file_busy
                 or self.batch.locks(self.current_source)):
             return False
         changed = session.edit(recipe,commit=commit)
         if changed or commit:
+            if self.curve_preview:
+                if curve_id:
+                    if self.curve_preview.request(session, curve_id, commit):
+                        # 表单已经同步当前曲线。拖动期间不重建两页表单，不排队直方图和全幅任务。
+                        if commit:
+                            self._save_timer.start()
+                        return changed
+                else:
+                    self.curve_preview.cancel()
             self._changed(session,save=commit)
         return changed
 
     def finish_gesture(self):
+        if self.curve_preview:
+            self.curve_preview.cancel()
         session = self.session()
         if session:
             session.finish_gesture()
@@ -231,12 +267,16 @@ class PhotoEditController(QObject):
         self.state_changed.emit(session.state.source)
 
     def undo(self):
+        if self.curve_preview:
+            self.curve_preview.cancel()
         session = self.session()
         if (session and not self._closing and not self._suspended and not self._file_busy
                 and not self.batch.locks(self.current_source) and session.undo()):
             self._changed(session)
 
     def redo(self):
+        if self.curve_preview:
+            self.curve_preview.cancel()
         session = self.session()
         if (session and not self._closing and not self._suspended and not self._file_busy
                 and not self.batch.locks(self.current_source) and session.redo()):
@@ -244,17 +284,28 @@ class PhotoEditController(QObject):
 
     def select_input(self, key):
         session = self.session()
-        if (session and not self._closing and not self._suspended and not self._file_busy
-                and not self.batch.locks(self.current_source) and session.select_input(key)):
+        if (not session or self._closing or self._suspended or self._file_busy
+                or self.batch.locks(self.current_source)):
+            return
+        if self.curve_preview:
+            self.curve_preview.cancel()
+        previous = self.developed_input(self.current_source)
+        if previous:
+            self.camera_inputs.clear_active()
+        if session.select_input(key) or previous:
             self._changed(session)
 
-    def flush(self):
-        if self._suspended and not self._closing:
+    def flush(self, *, for_close=False):
+        # 关闭窗口时即使仍在长按换片，也要先保存最后一次编辑，避免把暂停误报为写盘失败。
+        if self._suspended and not (self._closing or for_close):
             return
         self._save_timer.stop()
         for key,session in list(self.sessions.items()):
             if (not session.dirty or key in self._saving or
                     (session.conflict and session.recovery_serial==session.serial)):
+                continue
+            if not (self._closing or for_close) and session.history.gesture_active:
+                # 上一次操作留下的自动保存时钟可能在拖动中到期，松手时会重新启动。
                 continue
             snapshot,serial = session.snapshot(),session.serial
             journal_only = session.conflict
@@ -324,6 +375,8 @@ class PhotoEditController(QObject):
             return request_id
         self._render_versions[consumer] = request_id
         self._render_pending[consumer] = (str(source),request_id,before,full)
+        if full:
+            self._render_pending.move_to_end(consumer, last=False)
         if self._render_active and self._render_active[0]==consumer:
             self._render_active[1].stop()
         if not self._closing and not self._suspended:
@@ -332,13 +385,14 @@ class PhotoEditController(QObject):
                 self._render_pending.pop(consumer,None)
                 error = self._load_errors[source_key(source)]
                 QTimer.singleShot(0,lambda:self.render_failed.emit(str(source),consumer,request_id,error))
-            self._render_timer.start()
+            self._render_timer.start(0 if full else 60)
         return request_id
 
-    def cancel_render(self, consumer):
+    def cancel_render(self, consumer, *, keep_source=None):
         self._render_pending.pop(consumer,None)
         self._render_versions.pop(consumer,None)
-        if self._render_active and self._render_active[0]==consumer:
+        if (self._render_active and self._render_active[0]==consumer
+                and source_key(self._render_active[1].source) != source_key(keep_source)):
             self._render_active[1].stop()
 
     def _start_render(self):
@@ -351,8 +405,10 @@ class PhotoEditController(QObject):
                 continue
             del self._render_pending[consumer]
             snapshot = session.snapshot()
+            developed = self.developed_input(source, consumer)
             def render(cancelled):
-                return self.renderer(snapshot,proxy=not full,before=before,cache=self.cache,cancelled=cancelled)
+                kwargs = {"developed": developed} if developed is not None else {}
+                return self.renderer(snapshot,proxy=not full,before=before,cache=self.cache,cancelled=cancelled,**kwargs)
             def done(result,error,consumer=consumer,request_id=request_id,source=source):
                 self._render_active = None
                 if (not self._closing and not self._suspended and not self._file_busy and
@@ -362,7 +418,7 @@ class PhotoEditController(QObject):
                     elif error is None:
                         self.render_ready.emit(source,consumer,request_id,result)
                 self._start_render()
-            worker = self._launch(render,done)
+            worker = self._launch(render,done,developed=developed)
             worker.source = source
             self._render_active = (consumer,worker)
             break
@@ -370,6 +426,10 @@ class PhotoEditController(QObject):
     def set_suspended(self, value):
         self._suspended = bool(value)
         if value:
+            if self.curve_preview:
+                self.curve_preview.cancel()
+            if self.session():
+                self.session().finish_gesture()
             self._load_pending.clear()
             self._save_timer.stop()
             self._render_timer.stop()
@@ -383,7 +443,7 @@ class PhotoEditController(QObject):
                 self._save_timer.start()
             self.batch.wake()
 
-    def run_operation(self, operation, function, *, source=None, apply=None):
+    def run_operation(self, operation, function, *, source=None, apply=None, developed=None):
         """Run imports/input validation/exports against a captured photograph."""
         source = source or self.current_source
         session = self.session(source)
@@ -408,14 +468,66 @@ class PhotoEditController(QObject):
             else:
                 if apply:
                     current = self.session(source)
-                    if current is not session or session.serial!=serial:
+                    if (current is not session or session.serial!=serial or
+                            operation == "auto-adjust" and self.developed_input(source) is not developed):
                         self.error_changed.emit(source,"操作期间参数已变化，未覆盖新调整，请重试。")
                         return
                     apply(session,value)
                     self._changed(session)
                 self.operation_finished.emit(source,operation,value)
-        self._launch(lambda cancelled:function(snapshot,cancelled),done)
+        self._launch(lambda cancelled:function(snapshot,cancelled),done,developed=developed)
         return True
+
+    @staticmethod
+    def _install_denoised(session, entry):
+        entry.recipe = session.state.current.recipe.validated()
+        if session.state.active in session.histories:
+            # 降噪恰好在拖动时完成，松手后仍能一次撤销刚才的改动，两个版本随后独立编辑。
+            session.histories[entry.key] = deepcopy(session.history)
+        session.state.inputs[entry.key] = entry
+        session.state.active = entry.key
+
+    def _check_pending_denoise(self, source):
+        path = self._pending_denoise.pop(source_key(source), None)
+        if path:
+            self.denoised_output_ready(source, path)
+
+    def denoised_output_ready(self, source, destination):
+        """降噪任务发布后只更新仍在使用默认来源的会话，不覆盖已固定的版本。"""
+        session = self.session(source)
+        key = source_key(source)
+        if self._closing:
+            return
+        def defer():
+            if key in self._loading or session and (self._suspended or
+                    self.curve_preview and self.curve_preview.dragging and session is self.session()):
+                # 长按不启动校验，调节中不换底图。下一次正常请求再检查新成片。
+                self._pending_denoise[key] = destination
+                return True
+            return False
+        if (defer() or not session or self._file_busy or session.conflict
+                or self.batch.locks(source) or len(session.state.inputs) != 1 or self.developed_input(source)):
+            return
+        snapshot = session.snapshot()
+        def accept(entry, error):
+            if self._checking_denoise.get(key) is not worker:
+                return
+            self._checking_denoise.pop(key)
+            if (not entry or error or self._closing or self._file_busy or session.conflict
+                    or self.session(source) is not session or defer() or len(session.state.inputs) != 1
+                    or self.batch.locks(source) or self.developed_input(source)):
+                return
+            dirty = session.dirty
+            session.finish_gesture()
+            self._install_denoised(session, entry)
+            session.serial += 1
+            if not dirty:
+                session.saved_serial = session.serial
+            self._changed(session, save=dirty)
+        if key in self._checking_denoise:
+            self._checking_denoise[key].stop()
+        worker = self._launch(lambda stop: automatic_denoised_input(snapshot, stop, destination), accept)
+        self._checking_denoise[key] = worker
 
     def choose_denoised(self, path=None):
         def locate(snapshot,cancelled):
@@ -424,14 +536,19 @@ class PhotoEditController(QObject):
                 from image_denoise.preview import find_denoised_preview, denoise_preview_history_path
                 from .denoise_controller import current_denoise_options
                 found = find_denoised_preview(snapshot.source,current_denoise_options(),cancelled=cancelled,
-                                              history_path=denoise_preview_history_path())
+                                              history_path=denoise_preview_history_path(), verified_only=True)
                 if not found:
                     raise ValueError("未找到匹配的降噪成片，请先降噪或选择已有版本。")
                 target = found.path
             snapshot.use_denoised(target)
             resolve_input(snapshot)
-            return str(target)
-        return self.run_operation("denoised",locate,apply=lambda session,path:session.add_denoised(path))
+            return snapshot.current
+        def select(session, entry):
+            session.state.inputs.setdefault(entry.key, entry)
+            session.select_input(entry.key)
+            if self.developed_input(session.state.source):
+                self.camera_inputs.clear_active()
+        return self.run_operation("denoised",locate,apply=select)
 
     def auto_adjust(self, mode="all", *, source=None):
         from app_common.photo_edit.auto_adjust import prepare_auto_adjustment, can_auto_adjust
@@ -442,8 +559,10 @@ class PhotoEditController(QObject):
                 not can_auto_adjust(session.state.current.recipe, mode)):
             return False
         session.finish_gesture()
+        developed = self.developed_input(source)
         return self.run_operation("auto-adjust", lambda snapshot, cancelled:
-            prepare_auto_adjustment(snapshot, mode, cache=self.cache, cancelled=cancelled),
+            prepare_auto_adjustment(snapshot, mode, cache=self.cache, cancelled=cancelled, developed=developed),
+            developed=developed,
             source=source, apply=lambda current, result: current.edit(result.recipe))
 
     def export(self, *, directory=None, destination=None):
@@ -454,10 +573,13 @@ class PhotoEditController(QObject):
         if directory:
             from dataclasses import replace
             options = replace(options,output_directory=directory)
+        developed = self.developed_input(self.current_source)
         return self.run_operation("export",lambda snapshot,cancelled:export_recipe(snapshot,options,
-            destination=destination,cache=self.cache,cancelled=cancelled))
+            destination=destination,cache=self.cache,cancelled=cancelled,developed=developed),developed=developed)
 
     def clear_cache(self):
+        if self.curve_preview:
+            self.curve_preview.cancel()
         if self._render_active:
             self._render_active[1].stop()
         self._render_pending.clear()
@@ -472,6 +594,10 @@ class PhotoEditController(QObject):
         if self._closing:
             return
         self._closing = True
+        if self.curve_preview:
+            self.curve_preview.cancel()
+        if self.camera_inputs:
+            self.camera_inputs.clear()
         self.batch.stop()
         self._save_timer.stop()
         self._render_timer.stop()
@@ -500,10 +626,12 @@ class PhotoEditController(QObject):
     def directory_operation_paths(self, directory):
         """Snapshot known edit inputs below a folder without scanning its contents."""
         root = source_key(directory)
-        known = (set(self.sessions) | self._loading | self._saving | set(self._operations)
+        known = (set(self.sessions) | self._loading | self._saving | set(self._operations) | set(self._checking_denoise)
                  | set(self._load_pending) | self.batch._keys)
         if self._render_active:
             known.add(source_key(self._render_active[1].source))
+        if self.curve_preview and self.curve_preview.reading:
+            known.add(source_key(self.curve_preview.reading))
         return [path for path in known
                 if path and Path(path).is_relative_to(Path(root))] if root else []
 
@@ -515,6 +643,10 @@ class PhotoEditController(QObject):
             return "正在批量应用调色参数，请完成或停止后重试文件操作。"
         stems = {str(Path(source_key(path)).with_suffix('')) for path in paths}
         affected = lambda key:str(Path(key).with_suffix('')) in stems
+        if self.curve_preview and self.curve_preview.reading and affected(source_key(self.curve_preview.reading)):
+            if prepare:
+                self.curve_preview.cancel()
+            return "正在结束曲线预览读取，请稍后重试文件操作。"
         if self._render_active and affected(source_key(self._render_active[1].source)):
             if prepare:
                 self._render_active[1].stop()
@@ -522,7 +654,7 @@ class PhotoEditController(QObject):
                     if affected(source_key(request[0])):
                         self._render_pending.pop(consumer,None)
             return "正在结束照片编辑预览读取，请稍后重试文件操作。"
-        if any(affected(key) for key in self._loading | self._operations.keys()):
+        if any(affected(key) for key in self._loading | self._operations.keys() | self._checking_denoise.keys()):
             return "正在读取或处理这些照片的编辑参数，请完成后重试文件操作。"
         pending = [s for key,s in self.sessions.items() if affected(key) and (s.dirty or key in self._saving)]
         if pending:
@@ -535,6 +667,8 @@ class PhotoEditController(QObject):
         return ""
 
     def begin_file_operation(self):
+        if self.curve_preview:
+            self.curve_preview.cancel()
         self._file_busy += 1
         for session in self.sessions.values():
             self.state_changed.emit(session.state.source)

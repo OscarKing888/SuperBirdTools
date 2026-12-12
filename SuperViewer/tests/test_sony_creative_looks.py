@@ -288,6 +288,26 @@ def test_acr_reads_xmp_curves_blend_crop_and_capture(tmp_path):
     acr.write_bytes(adobe.HEADER.pack(b"ACR\0",1,b"ARW\0",1,0,digest,len(record)+len(body),52)+record+body)
     cache = adobe.read_cache(raw)
     assert cache.blend == (.7,.75) and cache.crop == (2,2,62,30) and cache.digest == digest
+    from app_common.photo_edit.storage import RecipeStore
+    manifest = dict(mode="acr", source=str(raw), inputs=worker.fingerprint([raw, xmp, acr]),
+                    acr_signature=cache.signature())
+    store = RecipeStore()
+    state = store.load(raw)
+    state.current.recipe.camera["exposure"] = .25
+    store.save(state)
+    assert store.load(raw).current.recipe.camera["exposure"] == .25
+    worker.verify_result_inputs(manifest, recheck_acr=True)
+    # 改变真实的 Adobe 混合比例、缓存或原图，均不能继续采用旧显影结果。
+    saved = xmp.read_bytes()
+    assert b"7/10" in saved
+    xmp.write_bytes(saved.replace(b"7/10", b"6/10"))
+    with pytest.raises(ValueError, match="输入文件已变化"):
+        worker.verify_result_inputs(manifest, recheck_acr=True)
+    xmp.write_bytes(saved)
+    acr.write_bytes(acr.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match="输入文件已变化"):
+        worker.verify_result_inputs(manifest, recheck_acr=True)
+    acr.write_bytes(acr.read_bytes()[:-7])
     photo.set(adobe.EXIF+"DateTimeOriginal","2026-12-05T10:58:10.264+08:00")
     ET.ElementTree(root).write(xmp,encoding="utf-8")
     with pytest.raises(ValueError, match="另一张原片"):

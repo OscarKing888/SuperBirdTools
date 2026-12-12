@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
+import hashlib
+import json
 from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
@@ -31,6 +33,11 @@ class Cache:
 
     def label(self):
         return f"Adobe AI 降噪缓存（{self.blend[0]:.0%} / {self.blend[1]:.0%}）"
+
+    def signature(self):
+        """仅记录通过配对校验后、参与降噪像素计算的参数，与同一 XMP 内的调色记录无关。"""
+        values = [self.digest.hex(), self.size, self.crop, self.polynomials, self.blend]
+        return hashlib.sha256(json.dumps(values, allow_nan=False).encode("ascii")).hexdigest()
 
 
 def _field(node, key):

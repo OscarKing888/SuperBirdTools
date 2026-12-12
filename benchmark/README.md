@@ -7,6 +7,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `bench_imaging.py` | 逐样本、逐用例记录耗时 P50/P95/max、ExifTool 一次性进程启动次数与耗时、整进程峰值 RSS 增量，输出 JSON 与 Markdown |
+| `bench_photo_edit_live.py` | 在隔离的 SuperViewer 主窗口测量曲线拖动时的画布刷新和松手后的完整渲染 |
 | `env_report.py` | 记录平台、CPU、内存、Python、依赖与原生库版本（libjpeg-turbo/LibRaw/libheif/Qt）、ExifTool 版本、线程相关环境变量 |
 | `DSC*.{jpg,ARW,HIF}` | 用户提供的样本（`*.jpg` 走 Git LFS，需要 `git lfs pull`；否则脚本把它标记为“未覆盖”） |
 | `results/` | 已提交的结果摘要（只含样本 ID 与哈希，不含本机路径） |
@@ -36,6 +37,25 @@ $env:QT_QPA_PLATFORM='offscreen'
 - `--synthetic`：在临时目录生成合成图（24MP JPEG 方向 1/6、RGBA PNG、50% 截断 JPEG），只用来验证脚本能跑通，结果**不作为基线**。
 - `--out <dir>`：结果目录，默认系统临时目录下的 `sbt-bench-results`。
 - `EXIFTOOL_EXE=<path>`：显式指定 ExifTool（沿用 `app_common.exif_io.exiftool_path` 的环境变量）。
+
+## 分区调节实时预览
+
+在仓库根目录显式指定基准文件。该用例不随默认测试套件运行，需要已编译的照片编辑原生组件。
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python3 -m pytest -q -s benchmark/bench_photo_edit_live.py
+```
+
+```powershell
+$env:QT_QPA_PLATFORM='offscreen'
+.\.venv\Scripts\python.exe -m pytest -q -s benchmark\bench_photo_edit_live.py
+```
+
+首次完整画面就绪后，约以 60 Hz 连续调整中灰 1.5 秒。每行 `curve-preview` 报告输入次数、
+画布实际绘制的不同交互帧数、每秒帧数、第一帧延迟和松手到完整画面的用时。
+离屏绘制不含显示器合成延迟。三个仓库样片仅编辑临时副本并核对原文件哈希。合成图另外覆盖
+24 MP 普通曲线、约 50 MP 的 16 位降噪底图和 Camera RAW 曝光叠加品牌 LUT。
+可对照 [macOS 实测记录](results/live-curve-macos-arm64.md)，其中另列了双倍显示缩放和相同中心像素探针的前后对比。
 
 ## 安全约束
 

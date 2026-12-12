@@ -622,6 +622,7 @@ class MainWindow(QMainWindow):
         self._photo_edit = PhotoEditController(self,renderer=render_for_viewer)
         self._file_list.file_operation_guard = self._photo_edit_file_guard
         self.camera_raw_panel = ImageInfoTabPanel_CameraRaw(self._photo_edit,self.image_info_tabs)
+        self.camera_raw_panel.sony_looks.output_recorder = self._denoise.record_denoised_output
         self.camera_raw_panel.sony_looks.batch_requested.connect(self._batch_camera_raw)
         self.color_adjust_panel = ImageInfoTabPanel_ColorAdjust(self._photo_edit,self.image_info_tabs,files=self._file_list)
         self.image_info_tabs.add_info_panel(self.camera_raw_panel)
@@ -1571,6 +1572,7 @@ class MainWindow(QMainWindow):
     def _on_denoised_output_ready(self, source: str, destination: str) -> None:
         if self._shutdown_requested:
             return
+        self._photo_edit.denoised_output_ready(source, destination)
         for panel in (self.preview_panel, self.preview_a):
             panel.refresh_denoised_preview(source)
 
@@ -1848,7 +1850,7 @@ class MainWindow(QMainWindow):
                 self._edit_close_pending = True
                 for session in photo_edit.sessions.values():
                     session.finish_gesture()
-                photo_edit.flush()
+                photo_edit.flush(for_close=True)
             if photo_edit._saving:
                 event.ignore()
                 if not self._shutdown_retry_timer.isActive():

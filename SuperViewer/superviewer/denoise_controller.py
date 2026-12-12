@@ -72,10 +72,7 @@ class DenoiseWorker(QThread):
 
     def _publish_result(self, result):
         if result.status == "success" and result.destination:
-            from image_denoise.preview import register_denoised_output
-
-            register_denoised_output(result.source, result.destination)
-            self._holder._preview_history.record(result.source, result.destination)
+            self._holder.record_denoised_output(result.source, result.destination)
         self.result_ready.emit(result)
 
     def run(self):
@@ -225,6 +222,15 @@ class DenoiseController(QObject):
     @property
     def busy(self):
         return self._worker is not None
+
+    def record_denoised_output(self, source, destination, *, notify=False):
+        """后台登记已成对发布的无风格降噪成片，供两个面板及下次启动时查找。"""
+        from image_denoise.preview import register_denoised_output
+
+        register_denoised_output(source, destination)
+        self._preview_history.record(source, destination)
+        if notify:
+            self.output_ready.emit(str(source), str(destination))
 
     def engine(self, device):
         with self._engine_lock:

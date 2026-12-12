@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from functools import partial
+from functools import lru_cache, partial
 import hashlib
 import json
 from pathlib import Path
@@ -365,12 +365,33 @@ def verify_inputs(snapshot):
         raise ValueError("输入文件已变化，请重新预览")
 
 
-def verify_result_inputs(record):
+@lru_cache(maxsize=16)
+def _acr_signature(raw, xmp, acr, versions):
+    # 调色自动保存后只复核一次，后续读取按三份文件的实际版本复用。只在工作线程调用。
+    from .sony_look_adobe import read_cache
+    return read_cache(raw, (Path(xmp), Path(acr))).signature()
+
+
+def verify_result_inputs(record, *, recheck_acr=False):
     if record.get("look") == AS_SHOT:
         current = AsShotSource.for_raw(record["source"]).hif
         if (str(current) if current else None) != record.get("as_shot_hif"):
             raise ValueError("同名 HIF 已变化，请重新预览「按拍摄时」")
-    verify_inputs(record["inputs"])
+    inputs = record["inputs"]
+    if not (recheck_acr and record.get("mode") == "acr" and record.get("acr_signature")):
+        return verify_inputs(inputs)
+    current = fingerprint(inputs)
+    changed = [path for path in inputs if current.get(path) != inputs[path]]
+    if not changed:
+        return
+    # 同名 XMP 同时保存 Adobe 降噪和本应用调色。仅 XMP 变化时重验配对、混合和裁切，
+    # 其他任意输入（包括原片和 .acr）变化仍直接拒绝旧母片。
+    if len(changed) == 1 and Path(changed[0]).suffix.lower() == ".xmp":
+        acr = next((path for path in inputs if Path(path).suffix.lower() == ".acr"), None)
+        versions = tuple((name, tuple(stat)) for name, stat in current.items())
+        if acr and _acr_signature(record["source"], changed[0], acr, versions) == record["acr_signature"]:
+            return verify_inputs(current)
+    raise ValueError("输入文件已变化，请重新预览")
 
 
 def cancelled(folder):
@@ -542,6 +563,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         info = catalogue(raw)
         from .sony_look_adobe import denoised_mosaic, read_cache
         cache = read_cache(raw, paths[1:])
+        diagnostics["acr_signature"] = cache.signature()
         from .sony_look_transfer import _blocks, MAX_ERROR
         baseline = _blocks(native_pixels(raw, look, info)) / 65535
         mosaic = _cached_stage(stage_cache, "adobe", initial, partial(denoised_mosaic, raw, cache))
@@ -614,7 +636,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     manifest = dict(inputs={**initial, **profile_inputs, **model_inputs}, source=str(raw), look=look, mode=mode, detail=detail,
                     base_signature=signature, base_detail=base_detail, base_diagnostics=base_diagnostics,
                     width=width, height=height, **diagnostics)
-    verify_result_inputs(manifest)
+    verify_result_inputs(manifest, recheck_acr=True)
     (folder / "result.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
@@ -681,7 +703,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
     from app_common.image_export import copy_output_metadata, export_pixels
     folder, destination = Path(folder), Path(destination)
     record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    verify_result_inputs(record)
+    verify_result_inputs(record, recheck_acr=True)
     raw = Path(record["source"])
     fmt = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".tif": "tiff",
            ".tiff": "tiff"}.get(destination.suffix.lower())
@@ -715,7 +737,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
             sidecar.write_bytes(output_sidecar(raw, record, width, height))
         metadata_writer = partial(copy_output_metadata, strip_edit_settings=True)
     export_pixels(raw, destination, rgb, None, fmt,
-                  prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_result_inputs, record),
+                  prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_result_inputs, record, recheck_acr=True),
                   metadata_writer=metadata_writer)
 
 

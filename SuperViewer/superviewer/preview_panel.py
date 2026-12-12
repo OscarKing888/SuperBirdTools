@@ -68,6 +68,18 @@ class ViewerPreviewCanvas(IndividualBirdOverlayMixin, BirdBodyOverlayMixin, _Foc
     viewport_interacted = pyqtSignal()
     viewport_content_changed = pyqtSignal()
     look_overlay = None
+    _curve_frame = None
+
+    def set_curve_frame(self, frame=None):
+        if self._curve_frame is not frame:
+            previous = self._curve_frame
+            self._curve_frame = frame
+            self.update()
+            return previous
+
+    def _paint_source(self, painter, draw_rect):
+        if self._curve_frame is None or not self._curve_frame.paint(painter, draw_rect):
+            super()._paint_source(painter, draw_rect)
 
     def _paint_overlay_layers(self, painter, draw_rect, content_rect):
         # 只在主图绘制对比。构图线、对焦框仍处于顶层，离屏导出不包含临时图层。
@@ -102,6 +114,7 @@ class ViewerPreviewCanvas(IndividualBirdOverlayMixin, BirdBodyOverlayMixin, _Foc
         self._emit_display_scale_percent_changed()
 
     def set_source_pixmap(self, pixmap, **kwargs) -> None:
+        self._curve_frame = None
         super().set_source_pixmap(pixmap, **kwargs)
         self.viewport_content_changed.emit()
 
@@ -680,7 +693,7 @@ class PreviewPanel(QWidget):
             self.refresh_edited_preview()
             self.source_changed.emit()
 
-    def refresh_edited_preview(self) -> None:
+    def refresh_edited_preview(self, *, debounce=False) -> None:
         if (self._shutdown_requested or self._preview_source_mode != "edited"
                 or self._navigation_playback_active or self._fast_preview_only or not self._current_path):
             return
@@ -691,7 +704,15 @@ class PreviewPanel(QWidget):
             return
         self._preview_note = "正在加载原图…" if self._edit_before else "正在更新编辑预览…"
         self._refresh_preview_status_text()
-        self._full_preview_timer.start(_FULL_PREVIEW_DELAY_MS)
+        self._full_preview_timer.start(_FULL_PREVIEW_DELAY_MS if self._edit_before or debounce else 0)
+
+    def begin_curve_drag(self):
+        # 保持画布和视野。最终帧到达前不把旧成片交给导出或几何计算。
+        self._cancel_pending_full_preview()
+        self._preview_request_token += 1
+        self._full_preview_loaded = False
+        self._preview_note = "编辑效果 · 曲线实时预览"
+        self._refresh_preview_status_text()
 
     @staticmethod
     def _original_preview_key(path):
@@ -710,6 +731,14 @@ class PreviewPanel(QWidget):
     def _remember_original_preview(self, key, path, qimg):
         if key is not None and key == self._original_preview_key(path):
             self._original_preview = (key, QImage(qimg))
+
+    def cached_curve_original(self, path, fingerprint):
+        """仅复用匹配本次编辑快照的默认完整画面。文件状态由交互线程再次核验。"""
+        cached = self._original_preview
+        key = (os.path.normcase(os.path.abspath(path)), fingerprint["size"], fingerprint["mtimeNs"])
+        if cached and cached[0] == key and not cached[1].text(RAW_FOCUS_CROP_KEY):
+            return QImage(cached[1])
+        return None
 
     def _reuse_original_preview(self):
         cached = self._original_preview
@@ -758,6 +787,7 @@ class PreviewPanel(QWidget):
 
     def set_edit_preview_error(self, token, path, error):
         if self._preview_source_mode == "edited" and token == self._preview_request_token and self._is_current_path(path):
+            self._canvas.set_curve_frame()
             self._preview_note = "编辑预览失败："+error
             self._refresh_preview_status_text()
 

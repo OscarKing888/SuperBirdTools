@@ -73,6 +73,7 @@ def test_legacy_requires_creator_local_subdir_and_unambiguous_stem(tmp_path):
     source.write_bytes(b"input")
     output = _output(source, tmp_path / "denoised" / "a_denoised.jpg", legacy=True)
     assert preview.find_denoised_preview(source).legacy
+    assert preview.find_denoised_preview(source, verified_only=True) is None
     (tmp_path / "a.ARW").write_bytes(b"ambiguous same shot")
     assert preview.find_denoised_preview(source) is None
     (tmp_path / "a.ARW").unlink()
@@ -80,6 +81,19 @@ def test_legacy_requires_creator_local_subdir_and_unambiguous_stem(tmp_path):
     _output(source, fixed / "a_denoised.jpg", legacy=True)
     output.unlink()
     assert preview.find_denoised_preview(source, DenoiseOptions(output_directory=str(fixed))) is None
+
+
+@pytest.mark.parametrize("suffix", ["", "_detail", "_adaptive"])
+def test_camera_raw_plain_png_is_found_beside_original_without_adopting_a_branded_file(tmp_path, suffix):
+    source = tmp_path / "鸟类原片.ARW"
+    source.write_bytes(b"original")
+    path = _output(source, tmp_path / f"鸟类原片_denoised{suffix}.png")
+    branded = _output(source, tmp_path / f"鸟类原片_denoised{suffix}_land_f.png")
+    os.utime(path, ns=(1, 1))
+    os.utime(branded, ns=(2, 2))
+    assert preview.find_denoised_preview(source, verified_only=True).path == str(path)
+    source.write_bytes(b"replaced camera file")
+    assert preview.find_denoised_preview(source, verified_only=True) is None
 
 
 def test_session_registry_finds_ask_directory_and_rejects_wrong_source(tmp_path):

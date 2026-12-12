@@ -710,6 +710,8 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目�
 复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。
 [PhotoEditPreviewBridge](../superviewer/photo_edit_preview.py) 让 A/B 两侧独立保留所应用的外观和调整前对照。
 切图和长按导航丢弃过期响应。折叠保留任务，关闭窗口时协作取消正在发布的导出。
+「导出外观」只处理本组。无品牌和基础色表的纯降噪成片由后台调用
+`DenoiseController.record_denoised_output` 登记，后续与普通降噪成片共同参与来源校验。
 
 - [RAW 直接显影](../superviewer/sony_look_worker.py)使用原片的索尼外观表、光源混合权重与拍摄参数，关闭解码器自带的 RawNR 和 Marble 色噪处理，保留清晰度。切换外观时采用目标外观的默认褪色和清晰度。内置降噪在外观之前对线性 RGB
   使用项目的 NAFNet，再把局部噪声修正传回线性像素。同张照片的 NAFNet 线性 RGB 和 Adobe 重建 CFA 可跨外观复用，分别校验模型／原片或 ACR／XMP／原片的版本。Apple Silicon 优先使用 Metal，Metal 不可用时沿用原生 CPU 分带实现。使用参考实现规定的纯黑 gamma 编解码零值，避免原生查表数据随内存状态变化。以同一外观表独立核对深阴影；局部异常先用 NumPy 颜色路径重算，复核通过才发布。
@@ -719,6 +721,8 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目�
 - [Adobe AI 降噪](../superviewer/sony_look_adobe.py)直接读取已验证的 ACR v1 单幅 Enhance/Denoise
   RGB16 缓存（分块 JPEG XL TIFF）及同名 XMP。核对 Adobe 缓存标识、原片拍摄时间、机身与画幅，
   使用三条线性化曲线、参考裁切和混合参数将降噪数据还原到 RAW 的 Bayer 阵列，再进入索尼显影链。
+  如果仅同名 XMP 因调色保存而变化，后台通过 `Cache.signature()` 复核实例、拍摄配对、尺寸、
+  裁切、线性化曲线和混合参数。原片、ACR 或实际降噪设置改变后拒绝复用。
   校验缓存与真实感光像素的大尺度差异和最终 5% 外观阈值。其他 ACR 结构可使用外部成片入口。
   运行时无需 Adobe 软件。
 
@@ -732,6 +736,15 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目�
 - `photo_edit_controller.PhotoEditController`：后台载入、有界会话、800 ms 自动保存、恢复草稿、
   外部冲突、每底图撤销历史、合并渲染请求、真实 QThread 结束及关闭等待。文件操作 guard
   先保存同 stem 的参数，后台移动／归档期间暂停编辑，完成后重新读取受影响路径。
+- [photo_edit_sources](../superviewer/photo_edit_sources.py) 中的 `automatic_denoised_input` 在工作线程检查来源指纹和成片可读性。
+  未固定底图时优先采用可验证的降噪成片，保留原图配方。新成片在拖动或播放期间到达会暂存通知。
+  `CameraRawInputs` 按视口保留显影结果，`CameraRawInput` 复用 `result_rows` 的 RGB16 底图和已应用的品牌强度。
+  降噪完成时即使正在对照原片也可使用底图。视口和在途任务分别用 `SonyLookSection.retain_resources`
+  持有目录，最后一个读取者结束后才可清理。临时路径不写入配方。预览、自动分析和两页底栏导出
+  依次使用同一底图、已启用的 Camera RAW 参数和有序调色步骤。
+- [共享编辑管线](../../app_common/photo_edit/pipeline.py) 的 `_decode_file` 对 RAW 优先提取长边至少 1600 的内嵌 JPEG，
+  不可用时回退完整显影，非 RAW 沿用共享解码器。解码像素和曲线前显示像素共用 `ImageCache` 字节上限，
+  大图只在逐值可逆时打包为整数，完整底图和临时显影只存内存。磁盘缓存仍仅接收有界代理。
 - `photo_edit_batch.PhotoEditBatch`：调色页底部“应用到全部图片”固定筛选后列表、实际源路径缓存与
   当前调色步骤，后台逐张载入、复制 LUT、替换当前底图的步骤并等待既有 XMP 保存完成；保留
   Camera RAW、底图选择和其他底图配方。控制器持有 QThread，计时器交接每张，保持会话上限；
@@ -769,6 +782,16 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目�
   仍以普通控制点写入配方，分区开关只影响编辑方式。不能无损表示的旧曲线和单色通道保留
   自由点编辑。曲线图的采样及边界与原生渲染对照见
   [test_photo_edit_tone_curve.py](../../app_common/tests/test_photo_edit_tone_curve.py)。
+- [LiveCurvePreview](../superviewer/photo_edit_live.py) 为曲线图、滑块和数字框保留一个在途任务和最新参数。
+  `render_for_viewer` 在首个启用的曲线前通过 `prepare_curve_cache` 留下屏幕像素。拖动中按底图指纹、
+  显影版本和前序配方取用。刚启用曲线且没有前序处理时，可借用指纹匹配的完整默认预览或强度匹配的显影画面。
+  通道独立时由原生渲染器计算 256 级映射，放大后只处理可见区域。
+  后续步骤混合通道时提前准备适应窗口的样本，放大后按可见区域重新取样。内置色表保留最近两份编码，
+  外部色表仅在单次交互内复用。两种路径均执行曲线之后的步骤。
+  `ViewerPreviewCanvas._paint_source` 只在屏幕绘制交互帧，不改完整画布、几何或叠加层导出源。
+  只有画布撤下的旧帧可归还计算线程复用，其他读取者由 Qt 写时分离保护。
+  松手或键盘调值停止后用浮点输入完整渲染，按代次、视口、来源和参数版本拒收迟到帧。
+  窗口级验证见 [test_photo_edit_live.py](../tests/test_photo_edit_live.py)。
   `_neutral_color_balance()` 要求 .15～.75 内近灰样本占比、三个亮度区间支持度及色偏一致性均达标，
   才等权拟合中间调通道 gamma、半量校正并整体限幅至 ±6；排除高光天空、零散色块与混合色偏。
   首组输入和当前校色组输入都需通过判断，防止明暗变换制造中性色依据；这不是语义白平衡识别。
@@ -781,8 +804,8 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目�
   `PreviewPanel._original_preview` 每侧仅保留当前照片的一张完整默认原图及其实际裁切几何，
   按路径、大小和纳秒 mtime 校验后即时复用；加载前后指纹一致才缓存，不接收显式 RAW／降噪／编辑或缩略图。
   切照片、清空、退出释放；长按导航只比较路径，不查询指纹或复用完整帧。回归见 `test_photo_edit_original_cache.py`。
-  进入编辑模式保留当前画面与视野；参数变动使用既有去抖／取消机制，完成后直接替换，
-  不向画布提交 900 px 代理。直方图与自动分析仍可使用有界代理。
+  进入编辑模式保留当前画面与视野。完整编辑请求优先，完成后直接替换，不向画布提交 900 px 代理。
+  直方图从完整结果按步长取样，并取消对应的待处理面板请求。无完整结果时直方图与自动分析仍可使用有界代理。
   `PreviewPanel` 的编辑来源分支仍遵守原有快速导航／请求令牌／几何及首次适配合同。
   `ViewerABPreview` 添加第四个源模式“编辑效果”和每侧独立的前后按钮。
 - `app_common.photo_edit.storage.RecipeStore` 经 `PhotoMetaDataXMP` 原子合并私有 XMP 字段；完整

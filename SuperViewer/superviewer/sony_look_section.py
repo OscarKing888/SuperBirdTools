@@ -65,6 +65,7 @@ class LookResult:
     detail: str
     brand_strength: int
     base_only: bool = False
+    base_strength: int = 100
 
 
 class LookSelection(NamedTuple):
@@ -102,6 +103,8 @@ class ViewportChoice:
 
 class SonyLookSection(CollapsibleSection):
     applied = pyqtSignal(str, str, object, int)
+    denoised_ready = pyqtSignal(str, object)
+    target_changing = pyqtSignal(str)
     original_requested = pyqtSignal(str)
     batch_requested = pyqtSignal(object, str, int)
     overlay_changed = pyqtSignal(str, object)
@@ -110,6 +113,7 @@ class SonyLookSection(CollapsibleSection):
     def __init__(self, parent=None):
         super().__init__("索尼创意外观", parent=parent, expanded=True)
         self.photo = self.raw = None
+        self.output_recorder = None
         self._viewport = ""
         self._revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
@@ -237,6 +241,7 @@ class SonyLookSection(CollapsibleSection):
         actions = QHBoxLayout()
         self.cancel_button = QPushButton("取消", self.body)
         self.export_button = QPushButton("导出外观", self.body)
+        self.export_button.setToolTip("只导出本组的显影结果。要同时导出 Camera RAW 调整和调色，请使用底部的“导出调整”。")
         actions.addWidget(self.export_button)
         actions.addWidget(extra.batch)
         actions.addWidget(self.cancel_button)
@@ -457,6 +462,15 @@ class SonyLookSection(CollapsibleSection):
             self._retired.discard(workspace)
             workspace.cleanup()
 
+    def retain_resources(self, owner, resources=()):
+        """更新一位读取者的租用关系。先保留新引用，再尝试回收旧目录。"""
+        previous = self._leases.pop(owner, ())
+        if resources:
+            self._leases[owner] = resources
+        for resource in previous:
+            if resource in self._retired:
+                self._dispose(resource)
+
     def background(self, kind, function, callback, *, resources=()):
         if self._closing or self._suspended:
             return
@@ -476,9 +490,7 @@ class SonyLookSection(CollapsibleSection):
             else:
                 callback(job.value)
         job.error = None
-        for resource in self._leases.pop(job):
-            if resource in self._retired:
-                self._dispose(resource)
+        self.retain_resources(job)
         job.deleteLater()
 
     def clear_cache(self, size):
@@ -556,9 +568,12 @@ class SonyLookSection(CollapsibleSection):
             if not self._job and (committed or not self._timer.isActive()):
                 self._schedule()
 
+    def current_result(self):
+        return self._results.get(self._selection())
+
     def _look_activated(self):
         # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
-        result = self._results.get(self._selection())
+        result = self.current_result()
         if (self.preview_check.isChecked() and not self._want_preview and not self._want_export
                 and (not result or (result.base_only and self.brand_strength.value() > 0))):
             self._want_preview = True
@@ -584,6 +599,7 @@ class SonyLookSection(CollapsibleSection):
         photo = Path(source) if source and Path(source).suffix.lower() in (".arw", *EXTERNAL_SUFFIXES) else None
         if self._closing or (photo, viewport) == (self.photo, self._viewport):
             return
+        self.target_changing.emit(str(photo or ""))
         if self.photo and self.raw:
             self._viewport_settings[self._viewport] = ViewportChoice(
                 self.photo, self.raw_field.text(), self.external_field.text(),
@@ -747,10 +763,17 @@ class SonyLookSection(CollapsibleSection):
                 self.gallery.refresh()
             if self._want_export and not self._job:
                 self._want_export = False
-                self._start("export", partial(export_look, self.raw, label,
-                            key.mode, self.format.currentData(), self.directory.text().strip(),
-                            brand_lut=key.brand_lut, brand_strength=strength),
-                            "正在导出…", workspace=result.workspace)
+                export = partial(export_look, self.raw, label, key.mode, self.format.currentData(),
+                                 self.directory.text().strip(), brand_lut=key.brand_lut, brand_strength=strength)
+                recorder = self.output_recorder
+                def publish(folder, cancelled):
+                    target = export(folder, cancelled)
+                    if (recorder and key.mode == "denoise" and key.look == NO_LOOK
+                            and not key.brand_lut and not key.layers.base_lut
+                            and target.is_file() and target.with_suffix(".xmp").is_file()):
+                        recorder(key.raw, target, notify=True)
+                    return target
+                self._start("export", publish, "正在导出…", workspace=result.workspace)
         elif not self._job and (self.isVisible() or self._want_export):
             if self._stage_dir is None:
                 self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
@@ -879,7 +902,8 @@ class SonyLookSection(CollapsibleSection):
                 and (action == "render" or key in self._results)):
             image, detail = job.value
             base_only = action == "render" and self._job_strength == 0
-            self._results[key] = LookResult(workspace, image, detail, self._job_strength, base_only)
+            self._results[key] = LookResult(workspace, image, detail, self._job_strength, base_only,
+                                            base_strength=0 if key.brand_lut else 100)
             self._results.move_to_end(key)
             # 两份完整成片供来回对照。超大画幅只留当前帧，限制常驻显示缓冲区。
             while len(self._results) > 1 and (len(self._results) > 2 or
@@ -890,6 +914,9 @@ class SonyLookSection(CollapsibleSection):
                     and self._job_strength != int(self.brand_strength.value()) and result_is_current(Path(workspace.name))):
                 self.applied.emit(str(self.photo), key.brand_lut, image, self._job_strength)
             if selected and not self._want_preview:
+                if key.mode in ("denoise", "acr"):
+                    # 用户可能正在对照原片，或只点了导出。仍向调色页提供已完成的降噪底图。
+                    self.denoised_ready.emit(str(self.photo), self._results[key])
                 title = self.brand_labels.get(key.brand_lut) or self.look.currentText().split(" · ")[0]
                 self._message(f"{title}已就绪", detail)
         elif selected and (job.error or job.stop_event.is_set() and action != "export"):
@@ -927,7 +954,8 @@ class SonyLookSection(CollapsibleSection):
     def cancel_pending_preview(self):
         self.comparison.clear()
         self._want_preview = False
-        if self._action in ("render", "blend") and not self._want_export:
+        if (self._action in ("render", "blend") and not self._want_export
+                and self._job_key.mode not in ("denoise", "acr")):
             self._job.stop()
 
     def preview_pending(self):

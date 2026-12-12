@@ -26,6 +26,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         self.controller = controller
         self._refreshing = False
         self._histogram_request = 0
+        self._histogram_key = None
         self._target_name = ""
         self._operation_message = ""
         super().__init__(parent)
@@ -45,7 +46,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         layout.addWidget(self.target)
         self.input = QComboBox(self)
         self.input.setAccessibleName("编辑底图")
-        self.input.setToolTip("原始文件与不同降噪版本分别保留编辑参数；此处选择实际处理的像素来源。")
+        self.input.setToolTip("优先使用已有降噪成片。RAW 优先使用内嵌 JPEG。手动选定的版本单独保留编辑参数。")
         self.input.currentIndexChanged.connect(self._input_changed)
         layout.addWidget(self.input)
         self.status = QLabel(self)
@@ -60,7 +61,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         body.setContentsMargins(0,0,0,0)
         self.histogram = HistogramView(self.content)
         body.addWidget(self.histogram)
-        self.preview_note = QLabel("编辑预览使用底图完整分辨率，可放大至 100% 检查细节。",self.content)
+        self.preview_note = QLabel("拖动曲线时实时预览。松手后按底图完整分辨率渲染，可放大至 100% 检查细节。",self.content)
         self.preview_note.setWordWrap(True)
         body.addWidget(self.preview_note)
         self.create_editor(body)
@@ -71,6 +72,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         self.redo_button = QPushButton("重做",self)
         self.reset_button = QPushButton("重置",self)
         self.export_button = QPushButton("导出…",self)
+        self.export_button.setToolTip("导出当前底图、Camera RAW 调整和调色的完整效果。")
         for button in (self.undo_button,self.redo_button,self.reset_button,self.export_button):
             actions.addWidget(button)
         self.undo_button.clicked.connect(self.controller.undo)
@@ -119,6 +121,9 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
 
     def _state_changed(self,source):
         if self._matches(source) or not source and not self.current_photo_path():
+            if (self.controller.curve_preview and self.controller.curve_preview.dragging
+                    and self._session() is self.controller.session()):
+                return
             self._update_state()
             self._request_histogram()
 
@@ -145,12 +150,15 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
                 self.input.clear()
                 self.input.addItem("原始文件","original")
                 if session:
+                    developed = self.controller.developed_input(session.state.source)
+                    if developed:
+                        self.input.addItem("显影 · " + developed.label, "__developed__")
                     for key,entry in session.state.inputs.items():
                         if entry.mode=="denoised":
                             self.input.addItem("降噪 · "+Path(entry.path).name,key)
                     self.input.addItem("查找最新降噪版本…","__find__")
                     self.input.addItem("选择已有降噪成片…","__browse__")
-                    self.input.setCurrentIndex(self.input.findData(session.state.active))
+                    self.input.setCurrentIndex(self.input.findData("__developed__" if developed else session.state.active))
             error = self.controller.error(self.current_photo_path()) if self.current_photo_path() else ""
             if session:
                 saved = ("等待自动保存…" if session.dirty else
@@ -165,13 +173,28 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
                 self.update_editor(session.state.current.recipe)
             else:
                 self.status.setText(error or ("正在读取编辑参数…" if self.current_photo_path() else ""))
+                self._histogram_key = None
                 self.histogram.set_histogram(None)
         finally:
             self._refreshing = False
 
     def _request_histogram(self):
-        if self.isVisible() and self._session():
-            self._histogram_request = self.controller.request_render(self.current_photo_path(),self)
+        session = self._session()
+        if self.isVisible() and session:
+            state = session.state
+            developed = self.controller.developed_input(state.source)
+            key = (state.source, state.fingerprint, state.active, state.current.recipe.signature(),
+                   developed.key if developed else None)
+            if key != self._histogram_key:
+                self._histogram_key = key
+                self._histogram_request = self.controller.request_render(self.current_photo_path(), self)
+        else:
+            self._histogram_key = None
+
+    def accept_preview_histogram(self, source, histogram):
+        if self.isVisible() and self._matches(source):
+            self.controller.cancel_render(self)
+            self.histogram.set_histogram(histogram)
 
     def _render_ready(self,source,consumer,request_id,result):
         if consumer is self and request_id==self._histogram_request and self._matches(source):
@@ -207,19 +230,22 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
             self.controller.choose_denoised()
         elif value=="__browse__":
             path,_ = QFileDialog.getOpenFileName(self,"选择降噪成片",str(Path(self.current_photo_path()).parent),
-                                               "降噪成片 (*.tif *.tiff *.jpg *.jpeg)")
+                                               "降噪成片 (*.tif *.tiff *.jpg *.jpeg *.png)")
             if path:
                 self.controller.choose_denoised(path)
-        else:
+        elif value and value != "__developed__":
             self.controller.select_input(value)
             self.editing_started.emit(self.current_photo_path())
         self._update_state()
 
-    def apply_recipe(self,recipe,commit=True):
+    def apply_recipe(self,recipe,commit=True,*,curve_id=None):
         if not self._refreshing and self._session():
             self._operation_message = ""
-            self.controller.edit(recipe,commit=commit)
-            self.editing_started.emit(self.current_photo_path())
+            if curve_id and not (self.controller.curve_preview and self.controller.curve_preview.dragging):
+                self.editing_started.emit(self.current_photo_path())
+            self.controller.edit(recipe,commit=commit,curve_id=curve_id)
+            if not curve_id:
+                self.editing_started.emit(self.current_photo_path())
 
     def _export(self):
         directory = None
@@ -304,6 +330,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
             self.refresh_ui()
 
     def hideEvent(self,event):
+        self._histogram_key = None
         self.controller.cancel_render(self)
         super().hideEvent(event)
 

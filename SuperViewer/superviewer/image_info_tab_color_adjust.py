@@ -239,6 +239,13 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         else:
             self.auto_button.setToolTip("分析暗部、中灰和高光，调整反差和颜色。可在曲线组继续微调。重复点击重新计算，支持一次撤销。")
 
+    def hideEvent(self, event):
+        # 切换页签可能使控件收不到松开事件。完成最后一次编辑后让两页重新同步。
+        live = self.controller.curve_preview
+        if live and live.dragging and not self.controller._closing:
+            self.controller.finish_gesture()
+        super().hideEvent(event)
+
     def _auto_adjust(self):
         self._operation_message = ""
         if self.controller.auto_adjust(source=self.current_photo_path()):
@@ -320,7 +327,7 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         recipe, index = self._recipe_step(group)
         if index is not None and recipe.steps[index].enabled:
             recipe.steps[index].params = value
-            self.apply_recipe(recipe, commit)
+            self.apply_recipe(recipe, commit, curve_id=group.step_id if group.kind == "curves" else None)
 
     def add_step_after(self, group, kind):
         recipe, index = self._recipe_step(group)

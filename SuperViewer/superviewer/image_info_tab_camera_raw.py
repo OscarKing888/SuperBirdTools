@@ -18,7 +18,7 @@ class ImageInfoTabPanel_CameraRaw(ImageInfoTabPanel_PhotoEdit):
     def create_ui(self):
         super().create_ui()
         self.export_button.setText("导出调整…")
-        self.export_button.setToolTip("导出常规 Camera RAW 与调色参数的效果")
+        self.export_button.setToolTip("在当前底图上依次应用 Camera RAW 调整和调色，导出完整效果。")
 
     def scroll_page(self):
         page = QWidget(self)

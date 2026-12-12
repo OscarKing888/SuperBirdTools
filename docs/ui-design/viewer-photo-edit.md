@@ -343,6 +343,13 @@ L4 `AdjustmentForm` 复用 L5 `CurveEditor` 和 `ScalarEditor`，控件随列宽
 上下限。自定义自由点不自动拟合或删点，重置只作用于当前通道。沿用 Qt 调色板、共享撤销及
 预览。顶部“定位曲线”展开并定位到第一组曲线，不切换通道、不修改配方。
 
+L1 仍保留 Camera RAW 与调色两页。L2 顶部原有「编辑底图」显示当前显影或降噪版本，
+底部固定的导出按钮保存完整效果。L3 外观组内的导出按钮只保存该组的处理结果。
+L4 主预览保留当前底图尺寸、视野和叠加层，状态栏提示曲线实时预览及完整渲染的进度。
+L5 控件持续反馈，拖动过程中不重建表单，松手后一次更新两页和直方图。一次拖动一条撤销，
+键盘和数字框按步撤销。回到调整前、换片或长按播放会撤下临时画面，折叠不改变参数。
+见[真实窗口交互与导出验证](../../SuperViewer/tests/test_photo_edit_live.py)。
+
 验证覆盖 [分区曲线边界和原生渲染](../../app_common/tests/test_photo_edit_tone_curve.py)、
 [自动估计](../../app_common/tests/test_photo_edit_auto_adjust.py) 和
 [调色页交互](../../SuperViewer/tests/test_photo_edit_panels.py)。macOS 离屏实际检查深浅色、
