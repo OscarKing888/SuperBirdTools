@@ -198,12 +198,16 @@ def precheck_chain(paths, reference, samples, trackers, candidates, results_by, 
 RECOMMEND_PREVIEW_EDGE = 2048
 
 
-def ordered_samples(paths, reference):
+def ordered_samples(paths, reference, *, bridge=None):
     """参考图在前，其余抽样按与参考图的列表距离由近到远；一致前缀即“能覆盖到多远”。"""
     samples = sample_paths(paths, reference)
     order = {path: index for index, path in enumerate(dict.fromkeys(Path(p) for p in paths))}
     base = order.get(Path(reference), 0)
-    return (samples[0], *sorted(samples[1:], key=lambda p: (abs(order.get(p, base)-base), order.get(p, base))))
+    moving = sorted(samples[1:], key=lambda p: (abs(order.get(p, base)-base), order.get(p, base)))
+    if bridge is not None:
+        # 推荐只接受一致前缀。先测必经的衔接图，再测新段，即使长序列抽样或反向接力也不能跳过它。
+        moving = [Path(bridge), *(p for p in moving if p != Path(bridge))][:6]
+    return (samples[0], *moving)
 
 
 def _coverage(samples, count, paths):
@@ -228,7 +232,7 @@ def _top_reason(reasons):
     return counted.most_common(1)[0][0] if counted else '未匹配'
 
 
-def recommend_background(reference, paths, *, existing=(), target_count=9, options=MatchingOptions(),
+def recommend_background(reference, paths, *, bridge=None, existing=(), target_count=9, options=MatchingOptions(),
                          cancelled=lambda:False, progress=lambda text:None, detector=detect_bird_candidates,
                          candidate_callback=lambda result:None):
     """背景选区：缩小解码抽样帧，全部候选一起实测，取整组一致的运动层后按格挑选并复核。"""
@@ -239,7 +243,7 @@ def recommend_background(reference, paths, *, existing=(), target_count=9, optio
     reference = Path(reference)
     existing = tuple(tuple(float(v) for v in box) for box in existing)
     needed = target_count-len(existing)
-    samples = ordered_samples(paths, reference)
+    samples = ordered_samples(paths, reference, bridge=bridge)
 
     def check():
         if cancelled():

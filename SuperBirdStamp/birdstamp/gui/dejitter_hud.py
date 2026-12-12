@@ -32,6 +32,8 @@ class DejitterHud(QFrame):
         self.setAccessibleName('去抖动状态')
         self._step = 0
         self._collapsed = False
+        self._repair_collapsed = None
+        self._repair = self._compare = False
         self._view = 'edit'
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 6, 6, 8)
@@ -45,7 +47,7 @@ class DejitterHud(QFrame):
         header.addWidget(self.count)
         self.toggle = QToolButton()
         self.toggle.setAccessibleName('折叠去抖动状态')
-        self.toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
+        self.toggle.clicked.connect(self._toggle)
         header.addWidget(self.toggle)
         layout.addLayout(header)
         self.progress = QProgressBar()
@@ -149,11 +151,34 @@ class DejitterHud(QFrame):
         self._collapsed = bool(collapsed)
         self._apply_visibility()
 
+    def set_preview_context(self, *, repairing, compare):
+        self._repair, self._compare = repairing, compare
+        self._update_compact()
+
+    def _update_compact(self):
+        parent = self.parentWidget()
+        active = self._repair or (self._compare and parent is not None and parent.height() < 360)
+        # 双图中临时收起长提示；不改动用户平时的折叠设置。
+        if active != (self._repair_collapsed is not None):
+            self._repair_collapsed = True if active else None
+            self._apply_visibility()
+
+    def _toggle(self):
+        if self._repair_collapsed is None:
+            self.set_collapsed(not self._collapsed)
+        else:
+            self._repair_collapsed = not self._repair_collapsed
+            self._apply_visibility()
+
+    def _compact(self):
+        return self._collapsed if self._repair_collapsed is None else self._repair_collapsed
+
     def _apply_visibility(self):
-        expanded = not self._collapsed
+        expanded = not self._compact()
         result = self._view == 'result'
-        self.toggle.setText('＋' if self._collapsed else '－')
-        self.toggle.setToolTip('展开状态面板' if self._collapsed else '折叠状态面板')
+        self.steps.setVisible(self._repair_collapsed is None or expanded)
+        self.toggle.setText('＋' if not expanded else '－')
+        self.toggle.setToolTip('展开状态面板' if not expanded else '折叠状态面板')
         hint = self._result_hint if result else self._edit_hint
         self.hint.setText(hint)
         self.message.setVisible(expanded and bool(self.message.text()))
@@ -169,7 +194,7 @@ class DejitterHud(QFrame):
         layout.activate()
         parent = self.parentWidget()
         limit = _MAX_WIDTH if parent is None else max(160, min(_MAX_WIDTH, parent.width() - 2 * _MARGIN))
-        if self._collapsed:
+        if self._compact():
             # 折叠时只占步骤行宽度，尽量少遮挡画面。
             limit = min(limit, layout.sizeHint().width())
         self.setFixedWidth(limit)
@@ -180,5 +205,6 @@ class DejitterHud(QFrame):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
+            self._update_compact()
             self._fit()
         return False

@@ -10,6 +10,7 @@ from PyQt6.QtGui import QCloseEvent
 from test_editor_dejitter import window, _APP
 from test_dejitter_tab import setup_tab
 from test_editor_ab_preview import finish
+from test_dejitter_relay import wait_repair
 from test_reference_tracking import wait_until
 from test_sequence_transport import populate
 from birdstamp.gui.editor_utils import path_key
@@ -47,6 +48,8 @@ def test_failed_analysis_compares_actual_reference_and_exact_failed_original(win
     with Image.open(paths[1]) as reference:
         assert ab.image.pixelColor(0, 0).getRgb()[:3] == reference.getpixel((0, 0))
     assert window.current_path == failed
+    wait_repair(window)
+    assert not window.dejitter_repair.verified and not window._dejitter_relay_anchors
     assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_relay_add_btn
     assert window.photo_list.currentItem() is window._find_photo_item_by_path(failed)
     assert ab.b_panel.filename.toolTip() == str(failed)

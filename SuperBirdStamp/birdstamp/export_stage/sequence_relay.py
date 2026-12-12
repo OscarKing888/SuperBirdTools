@@ -11,8 +11,42 @@ from birdstamp.image_dejitter.relay_anchors import (
     RELAY_ANCHORS_KEY, blended_alignment, compose, relay_segments, resolve_relay_anchors,
 )
 from birdstamp.image_dejitter.rigid_alignment import estimate_alignment, inverse_matrix
-from .sequence_photo_error import SequencePhotoError, sequence_photo_errors
+from .sequence_photo_error import BRIDGE_STAGE, MATCH_STAGE, SequencePhotoError, sequence_photo_errors
 from .video_export_cancelled_error import VideoExportCancelledError
+
+
+def _track_bridge(bridge, target, regions, tracker, cache, cancelled):
+    """双图预检与整组分析共用原图匹配及缓存。这里不读预测位置或逐帧修正。"""
+    from .sequence_tracking_cache import tracking_key
+    key = tracking_key(bridge, target, regions, tracker.options, kind='bridge') if cache is not None else None
+    if key is not None:
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+    with decode_image(bridge, decoder='auto') as image:
+        result = tracker.track(image, cancelled=cancelled)
+        if cancelled():
+            raise InterruptedError('已取消衔接匹配')
+        if key is not None:
+            cache.put(key, result, image.size)
+        return result, image.size
+
+
+def check_relay_bridge(target, bridge, regions, *, options, mode, cache=None, cancelled=lambda: False):
+    """后台预检返回每个框的真实位置和对齐失败原因。只确认衔接，不承诺整段都能通过。"""
+    if not regions:
+        raise ValueError('请先框选共同纹理。')
+    with decode_image(target, decoder='auto') as image:
+        if cancelled():
+            raise InterruptedError('已取消衔接匹配')
+        tracker = ReferenceRegionTracker(image, regions, options=options)
+        target_size = image.size
+    result, size = _track_bridge(bridge, target, regions, tracker, cache, cancelled)
+    try:
+        estimate_alignment(regions, result, size, target_size, mode=mode, options=options)
+    except ValueError as exc:
+        return result, result.error or str(exc)
+    return result, ''
 
 
 @dataclass
@@ -86,24 +120,14 @@ class RelayPlan:
             if cancel_event.is_set():
                 raise VideoExportCancelledError('已取消去抖动分析。')
             bridge = self.paths[self.keys[anchor.bridge]]
-            cache_key = None
-            if tracking_cache is not None:
-                from .sequence_tracking_cache import tracking_key
-                tracker = self.trackers[self.anchor_key(anchor)]
-                cache_key = tracking_key(bridge, anchor.path, anchor.regions, tracker.options, kind='bridge')
-                hit = tracking_cache.get(cache_key)
-                if hit is not None:
-                    self.bridges[self.anchor_key(anchor)] = hit[0]
-                    continue
             try:
-                with sequence_photo_errors(bridge, reference_path=anchor.path, stage='衔接接力选区'), decode_image(bridge, decoder='auto') as image:
+                with sequence_photo_errors(bridge, reference_path=anchor.path, stage='读取衔接照片'):
                     try:
-                        result = self.trackers[self.anchor_key(anchor)].track(image, cancelled=cancel_event.is_set)
+                        key = self.anchor_key(anchor)
+                        self.bridges[key], _ = _track_bridge(
+                            bridge, anchor.path, anchor.regions, self.trackers[key], tracking_cache, cancel_event.is_set)
                     except InterruptedError as exc:
                         raise VideoExportCancelledError('已取消去抖动分析。') from exc
-                    self.bridges[self.anchor_key(anchor)] = result
-                    if tracking_cache is not None:
-                        tracking_cache.put(cache_key, result, image.size)
             except SequencePhotoError as exc:
                 if not allow_partial:
                     raise
@@ -120,7 +144,7 @@ class RelayPlan:
             owner = self.owners.get(key)
             reference = owner.path if owner is not None else self.paths.get(reference_key, reference_key)
             return SequencePhotoError(self.paths[key], message, reference_path=reference,
-                                      failed_path=bridge, stage='衔接接力选区' if bridge else '匹配参考区')
+                                      failed_path=bridge, stage=BRIDGE_STAGE if bridge else MATCH_STAGE)
 
         def full(key):
             if key in memo:
@@ -161,7 +185,8 @@ class RelayPlan:
             name = self.paths[bridge_key].name
             result = self.bridges.get(anchor_key)
             if isinstance(result, SequencePhotoError):
-                raise fail(anchor_key, f'衔接照片 {name} 读取失败：{result.message}', bridge=result.failed_path)
+                raise SequencePhotoError(anchor.path, f'衔接照片 {name} 读取失败：{result.message}',
+                                         failed_path=result.failed_path, reference_path=anchor.path, stage=result.stage)
             if result is None:
                 raise fail(anchor_key, f'衔接照片 {name} 尚未匹配接力选区。', bridge=self.paths[bridge_key])
             try:

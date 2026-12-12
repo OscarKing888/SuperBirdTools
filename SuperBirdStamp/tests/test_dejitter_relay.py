@@ -199,7 +199,12 @@ def _select(window, path):
     window.current_source_full_size = window.current_source_image.size
 
 
+def wait_repair(window):
+    wait_until(lambda: not window.dejitter_repair.pending and window.dejitter_recommendation.worker is None)
+
+
 def _analyze(window):
+    wait_repair(window)
     window.dejitter_preprocess_btn.click()
     wait_until(lambda: window._sequence_worker is None)
     assert window._sequence_preview is not None, window._sequence_message
@@ -215,11 +220,12 @@ def test_first_photo_can_offer_relay_without_a_finished_preview(window, monkeypa
     wait_until(lambda: window._sequence_worker is None)
     assert window._sequence_preview is None and paths[0].name in window._sequence_message
     step, hint = window._dejitter_next_step()
-    assert step == 2 and '第 1/6 张未匹配' in hint and '接力追踪' in hint
+    assert step == 2 and '已完成 0 / 6 张' in hint and 'A 第 2 张' in hint and 'B 第 1 张' in hint
     _select(window, paths[0])
     window._update_dejitter_controls()
-    assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_relay_add_btn
-    window.dejitter_relay_add_btn.click()
+    wait_repair(window)
+    assert window.dejitter_repair.verified and window.dejitter_manual_relay.isEnabled()
+    window.dejitter_manual_relay.click()
     assert window._relay_anchor_for_path(paths[0]) is not None
     assert window.dejitter_analysis_actions.currentWidget() is window.dejitter_preprocess_btn
 
@@ -237,14 +243,18 @@ def test_gui_relay_from_failed_photo_reanalyzes_whole_group(window, monkeypatch,
     assert window._sequence_preview.partial
     assert window._sequence_message.count('接力追踪') == 1
     step, hint = window._dejitter_next_step()  # HUD 同时给出手动修正与接力两种处理
-    assert step == 2 and '第 4/6 张未匹配' in hint and '接力追踪' in hint, hint
+    assert step == 2 and '已完成 3 / 6 张' in hint and 'A 第 3 张' in hint and 'B 第 4 张' in hint, hint
 
     _select(window, paths[3])
     window._refresh_preview_label()
     window._update_dejitter_controls()
     assert window._relay_add_block_reason(paths[3]) == ''
-    assert window.dejitter_relay_add_btn.isEnabled()
-    window.dejitter_relay_add_btn.click()
+    wait_repair(window)
+    assert window.dejitter_manual_relay.isEnabled()
+    window.dejitter_manual_relay.click()
+    assert not window.dejitter_preprocess_btn.isEnabled()
+    window._on_dejitter_analyze()
+    assert window._sequence_worker is None
     assert window._relay_anchor_for_path(paths[3]) is not None
     assert window._reference_regions_editable() and window._current_edit_mode_id() == EDIT_MODE_REFERENCE_REGION
     assert window._sequence_preview is None or window._sequence_preview.partial
@@ -322,7 +332,8 @@ def test_gui_relay_selection_ops_follow_current_group(window, monkeypatch, tmp_p
     assert window.dejitter_relay_action.isVisible()
     window.dejitter_relay_action.trigger()
     step, hint = window._dejitter_next_step()
-    assert step == 1 and '接力参考图' in hint and '第 3 张' in hint, hint
+    assert step == 1 and '在 B 框选' in hint and '第 3 张' in hint, hint
+    assert not window.dejitter_chain_section.is_expanded() and not window.dejitter_preprocess_btn.isEnabled()
     chain = window.dejitter_relay_chain
     assert not chain.isHidden() and chain.count() == 2
     assert '未框选' in chain.item(1).text() and chain.currentRow() == 1

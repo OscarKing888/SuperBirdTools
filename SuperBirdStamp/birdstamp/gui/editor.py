@@ -3184,7 +3184,8 @@ class BirdStampEditorWindow(
         self._schedule_workspace_autosave()
 
     def _on_dejitter_options_changed(self, *_args) -> None:
-        self._invalidate_sequence_preview()
+        self._invalidate_sequence_preview(keep_repair=self.sender() in (
+            self.dejitter_reference_strength_slider, self.dejitter_pad_to_union_check))
         self._update_dejitter_reference_clear_enabled()
         self._on_output_settings_changed()
 
