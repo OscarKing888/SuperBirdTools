@@ -19,6 +19,7 @@ from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from image_denoise.types import DenoiseOptions
 
 from .sony_capture_info import LOOK_LABELS
+from .sony_look_as_shot import AS_SHOT, AS_SHOT_SOURCE, as_shot_pixels, open_camera_jpeg
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
 
 NO_LOOK = "none"
@@ -57,6 +58,32 @@ def catalogue(raw):
     if shot is None:
         reason = "拍摄时已关闭创意外观" if recorded.casefold() == "off" else "拍摄外观未匹配到内置表"
         info["hint"] = f"{reason}，默认使用 {available[default_camera_look(info)]} 显影。"
+    return info
+
+
+def catalogue_choices(raw):
+    from .sony_look_adobe import read_cache
+
+    # 相机已渲染的 JPEG 与供 RAW 重新显影的索尼表可独立存在。
+    try:
+        with open_camera_jpeg(raw):
+            embedded = {"as_shot": True}
+    except (ImportError, OSError, ValueError, SyntaxError, TypeError, IndexError) as exc:
+        embedded = {"as_shot": False, "as_shot_unavailable": str(exc)}
+    try:
+        info = catalogue(raw)
+    except (OSError, ValueError, RuntimeError, IndexError, KeyError) as exc:
+        if not embedded["as_shot"]:
+            raise
+        info = dict(looks={}, shot=None, hint=f"{exc}。可选择「按拍摄时」使用机内成片。")
+    if embedded["as_shot"] and info["looks"] and not info.get("shot"):
+        info["hint"] += " 选择「按拍摄时」可保留机内色彩。"
+    info.update(embedded)
+    if info["looks"]:
+        try:
+            info["adobe"] = read_cache(raw).label()
+        except (ValueError, OSError, SyntaxError) as exc:
+            info["adobe_unavailable"] = str(exc)
     return info
 
 
@@ -301,6 +328,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     brand_strength = validate_brand_strength(brand_strength)
     if keep_brand_base and (not brand_lut or brand_strength != 100):
         raise ValueError("缓存强度端点需要完整的品牌风格 LUT")
+    if look == AS_SHOT and mode != "raw":
+        raise ValueError("按拍摄时使用 ARW 内的机内成片，请选择 RAW 原片作为像素来源")
     brand_label = BRAND_LUTS.get(brand_lut)
     if brand_lut and brand_label is None:
         brand_label = local_lut_labels().get(brand_lut)
@@ -328,7 +357,10 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     initial = fingerprint(paths)
     diagnostics = {}
     detail = ""
-    if look == NO_LOOK:
+    if look == AS_SHOT:
+        pixels = as_shot_pixels(raw)
+        detail = AS_SHOT_SOURCE
+    elif look == NO_LOOK:
         if mode == "acr":
             raise ValueError("ACR 降噪需要选择 RAW 内置的机内外观")
         pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial)
@@ -406,6 +438,8 @@ def output_sidecar(raw, record, width, height):
                       denoise_luma_strength=str(record["denoise_strengths"][0]),
                       denoise_chroma_strength=str(record["denoise_strengths"][1]),
                       denoise_detail_recipe=json.dumps(detail_recipe().to_dict(), ensure_ascii=False))
+    elif record["look"] == AS_SHOT:
+        fields = {"sony_look_input": record["mode"], "sony_look_base": "as-shot-embedded-jpeg"}
     elif record["look"] == NO_LOOK:
         fields = {"sony_look_input": record["mode"]}
         if record["mode"] == "denoise":
@@ -418,7 +452,7 @@ def output_sidecar(raw, record, width, height):
         fields["brand_lut_strength"] = str(record.get("brand_lut_strength", 100))
         if record.get("brand_lut_name"):
             fields["brand_lut_name"] = record["brand_lut_name"]
-    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
+    replaced = {EDIT_FIELD, "sony_creative_look", "sony_look_input", "sony_look_base", "brand_lut", "brand_lut_strength", "brand_lut_name", *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
         photos = [descriptions[i] for i in sorted(_photo_indices(payload, raw))]
@@ -475,7 +509,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="索尼创意外观离线显影")
     parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut"])
     parser.add_argument("--raw", type=Path)
-    parser.add_argument("--look")
+    parser.add_argument("--look", help="机内表名称，或在 RAW 来源下用 as-shot 保留拍摄时的机内成片")
     parser.add_argument("--cube", type=Path, help="导入个人库的 .cube 文件")
     parser.add_argument("--brand-lut", metavar="ID", help="在显影后的 sRGB 图像上应用内置或本地 LUT 的 ID")
     parser.add_argument("--brand-strength", type=int, metavar="0..100", help="品牌风格 LUT 百分比，显影默认 100，导出默认使用已存强度")
@@ -497,12 +531,7 @@ def main(argv=None):
             key = import_local_lut(args.cube)
             (args.folder / "lut-id.txt").write_text(key, encoding="utf-8")
         elif args.action == "catalogue":
-            from .sony_look_adobe import read_cache
-            info = catalogue(args.raw)
-            try:
-                info["adobe"] = read_cache(args.raw).label()
-            except (ValueError, OSError, SyntaxError) as exc:
-                info["adobe_unavailable"] = str(exc)
+            info = catalogue_choices(args.raw)
             (args.folder / "catalogue.json").write_text(json.dumps(info), encoding="utf-8")
         elif args.action == "export":
             export(args.folder, args.destination, brand_strength=args.brand_strength)

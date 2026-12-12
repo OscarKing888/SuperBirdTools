@@ -19,7 +19,7 @@ from SuperViewer.superviewer.sony_look_worker import fingerprint
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until
 
 
-def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL"):
+def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_shot=False):
     monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
     photo = tmp_path / "机内外观.png"
     Image.new("RGB", (64, 48), (32, 60, 12)).save(photo)
@@ -30,7 +30,7 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL"):
     def choices(photo, hint, folder, cancelled):
         calls.append("catalogue")
         return dict(raw=raw, external=photo, shot=shot, looks={"Standard": "ST", "FL": "FL"},
-                    adobe="Adobe AI 降噪缓存", local_luts=local_lut_labels())
+                    adobe="Adobe AI 降噪缓存", as_shot=as_shot, local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
                detail_preset=False, brand_lut="", brand_strength=100):
@@ -82,6 +82,24 @@ def test_as_shot_off_selects_a_real_table_and_brand_alone_updates_canvas(window,
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1] == ("export", "ST", "external", "png", "", "fuji-astia-100f", 100)
+
+
+def test_embedded_camera_look_is_a_separate_raw_choice(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch, shot=None, as_shot=True)
+    assert section.look.findData(ui.AS_SHOT) == -1
+    section.mode.setCurrentIndex(section.mode.findData("raw"))
+    assert section.look.currentData() == "FL"
+    section.look.setCurrentIndex(section.look.findData(ui.AS_SHOT))
+    assert section.look.currentText() == "按拍摄时"
+    _wait_until(lambda: "按拍摄时" in window.preview_panel._preview_note)
+    section.brand.setCurrentIndex(section.brand.findData("fuji-astia-100f"))
+    section.brand_strength.spin.setValue(35)
+    _wait_until(lambda: "35%" in window.preview_panel._preview_note)
+    section.export_button.click()
+    _wait_until(lambda: section.status.text().startswith("已导出"))
+    assert calls[-1] == ("export", ui.AS_SHOT, "raw", "png", "", "fuji-astia-100f", 35)
+    section.mode.setCurrentIndex(section.mode.findData("denoise"))
+    assert section.look.findData(ui.AS_SHOT) == -1 and section.look.currentData() == "FL"
 
 
 @pytest.mark.parametrize(("key", "label", "red"), [
