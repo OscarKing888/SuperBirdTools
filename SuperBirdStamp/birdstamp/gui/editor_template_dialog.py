@@ -19,7 +19,7 @@ from typing import Any
 from PIL import Image
 from app_common.collapsible_section import CollapsibleSection
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QIntValidator, QLinearGradient, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -82,8 +82,6 @@ from birdstamp.gui.editor_preview_canvas import (
 # Local aliases (mirrors the pattern used in editor.py)
 # ---------------------------------------------------------------------------
 RATIO_OPTIONS = editor_options.RATIO_OPTIONS
-RATIO_FREE = editor_options.RATIO_FREE
-RATIO_NO_CROP = editor_options.RATIO_NO_CROP
 MAX_LONG_EDGE_OPTIONS = editor_options.MAX_LONG_EDGE_OPTIONS
 TAG_OPTIONS = editor_options.TAG_OPTIONS
 SAMPLE_RAW_METADATA = editor_options.SAMPLE_RAW_METADATA
@@ -153,7 +151,7 @@ _normalize_template_field = editor_template.normalize_template_field
 _normalize_template_payload = editor_template.normalize_template_payload
 _ensure_template_repository = editor_template.ensure_template_repository
 _list_template_names = editor_template.list_template_names
-_load_template_payload = editor_template.load_template_payload
+_load_template_payload = editor_template.load_editable_template
 _save_template_payload = editor_template.save_template_payload
 _default_template_payload = editor_template.default_template_payload
 render_template_overlay_in_crop_region = editor_template.render_template_overlay_in_crop_region
@@ -453,6 +451,7 @@ class TemplateManagerDialog(QDialog):
         self.template_paths: dict[str, Path] = {}
         self.current_template_name: str | None = None
         self.current_payload: dict[str, Any] | None = None
+        self._save_error: str | None = None
         self._updating = False
 
         # 模板预览使用示例原图及同名 XMP 合并后的元数据。
@@ -474,16 +473,24 @@ class TemplateManagerDialog(QDialog):
             self._refresh_preview_label()
 
     def closeEvent(self, event):
-        self._finish_overlay_preview()
+        # 可见窗口由 Qt 经 reject 调用 done，隐藏时 close 不经过这条路径。
+        if not self.isVisible() and not self._prepare_close():
+            event.ignore()
+            return
         super().closeEvent(event)
 
     def done(self, result):
-        # Esc/accept/reject 不一定经过 closeEvent，也必须提交文字并停止待执行预览。
+        if self._prepare_close():
+            super().done(result)
+
+    def _prepare_close(self) -> bool:
+        if not self._flush_current_template(closing=True):
+            return False
+        self.overlay_panel.cancel_pending_imports()
         self._finish_overlay_preview()
-        super().done(result)
+        return True
 
     def _finish_overlay_preview(self):
-        self.overlay_panel.flush_text()
         timer = getattr(self, "_preview_refresh_timer", None)
         if timer is not None:
             timer.stop()
@@ -527,10 +534,10 @@ class TemplateManagerDialog(QDialog):
             left_panel = self._build_template_list_panel()
 
         with stat_span("tmpl_build_editor_panel"):
-            editor_panel = self._build_editor_panel()
+            self.editor_panel = self._build_editor_panel()
         editor_scroll = QScrollArea()
         editor_scroll.setWidgetResizable(True)
-        editor_scroll.setWidget(editor_panel)
+        editor_scroll.setWidget(self.editor_panel)
         editor_scroll.setMinimumWidth(0)
 
         with stat_span("tmpl_build_preview_panel"):
@@ -539,6 +546,9 @@ class TemplateManagerDialog(QDialog):
         self.panel_workspace = TemplateDockWorkspace(left_panel, preview_panel, editor_scroll, saved_layout)
         self.layout_button.setMenu(self.panel_workspace.menu)
         root_layout.addWidget(self.panel_workspace)
+        # 回车只提交当前输入，不能顺带触发新增模板或切换到画布编辑。
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
     def _build_template_list_panel(self) -> QWidget:
         """左侧面板：固定导入/导出操作、模板列表及新增/复制/删除。"""
@@ -561,12 +571,10 @@ class TemplateManagerDialog(QDialog):
         transfer_buttons = QHBoxLayout()
         self.import_template_btn = QPushButton("导入")
         self.import_template_btn.setToolTip("从 JSON 文件导入模板；同名模板自动加序号")
-        self.import_template_btn.setAutoDefault(False)
         self.import_template_btn.clicked.connect(self._import_template)
         transfer_buttons.addWidget(self.import_template_btn)
         self.export_template_btn = QPushButton("导出")
         self.export_template_btn.setToolTip("将当前模板导出为 JSON 文件")
-        self.export_template_btn.setAutoDefault(False)
         self.export_template_btn.setEnabled(False)
         self.export_template_btn.clicked.connect(self._export_template)
         transfer_buttons.addWidget(self.export_template_btn)
@@ -997,24 +1005,21 @@ class TemplateManagerDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _reload_template_list(self, preferred: str | None) -> None:
-        self.export_template_btn.setEnabled(False)
+        if not self._flush_current_template():
+            return
         _ensure_template_repository(self.template_dir)
         names = _list_template_names(self.template_dir)
         self.template_paths = {name: self.template_dir / f"{name}.json" for name in names}
 
-        self.template_list.blockSignals(True)
-        self.template_list.clear()
-        for name in names:
-            item = QListWidgetItem(name)
-            item.setToolTip(str(self.template_paths[name].resolve()))
-            self.template_list.addItem(item)
-        self.template_list.blockSignals(False)
+        with QSignalBlocker(self.template_list):
+            self.template_list.clear()
+            for name in names:
+                item = QListWidgetItem(name)
+                item.setToolTip(str(self.template_paths[name].resolve()))
+                self.template_list.addItem(item)
 
         if not names:
-            self.current_template_name = None
-            self.current_payload = None
-            self._populate_field_list([])
-            self._refresh_preview()
+            self._clear_current_template()
             return
 
         target = editor_template.preferred_template_name(names, preferred)
@@ -1023,6 +1028,31 @@ class TemplateManagerDialog(QDialog):
             if item and item.text() == target:
                 self.template_list.setCurrentRow(idx)
                 break
+
+    def _clear_current_template(self) -> None:
+        self._finish_overlay_preview()
+        self.current_template_name = None
+        self.current_payload = None
+        self.template_name_edit.clear()
+        self.editor_panel.setEnabled(False)
+        self.export_template_btn.setEnabled(False)
+        self._populate_field_list([])
+        self.overlay_panel.set_document({"overlays": []}, "")
+        self._refresh_preview()
+
+    def _restore_template_selection(self) -> None:
+        # 列表可能刚因增删或改名而重建，不能依赖旧的 QListWidgetItem。
+        rows = self.template_list.findItems(self.current_template_name or "", Qt.MatchFlag.MatchExactly)
+        with QSignalBlocker(self.template_list):
+            self.template_list.setCurrentRow(self.template_list.row(rows[0]) if rows else -1)
+        if not rows:
+            self._clear_current_template()
+        # 鼠标按下时 Qt 先改当前行，再更新蓝色选区。在事件结束后按最新行同步选区。
+        QTimer.singleShot(0, self._sync_template_highlight)
+
+    def _sync_template_highlight(self) -> None:
+        with QSignalBlocker(self.template_list):
+            self.template_list.setCurrentRow(self.template_list.currentRow())
 
     def _on_template_list_context_menu(self, pos: Any) -> None:
         item = self.template_list.itemAt(pos)
@@ -1088,6 +1118,8 @@ class TemplateManagerDialog(QDialog):
             QMessageBox.warning(self, "模板管理", f"模板已存在: {target_path.name}")
             return
 
+        if not self._flush_current_template():
+            return
         try:
             payload = _load_template_payload(source_path)
             payload["name"] = target_name
@@ -1097,6 +1129,7 @@ class TemplateManagerDialog(QDialog):
             QMessageBox.critical(self, "重命名失败", str(exc))
             return
 
+        self.overlay_panel.move_history(f"template:{source_path}", f"template:{target_path}")
         self._reload_template_list(preferred=target_name)
 
     def _selected_template_name(self) -> str:
@@ -1110,22 +1143,24 @@ class TemplateManagerDialog(QDialog):
     def _on_template_selected(
         self, current: QListWidgetItem | None, _previous: QListWidgetItem | None
     ) -> None:
-        self.export_template_btn.setEnabled(False)
         if not current:
             return
-        self.overlay_panel.flush_text()
         name = current.text()
         path = self.template_paths.get(name)
-        if not path:
+        if not path or not self._flush_current_template():
+            self._restore_template_selection()
             return
         try:
             payload = _load_template_payload(path)
         except Exception as exc:
-            QMessageBox.critical(self, "模板错误", str(exc))
+            QMessageBox.critical(self, "模板错误", f"{path}\n\n{exc}")
+            self._restore_template_selection()
             return
 
+        self._finish_overlay_preview()
         self.current_template_name = name
         self.current_payload = payload
+        self.editor_panel.setEnabled(True)
         self.export_template_btn.setEnabled(True)
         self.template_name_edit.setText(path.name)
         self._updating = True
@@ -1168,7 +1203,7 @@ class TemplateManagerDialog(QDialog):
         finally:
             self._updating = False
         self._populate_field_list(payload.get("fields") or [])
-        self.overlay_panel.set_document(payload, "template:"+str(path))
+        self.overlay_panel.set_document(payload, f"template:{path}")
         for row in range(5, self._header_form.rowCount()):
             self._header_form.setRowVisible(row, False)
         self._refresh_preview()
@@ -1177,35 +1212,8 @@ class TemplateManagerDialog(QDialog):
     # Ratio / center mode / max edge
     # ------------------------------------------------------------------
 
-    def _template_ratio_combo_index_for_value(self, ratio: Any) -> int:
-        for idx in range(self.template_ratio_combo.count()):
-            data = self.template_ratio_combo.itemData(idx)
-            if data is None and ratio is None:
-                return idx
-            if data is RATIO_NO_CROP or data == RATIO_NO_CROP:
-                if _is_ratio_no_crop(ratio):
-                    return idx
-                continue
-            if data is RATIO_FREE or data == RATIO_FREE:
-                if ratio is RATIO_FREE or ratio == RATIO_FREE:
-                    return idx
-                continue
-            if data is None or ratio is None:
-                continue
-            if _is_ratio_no_crop(ratio) or ratio is RATIO_FREE or ratio == RATIO_FREE:
-                continue
-            try:
-                if abs(float(data) - float(ratio)) <= 0.0001:
-                    return idx
-            except Exception:
-                continue
-        return -1
-
     def _set_template_ratio_combo_value(self, ratio: Any) -> None:
-        parsed = _parse_ratio_value(ratio)
-        idx = self._template_ratio_combo_index_for_value(parsed)
-        if idx < 0:
-            return
+        idx = editor_utils.crop_ratio_index(self.template_ratio_combo, ratio, add_missing=True)
         self.template_ratio_combo.setCurrentIndex(idx)
 
     def _on_template_ratio_changed(self, *_args: Any) -> None:
@@ -1650,10 +1658,9 @@ class TemplateManagerDialog(QDialog):
 
     def _import_template(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(self, "导入模板", "", "模板 JSON (*.json)")
-        if not filename:
+        if not filename or not self._flush_current_template():
             return
         try:
-            self.overlay_panel.flush_text()
             path = editor_template.import_template_file(Path(filename), self.template_dir)
         except Exception as exc:
             QMessageBox.warning(self, "导入模板失败", f"{filename}\n\n{exc}")
@@ -1668,14 +1675,17 @@ class TemplateManagerDialog(QDialog):
         dialog.setNameFilter("模板 JSON (*.json)")
         dialog.setDefaultSuffix("json")
         dialog.selectFile(f"{self.current_template_name}.json")
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        filename = dialog.selectedFiles()[0]
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            selected = Path(dialog.selectedFiles()[0])
+        finally:
+            dialog.deleteLater()
         try:
             self.overlay_panel.flush_text()
-            _save_template_payload(Path(filename), self.current_payload)
+            _save_template_payload(editor_template.template_save_path(selected), self.current_payload)
         except Exception as exc:
-            QMessageBox.warning(self, "导出模板失败", f"{filename}\n\n{exc}")
+            QMessageBox.warning(self, "导出模板失败", f"{selected}\n\n{exc}")
 
     def _create_template(self) -> None:
         name, ok = QInputDialog.getText(self, "新增模板", "模板名(仅文件名):")
@@ -1691,8 +1701,13 @@ class TemplateManagerDialog(QDialog):
             QMessageBox.warning(self, "模板管理", f"模板已存在: {path.name}")
             return
 
-        payload = _default_template_payload(name=safe_name)
-        _save_template_payload(path, payload)
+        if not self._flush_current_template():
+            return
+        try:
+            _save_template_payload(path, _default_template_payload(name=safe_name))
+        except Exception as exc:
+            QMessageBox.warning(self, "新增模板失败", f"{path}\n\n{exc}")
+            return
         self._reload_template_list(preferred=safe_name)
 
     def _copy_template(self, source_name: str | None = None) -> None:
@@ -1704,7 +1719,8 @@ class TemplateManagerDialog(QDialog):
             return
 
         # 复制前提交尚在防抖等待中的文字，确保副本包含最新编辑。
-        self.overlay_panel.flush_text()
+        if not self._flush_current_template():
+            return
         base_name = f"{origin_name}_copy"
         candidate = base_name
         suffix = 1
@@ -1712,9 +1728,13 @@ class TemplateManagerDialog(QDialog):
             suffix += 1
             candidate = f"{base_name}_{suffix}"
 
-        payload = _load_template_payload(source_path)
-        payload["name"] = candidate
-        _save_template_payload(self.template_dir / f"{candidate}.json", payload)
+        try:
+            payload = _load_template_payload(source_path)
+            payload["name"] = candidate
+            _save_template_payload(self.template_dir / f"{candidate}.json", payload)
+        except Exception as exc:
+            QMessageBox.warning(self, "复制模板失败", f"{source_path}\n\n{exc}")
+            return
         self._reload_template_list(preferred=candidate)
 
     def _delete_template(self, source_name: str | None = None) -> None:
@@ -1730,7 +1750,7 @@ class TemplateManagerDialog(QDialog):
             return
 
         confirm = QMessageBox.question(self, "删除模板", f"确定删除 {path.name} ?")
-        if confirm != QMessageBox.StandardButton.Yes:
+        if confirm != QMessageBox.StandardButton.Yes or not self._flush_current_template():
             return
 
         try:
@@ -1739,30 +1759,62 @@ class TemplateManagerDialog(QDialog):
             QMessageBox.critical(self, "删除失败", str(exc))
             return
 
+        self.overlay_panel.move_history(f"template:{path}", None)
         self._reload_template_list(preferred=None)
+
+    def _flush_current_template(self, *, closing: bool = False) -> bool:
+        """离开当前模板前提交输入，写入失败时不让列表切换覆盖内存草稿。"""
+        retry = self._save_error is not None
+        self.overlay_panel.flush_text()
+        if not self._save_error:
+            return True
+        if not retry:
+            # 本次提交已经提示过失败，先留在当前模板，允许导出备份。
+            return False
+        self._save_current_template()
+        if not self._save_error:
+            return True
+        if not closing:
+            QMessageBox.warning(self, "模板保存失败", self._save_error)
+            return False
+        answer = QMessageBox.question(
+            self, "模板尚未保存", f"{self._save_error}\n\n要放弃尚未保存的修改并关闭吗？",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Discard:
+            return False
+        self._save_error = None
+        return True
 
     def _save_current_template(self) -> None:
         if not self.current_template_name or not self.current_payload:
             return
-        path = self.template_paths.get(self.current_template_name)
-        if not path:
+        path = self.template_paths[self.current_template_name]
+        try:
+            payload = _normalize_template_payload(
+                self.current_payload, fallback_name=self.current_template_name
+            )
+            payload["name"] = self.current_template_name
+            _save_template_payload(path, payload)
+        except Exception as exc:
+            # 连续拖动时只提示首次失败，之后的编辑仍可重试写入。
+            first_failure = self._save_error is None
+            self._save_error = f"{path}\n\n{exc}\n\n修改仍保留在窗口中，可导出备份或修复后重试。"
+            self.setWindowTitle("模板管理（未保存）")
+            if first_failure:
+                QMessageBox.warning(self, "模板保存失败", self._save_error)
             return
-
-        payload = _normalize_template_payload(
-            self.current_payload, fallback_name=self.current_template_name
-        )
-        payload["name"] = self.current_template_name
         self.current_payload = payload
-        _save_template_payload(path, payload)
+        if self._save_error:
+            self._save_error = None
+            self.setWindowTitle("模板管理")
 
     def _on_overlay_document_changed(self, doc):
         if self.current_payload is None:
             return
         self.current_payload = with_document(self.current_payload, doc)
-        try:
-            self._save_current_template()
-        except Exception as exc:
-            QMessageBox.warning(self, "模板保存失败", str(exc))
+        self._save_current_template()
         # 参数立即保存，连续输入只绘制最终状态；旧几何不能继续参与画布命中。
         self.overlay_session.cancel()
         self.overlay_session.clear()

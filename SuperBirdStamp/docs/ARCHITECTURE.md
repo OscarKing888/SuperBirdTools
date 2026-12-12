@@ -167,7 +167,9 @@ Badge 的 `badge_shape` 支持默认 `rounded_rect` 与 `circle`；缺失/无效
 
 [percent_editor.py](../birdstamp/gui/percent_editor.py) 的 `PercentEditor` 为叠加层的所有百分比参数组合滑动条与精确数值输入；常用滑动区间随超界输入扩展，同步配置不发出编辑信号。`OverlayPanel` 统一处理百分数与归一化值的转换，并把一次滑动手势合并为一条撤销记录，模板和实例共用。
 
-模板列表上方固定提供“导入 / 导出”原生按钮，列表独立滚动；无有效选择时禁用导出。`editor_template.import_template_file` 校验外部 JSON，兼容旧 `fields` 与新 `overlays`（含内嵌素材），按源文件名导入，遇到同名文件自动加序号并选中新模板。导出先提交待输入文字，经既有 `save_template_payload` 原子写入当前模板，文件对话框补全 `.json` 并负责覆盖确认。取消或导入失败保持当前模板。核心文件操作可直接复用；此入口用于窗口内模板交换，不扩展 CLI，现有 `render --template` 可直接使用导出文件。回归见 [test_template_transfer.py](../tests/test_template_transfer.py)。
+模板列表上方固定提供“导入 / 导出”原生按钮，列表独立滚动。打开和导入共用 [load_editable_template](../birdstamp/gui/editor_template.py)，先校验旧 `fields` 或新 `overlays` 结构及引用的内嵌图片。加载失败恢复原选中行和高亮。尚无有效模板时禁用编辑和导出。导入同名文件会自动加序号。导出和实例另存均通过 `template_save_path` 补全 `.json` 并保护未经确认的同名文件，现有 CLI `render --template` 可直接使用导出文件。
+
+[TemplateManagerDialog._flush_current_template](../birdstamp/gui/editor_template_dialog.py) 在切换模板、变更模板库和关闭前提交待输入文字。原子写入失败时保留草稿，允许导出备份，下一次操作重试保存。重命名同步迁移图层历史，删除清除对应历史。画布需要立即定位图层时，[OverlaySession._scene_for_edit](../birdstamp/gui/overlay_edit.py) 先提交文字并刷新失效的场景。管理器、主窗口显式重置和逐图恢复通过 [crop_ratio_index](../birdstamp/gui/editor_utils.py) 为预设之外的比例补充选项。回归见 [模板读写](../tests/test_template_transfer.py)、[画布交互](../tests/test_template_preview_performance.py) 和[逐图裁切](../tests/test_template_instance_crop.py)。
 
 鸟名逐字注音由 [overlays/pinyin.py](../birdstamp/overlays/pinyin.py) 使用场景已解析的元数据文字和实际字体排版。拼音层的 `align_pinyin_to_name` 默认开启，模板、逐照片覆盖及旧字段模板共用 [build_scene](../birdstamp/overlays/render.py)。配对规则与编辑操作见 [叠加层编辑](OVERLAY_EDITOR.md)，逐字像素与预览/导出回归见 [test_overlay_pinyin_alignment.py](../tests/test_overlay_pinyin_alignment.py)。
 

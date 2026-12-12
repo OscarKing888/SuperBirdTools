@@ -85,8 +85,6 @@ _DEFAULT_TEMPLATE_CENTER_MODE       = editor_template.DEFAULT_TEMPLATE_CENTER_MO
 _DEFAULT_TEMPLATE_MAX_LONG_EDGE     = editor_template.DEFAULT_TEMPLATE_MAX_LONG_EDGE
 _DEFAULT_CROP_PADDING_PX            = editor_core.DEFAULT_CROP_PADDING_PX
 _CENTER_MODE_CUSTOM                 = editor_core.CENTER_MODE_CUSTOM
-RATIO_FREE                          = editor_options.RATIO_FREE
-RATIO_NO_CROP                       = editor_options.RATIO_NO_CROP
 OUTPUT_FORMAT_OPTIONS               = editor_options.OUTPUT_FORMAT_OPTIONS
 
 _SOURCE_IMAGE_CACHE_MAX = 4
@@ -1289,28 +1287,7 @@ class _BirdStampRendererMixin:
         return settings
 
     def _ratio_combo_index_for_value(self, ratio: Any) -> int:
-        for idx in range(self.ratio_combo.count()):
-            data = self.ratio_combo.itemData(idx)
-            if data is None and ratio is None:
-                return idx
-            if data is RATIO_NO_CROP or data == RATIO_NO_CROP:
-                if _is_ratio_no_crop(ratio):
-                    return idx
-                continue
-            if data is RATIO_FREE or data == RATIO_FREE:
-                if ratio is RATIO_FREE or ratio == RATIO_FREE:
-                    return idx
-                continue
-            if data is None or ratio is None:
-                continue
-            if _is_ratio_no_crop(ratio) or ratio is RATIO_FREE or ratio == RATIO_FREE:
-                continue
-            try:
-                if abs(float(data) - float(ratio)) <= 0.0001:
-                    return idx
-            except Exception:
-                continue
-        return -1
+        return editor_utils.crop_ratio_index(self.ratio_combo, ratio)
 
     def _ensure_max_edge_option(self, max_edge: int) -> int:
         edge = max(0, int(max_edge))
@@ -1357,9 +1334,8 @@ class _BirdStampRendererMixin:
         try:
             self._select_instance_template(template_name)
 
-            ratio_idx = self._ratio_combo_index_for_value(normalized["ratio"])
-            if ratio_idx >= 0:
-                self.ratio_combo.setCurrentIndex(ratio_idx)
+            ratio_idx = editor_utils.crop_ratio_index(self.ratio_combo, normalized["ratio"], add_missing=True)
+            self.ratio_combo.setCurrentIndex(ratio_idx)
 
             center_setter = getattr(self, "_set_center_mode_value", None)
             if callable(center_setter):

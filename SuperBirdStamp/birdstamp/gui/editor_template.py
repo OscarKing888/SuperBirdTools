@@ -421,7 +421,7 @@ def _default_template_payload(name: str = DEFAULT_TEMPLATE_NAME) -> dict[str, An
 
 
 def load_template_payload(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     raw = json.loads(text)
     if not isinstance(raw, dict):
         raise ValueError(f"模板格式错误: {path}")
@@ -434,8 +434,16 @@ def save_template_payload(path: Path, payload: dict[str, Any]) -> None:
     atomic_write_json(path, normalized)
 
 
-def import_template_file(source_path: Path, template_dir: Path) -> Path:
-    """导入单个模板 JSON；校验后另存，同名模板自动加序号而不覆盖。"""
+def template_save_path(selected: Path) -> Path:
+    """保留名称中的点号。补全后缀后，不能覆盖文件对话框未确认的另一个文件。"""
+    target = selected.with_suffix(".json") if selected.suffix.lower() == ".json" else Path(f"{selected}.json")
+    if target != selected and target.exists() and not (selected.exists() and selected.samefile(target)):
+        raise FileExistsError(f"模板文件已存在，请在保存窗口中选择 {target.name} 以确认覆盖。")
+    return target
+
+
+def load_editable_template(source_path: Path) -> dict[str, Any]:
+    """打开或导入前校验模板和引用的图片，避免保存残缺文档或在预览回调中才报错。"""
     raw = json.loads(source_path.read_text(encoding="utf-8-sig"))
     if not isinstance(raw, dict) or not ("fields" in raw or "overlays" in raw):
         raise ValueError("请选择 BirdStamp 模板 JSON（需包含 fields 或 overlays）")
@@ -447,8 +455,20 @@ def import_template_file(source_path: Path, template_dir: Path) -> Path:
             raise ValueError(f"模板格式错误：{key} 必须为对象列表")
     if "overlay_assets" in raw and not isinstance(raw["overlay_assets"], dict):
         raise ValueError("模板格式错误：overlay_assets 必须为对象")
+    payload = _normalize_template_payload(raw, fallback_name=source_path.stem)
+    from birdstamp.overlays.assets import decode_asset
+
+    # 隐藏图层也会在编辑中重新显示。同一素材仅校验一次，渲染可复用解码缓存。
+    images = {item.get("asset_id") for item in payload.get("overlays", ()) if item["type"] == "image"}
+    for key in images:
+        decode_asset(key, payload["overlay_assets"]).close()
+    return payload
+
+
+def import_template_file(source_path: Path, template_dir: Path) -> Path:
+    """导入单个模板 JSON；校验后另存，同名模板自动加序号而不覆盖。"""
+    payload = load_editable_template(source_path)
     base_name = sanitize_template_name(source_path.stem) or "imported_template"
-    payload = _normalize_template_payload(raw, fallback_name=base_name)
     # 跨平台按不区分大小写分配名称，包括目录及大小写不同的扩展名。
     existing = {path.name.casefold() for path in template_dir.iterdir()} if template_dir.exists() else set()
     name = base_name

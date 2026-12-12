@@ -3516,10 +3516,9 @@ class BirdStampEditorWindow(
     def _apply_template_output_defaults(self) -> None:
         """仅在初始化和显式重置时将模板默认值写入当前输出设置。"""
         payload = self.current_template_payload
-        ratio_idx = self._ratio_combo_index_for_value(_parse_ratio_value(payload.get("ratio")))
-        if ratio_idx >= 0:
-            with QSignalBlocker(self.ratio_combo):
-                self.ratio_combo.setCurrentIndex(ratio_idx)
+        with QSignalBlocker(self.ratio_combo):
+            ratio_idx = editor_utils.crop_ratio_index(self.ratio_combo, payload.get("ratio"), add_missing=True)
+            self.ratio_combo.setCurrentIndex(ratio_idx)
         center = _normalize_center_mode(payload.get("center_mode", _DEFAULT_TEMPLATE_CENTER_MODE))
         self._set_center_mode_value(center, emit_changed=False)
         self._custom_center = (payload.get("custom_center_x", 0.5), payload.get("custom_center_y", 0.5))

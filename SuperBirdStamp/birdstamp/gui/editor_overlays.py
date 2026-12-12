@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import QDialog, QFileDialog, QGridLayout, QLabel, QMessageB
 from birdstamp.overlays.model import document
 from .overlay_panel import OverlayPanel
 from .overlay_edit import OverlaySession, EDIT_MODE_OVERLAY
-from .editor_template import save_template_payload
+from .editor_template import save_template_payload, template_save_path
 from .editor_utils import path_key, sanitize_template_name
 from .overlay_editor_dock import OverlayEditorDock
 
@@ -148,15 +148,12 @@ class _BirdStampOverlaysMixin:
             selected = Path(dialog.selectedFiles()[0])
         finally:
             dialog.deleteLater()
-        target = selected.with_suffix(".json") if selected.suffix.lower() == ".json" else Path(f"{selected}.json")
-        payload["name"] = target.stem
         try:
-            # 文件对话框只确认了所选路径的覆盖。补全后缀不能静默替换另一个文件。
-            if target != selected and target.exists() and not (selected.exists() and selected.samefile(target)):
-                raise FileExistsError(f"模板文件已存在，请在保存窗口中选择 {target.name} 以确认覆盖。")
+            target = template_save_path(selected)
+            payload["name"] = target.stem
             save_template_payload(target, payload)
         except Exception as exc:
-            QMessageBox.warning(self, "模板保存失败", f"{target}\n\n{exc}")
+            QMessageBox.warning(self, "模板保存失败", f"{selected}\n\n{exc}")
             return
 
         if target.parent.resolve() == self.template_dir.resolve():

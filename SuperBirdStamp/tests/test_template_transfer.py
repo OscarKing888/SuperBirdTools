@@ -3,7 +3,7 @@ import pytest
 from PIL import Image
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox, QPushButton
 
 from birdstamp import config, workspace
 from birdstamp.export_stage import render_video_frame
@@ -88,6 +88,17 @@ def test_invalid_import_creates_no_template(tmp_path, text):
     source.write_text(text, encoding="utf-8")
     folder = tmp_path / "templates"
     with pytest.raises(ValueError):
+        templates.import_template_file(source, folder)
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize('assets', [{}, {'bad': {'data': 'YWJj'}}])
+def test_import_checks_embedded_images_before_writing(tmp_path, assets):
+    source = tmp_path / '无效图片.json'
+    templates.save_template_payload(source, dict(
+        overlays=[dict(new_item('image'), asset_id='bad')], overlay_assets=assets))
+    folder = tmp_path / 'templates'
+    with pytest.raises(ValueError, match='图像素材'):
         templates.import_template_file(source, folder)
     assert not folder.exists()
 
@@ -247,6 +258,20 @@ def test_export_button_flushes_pending_text_and_appends_json(dialog, tmp_path, m
     assert dialog.template_list.count() == 1
 
 
+def test_export_dotted_name_never_overwrites_an_unconfirmed_path(dialog, tmp_path, monkeypatch):
+    selected = tmp_path / "白鹭.v2"
+    target = tmp_path / "白鹭.v2.json"
+    select_export(monkeypatch, selected)
+    dialog.export_template_btn.click()
+    assert target.is_file() and not selected.exists()
+    original = target.read_bytes()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    dialog.overlay_panel.edit("text", "新版")
+    dialog.export_template_btn.click()
+    assert warnings and target.name in warnings[0] and original == target.read_bytes()
+
+
 def test_import_button_selects_new_template_and_preserves_pending_edit(dialog, tmp_path, monkeypatch):
     source = tmp_path / "当前模板.json"
     templates.save_template_payload(source, dict(name="内部名称", fields=[]))
@@ -292,3 +317,173 @@ def test_failed_export_preserves_existing_destination(dialog, tmp_path, monkeypa
     assert warnings and warnings[0][0] == "导出模板失败"
     assert "目标文件不可写" in warnings[0][1]
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_rename_includes_last_text_and_does_not_recreate_old_file(dialog, monkeypatch):
+    before = dialog.template_paths['当前模板']
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('新模板', True))
+    dialog.overlay_panel.text.setPlainText('改名前刚刚输入的中文')
+    dialog._rename_template()
+    assert dialog.current_template_name == '新模板'
+    assert not before.exists() and not dialog.overlay_panel._text_timer.isActive()
+    saved = templates.load_template_payload(dialog.template_paths['新模板'])
+    assert saved['name'] == '新模板'
+    assert saved['overlays'][0]['text'] == '改名前刚刚输入的中文'
+    dialog.overlay_panel.undo()
+    assert dialog.overlay_panel.selected()['text'] == '自定义文本'
+    assert not before.exists()
+
+
+def test_deleted_template_history_does_not_follow_reused_name(dialog, monkeypatch):
+    templates.save_template_payload(dialog.template_dir / '其他模板.json', dict(fields=[]))
+    dialog._reload_template_list('当前模板')
+    dialog.overlay_panel.edit('text', '即将删除')
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    dialog._delete_template()
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *args, **kwargs: ('当前模板', True))
+    dialog._create_template()
+    assert dialog.current_template_name == '当前模板'
+    assert not dialog.overlay_panel.undo_button.isEnabled()
+
+
+def test_layer_name_return_never_starts_another_dialog(dialog, monkeypatch):
+    requests = []
+
+    def unexpected_input(*args):
+        requests.append(args[1])
+        return '', False
+
+    monkeypatch.setattr(QInputDialog, 'getText', unexpected_input)
+    dialog.show()
+    name = dialog.overlay_panel.widgets['name']
+    name.setFocus()
+    name.setText('水印图层')
+    QTest.keyClick(name, Qt.Key.Key_Return)
+    assert not requests
+    assert dialog.overlay_panel.selected()['name'] == '水印图层'
+    assert not dialog.preview_label.canvas.hasFocus()
+
+
+@pytest.mark.parametrize('operation', ['_create_template', '_copy_template'])
+def test_new_file_failure_preserves_current_editor(dialog, monkeypatch, operation):
+    current = dialog.template_paths['当前模板']
+    before = current.read_bytes()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *args: ('新模板', True))
+
+    def fail_write(*args):
+        raise OSError('不可写')
+
+    monkeypatch.setattr(workspace, 'atomic_write_json', fail_write)
+    getattr(dialog, operation)()
+    assert warnings and '不可写' in warnings[0]
+    assert current.read_bytes() == before and dialog.current_template_name == '当前模板'
+    assert list(dialog.template_dir.iterdir()) == [current]
+
+
+def test_closed_manager_ignores_late_image_import(dialog, overlay_doc):
+    panel = dialog.overlay_panel
+    path = dialog.template_paths['当前模板']
+    before = path.read_bytes()
+    request = f'{panel.context}|{panel._context_generation}'
+    dialog.reject()
+    panel._asset_ready(request, next(iter(overlay_doc['overlay_assets'].items())), None)
+    assert path.read_bytes() == before
+    assert not dialog.overlay_session.active()
+
+
+def test_failed_load_keeps_active_template_and_export(dialog, monkeypatch):
+    path = dialog.template_dir / '损坏.json'
+    path.write_text('{', encoding='utf-8')
+    dialog._reload_template_list('当前模板')
+    errors = []
+    monkeypatch.setattr(QMessageBox, 'critical', lambda *args: errors.append(args[2]))
+    dialog.overlay_panel.text.setPlainText('切换前的输入')
+    dialog.show()
+    _APP.processEvents()
+    item = dialog.template_list.findItems('损坏', Qt.MatchFlag.MatchExactly)[0]
+    QTest.mouseClick(dialog.template_list.viewport(), Qt.MouseButton.LeftButton,
+                     pos=dialog.template_list.visualItemRect(item).center())
+    _APP.processEvents()
+    assert errors and path.name in errors[0]
+    assert dialog.template_list.currentItem().text() == dialog.current_template_name == '当前模板'
+    assert dialog.template_list.selectedItems() == [dialog.template_list.currentItem()]
+    assert dialog.export_template_btn.isEnabled() and dialog.overlay_panel.selected()['text'] == '切换前的输入'
+    assert path.read_text(encoding='utf-8') == '{'
+
+
+def test_broken_first_template_disables_edits_until_valid_selection(dialog, monkeypatch):
+    bad = dialog.template_dir / '损坏.json'
+    templates.save_template_payload(bad, dict(overlays=[dict(new_item('image'), asset_id='lost')]))
+    errors = []
+    monkeypatch.setattr(QMessageBox, 'critical', lambda *args: errors.append(args[2]))
+    other = TemplateManagerDialog(dialog.template_dir, dialog.placeholder, initial_template='损坏')
+    try:
+        assert errors and bad.name in errors[0]
+        assert other.current_payload is None and not other.overlay_panel.isEnabled()
+        assert not other.export_template_btn.isEnabled()
+        other.template_list.setCurrentItem(other.template_list.findItems('当前模板', Qt.MatchFlag.MatchExactly)[0])
+        assert other.overlay_panel.isEnabled() and other.export_template_btn.isEnabled()
+        assert other.current_template_name == '当前模板'
+    finally:
+        other.close()
+        other.deleteLater()
+
+
+def test_write_failure_keeps_draft_until_selection_retries_save(dialog, monkeypatch, tmp_path):
+    first = dialog.template_paths['当前模板']
+    second = dialog.template_dir / '另一份.json'
+    templates.save_template_payload(second, dict(fields=[]))
+    dialog._reload_template_list('当前模板')
+    original = first.read_bytes()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: warnings.append(args[2]))
+    replace = workspace.os.replace
+
+    def fail_replace(source, destination):
+        if destination == first:
+            raise OSError('模板暂时只读')
+        return replace(source, destination)
+
+    monkeypatch.setattr(workspace.os, 'replace', fail_replace)
+    target = dialog.template_list.findItems('另一份', Qt.MatchFlag.MatchExactly)[0]
+    dialog.overlay_panel.text.setPlainText('保存失败也要保留')
+    dialog.template_list.setCurrentItem(target)
+    assert warnings and first.name in warnings[0] and '模板暂时只读' in warnings[0]
+    assert dialog.template_list.currentItem().text() == dialog.current_template_name == first.stem
+    assert first.read_bytes() == original and not list(dialog.template_dir.glob('.*.tmp'))
+    assert '未保存' in dialog.windowTitle()
+    dialog._set_tmpl_max_long_edge_value(512)
+    assert first.read_bytes() == original
+    rescue = tmp_path / '备份.json'
+    select_export(monkeypatch, rescue)
+    dialog.export_template_btn.click()
+    assert templates.load_template_payload(rescue)['overlays'][0]['text'] == '保存失败也要保留'
+    monkeypatch.setattr(workspace.os, 'replace', replace)
+    dialog.template_list.setCurrentItem(target)
+    assert dialog.current_template_name == second.stem and '未保存' not in dialog.windowTitle()
+    saved = templates.load_template_payload(first)
+    assert saved['overlays'][0]['text'] == '保存失败也要保留' and saved['max_long_edge'] == 512
+    assert 'overlays' not in templates.load_template_payload(second)
+
+
+def test_persistent_save_failure_needs_explicit_discard_to_close(dialog, monkeypatch):
+    path = dialog.template_paths['当前模板']
+    before = path.read_bytes()
+    dialog.show()
+    answers = iter([QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Discard])
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: next(answers))
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: None)
+
+    def fail_save(*args):
+        raise OSError('磁盘已满')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workspace, 'atomic_write_json', fail_save)
+        dialog.overlay_panel.edit('text', '无法保存')
+        assert not dialog.close() and dialog.isVisible()
+        assert dialog.overlay_panel.selected()['text'] == '无法保存'
+        dialog.reject()
+        assert not dialog.isVisible()
+    assert path.read_bytes() == before
