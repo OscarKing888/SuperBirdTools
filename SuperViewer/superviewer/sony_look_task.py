@@ -25,12 +25,13 @@ from app_common.photo_edit.local_luts import local_lut_labels
 from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.detail_preset import PRESET_ID
 from .sony_look_strength import result_rows
+from .sony_look_recipe import DEFAULT_LAYERS
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL
 
 EXTERNAL_SUFFIXES = (".png", ".tif", ".tiff", ".dng")
 
 
-def _run(action, folder, args, cancelled):
+def _run(action, folder, args, cancelled, *, partial_ready=None):
     check_cancelled(cancelled)
     prefix = [sys.executable]
     if not getattr(sys, "frozen", False):
@@ -49,6 +50,16 @@ def _run(action, folder, args, cancelled):
                     marker.touch(exist_ok=True)
                 else:
                     process.kill()
+            elif partial_ready and (folder / "partial.npz").is_file():
+                try:
+                    with np.load(folder / "partial.npz", allow_pickle=False) as data:
+                        patch = np.ascontiguousarray(data["image"])
+                        fmt = getattr(QImage, "Format", QImage).Format_RGB888
+                        image = QImage(patch.data, patch.shape[1], patch.shape[0], patch.strides[0], fmt).copy()
+                        partial_ready((image, tuple(map(int, data["bounds"])), tuple(map(int, data["size"]))))
+                except (ValueError, OSError, KeyError, RuntimeError):
+                    pass
+                partial_ready = None
             try:
                 process.wait(timeout=.1)
             except subprocess.TimeoutExpired:
@@ -66,6 +77,13 @@ def import_look_lut(path, cancelled):
         _run("import-lut", folder, ["--cube", path], cancelled)
         key = (folder / "lut-id.txt").read_text(encoding="utf-8")
     return key, local_lut_labels()
+
+
+def read_recommendation(raw, cancelled):
+    with tempfile.TemporaryDirectory(prefix="superviewer-suggest-") as directory:
+        folder = Path(directory)
+        _run("recommend", folder, ["--raw", raw], cancelled)
+        return json.loads((folder / "recommendation.json").read_text(encoding="utf-8"))
 
 
 def _sibling(photo, suffixes):
@@ -105,6 +123,14 @@ def read_choices(photo, raw_hint, folder, cancelled):
         info = dict(looks={}, hint=f"{exc}。可在标准 RAW 显影上应用品牌 LUT，或选择内置降噪。")
     else:
         info = json.loads((folder / "catalogue.json").read_text(encoding="utf-8"))
+    if not info.get("model"):
+        # 机内创意外观表不可读时，标准 RAW 显影仍可按独立的相机型号匹配本机配置。
+        from . import sony_look_profile
+        try:
+            if sony_look_profile.available(sony_look_profile.camera_model(raw)):
+                info["base_profile"] = True
+        except (ImportError, OSError, ValueError, IndexError, KeyError, TypeError):
+            pass
     try:
         info["local_luts"] = local_lut_labels()
     except (OSError, sqlite3.Error) as exc:
@@ -113,8 +139,15 @@ def read_choices(photo, raw_hint, folder, cancelled):
 
 
 def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None,
-                detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None):
+                detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None,
+                layers=DEFAULT_LAYERS, cache_gb=0, viewport=None, partial_ready=None):
     args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
+    if layers != DEFAULT_LAYERS:
+        args.extend(["--layers", layers.to_json()])
+    if cache_gb:
+        args.extend(["--cache-gb", cache_gb])
+    if viewport and partial_ready:
+        args.extend(["--viewport", *viewport, "--preview-strength", brand_strength])
     if stage_cache is not None:
         args.extend(["--stage-cache", stage_cache])
     if strengths is not None:
@@ -134,17 +167,20 @@ def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=Non
             args.extend(["--brand-strength", "0"])
     if mode == "external":
         args.extend(["--external", external])
-    _run("render", folder, args, cancelled)
+    _run("render", folder, args, cancelled, **({"partial_ready": partial_ready} if partial_ready else {}))
     return read_look_preview(folder, cancelled, brand_strength=brand_strength)
 
 
 def read_look_preview(folder, cancelled, *, brand_strength):
-    import cv2
-
     check_cancelled(cancelled)
     record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     bands = result_rows(folder, record, strength=brand_strength, display=True, cancelled=cancelled)
     h, w = record["height"], record["width"]
+    return preview_image(bands, w, h), record["detail"]
+
+
+def preview_image(bands, w, h):
+    import cv2
     # 直接写入 Qt 自有的完整尺寸缓冲区，画布缩放到 100% 时仍来自导出母片。
     image = QImage(w, h, getattr(QImage, "Format", QImage).Format_RGB32)
     if image.isNull():
@@ -154,7 +190,7 @@ def read_look_preview(folder, cancelled, *, brand_strength):
     bgra = np.frombuffer(data, np.uint8).reshape(h, w, 4)
     for rows, band in bands:
         cv2.cvtColor(band, cv2.COLOR_RGB2BGRA, dst=bgra[rows])
-    return image, record["detail"]
+    return image
 
 
 def result_is_current(folder):
@@ -164,7 +200,8 @@ def result_is_current(folder):
         if not isinstance(record, dict) or not isinstance(record.get("inputs"), dict):
             return False
         verify_result_inputs(record)
-        return (folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
+        return ((folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
+                and (not record.get("subject_count") or (folder / "subject.npy").is_file()))
     except (KeyError, OSError, ValueError):
         return False
 
@@ -182,6 +219,12 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
         suffix = "denoised_detail"
     elif label == ADAPTIVE_ID:
         suffix = "denoised_adaptive"
+    if (folder / "result.json").exists():
+        record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        if record.get("base_lut"):
+            suffix += "_base" + str(record["base_lut_strength"])
+        if record.get("subject_count"):
+            suffix += "_subject"
     if brand_lut:
         name = brand_lut
         if brand_lut.startswith("local-"):

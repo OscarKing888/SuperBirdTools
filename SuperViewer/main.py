@@ -622,6 +622,7 @@ class MainWindow(QMainWindow):
         self._photo_edit = PhotoEditController(self,renderer=render_for_viewer)
         self._file_list.file_operation_guard = self._photo_edit_file_guard
         self.camera_raw_panel = ImageInfoTabPanel_CameraRaw(self._photo_edit,self.image_info_tabs)
+        self.camera_raw_panel.sony_looks.batch_requested.connect(self._batch_camera_raw)
         self.color_adjust_panel = ImageInfoTabPanel_ColorAdjust(self._photo_edit,self.image_info_tabs,files=self._file_list)
         self.image_info_tabs.add_info_panel(self.camera_raw_panel)
         self.image_info_tabs.add_info_panel(self.color_adjust_panel)
@@ -694,6 +695,14 @@ class MainWindow(QMainWindow):
         path = self._file_list.get_current_dir()
         if path:
             self._on_directory_selected(path, force_reload=True, preserve_meta_cache=True)
+
+    def _batch_camera_raw(self, recipe, directory, cache_gb):
+        section = self.camera_raw_panel.sony_looks
+        paths = self._file_list.selected_photo_paths()
+        if not paths:
+            section._message("请在照片列表中选择要导出的 ARW")
+            return
+        self._denoise.start_for_paths(paths, recipe=recipe, directory=directory, cache_gb=cache_gb)
 
     def _on_directory_selected(self, path: str, *, force_reload: bool = False,
                                preserve_meta_cache: bool = False):

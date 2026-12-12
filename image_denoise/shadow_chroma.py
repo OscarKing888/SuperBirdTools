@@ -156,5 +156,17 @@ def _rgb8(pixels):
 
 def adaptive_rgb8_rows(shape, read_rows, *, cancelled=None):
     """主图和 8 位 PNG 从同一 RGB16 母片转换，包含局部均值和极值的上下文。"""
+    from .metal_mix import shadow_band, verified_shadow
+
+    fast = shape[0] * shape[1] >= 512 * 1024 and verified_shadow()
+
+    def convert(rows):
+        pixels = read_rows(rows)
+        if fast:
+            output = shadow_band(pixels)
+            if output is not None:
+                return output
+        return _rgb8(pixels)
+
     # 5×5 均值及其半径 4 的极值占 6 像素，再加候选舍入的局部偏差窗口。
-    return _bands(shape, lambda rows: _rgb8(read_rows(rows)), 6 + _BIAS_RADIUS, cancelled)
+    return _bands(shape, convert, 6 + _BIAS_RADIUS, cancelled)

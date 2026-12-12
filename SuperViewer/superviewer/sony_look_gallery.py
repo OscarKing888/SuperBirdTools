@@ -1,0 +1,322 @@
+"""用当前成片在品牌 LUT 之前的像素生成风格条。悬停只在主图覆盖，不改变导出选择。"""
+from __future__ import annotations
+
+from functools import partial
+import json
+from pathlib import Path
+import sqlite3
+
+import numpy as np
+
+try:
+    from PyQt6.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
+    from PyQt6.QtGui import QIcon, QPixmap, QImage
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
+                                  QListWidgetItem, QListView)
+except ImportError:
+    from PyQt5.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
+    from PyQt5.QtGui import QIcon, QPixmap, QImage
+    from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
+                                  QListWidgetItem, QListView)
+
+from app_common.image_processing_types import check_cancelled
+from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, local_lut_labels, update_local_lut
+from image_denoise.adaptive_detail import ADAPTIVE_IDS
+from .sony_look_controls import _row, _combo
+from .sony_look_library import set_favorite
+from .sony_look_strength import brand_rows
+from .sony_look_task import preview_image
+from .sony_look_worker import _apply_layer
+
+_ROLE = getattr(Qt, "ItemDataRole", Qt).UserRole
+
+
+def _base(folder):
+    record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    name = "brand-base.npy" if record.get("brand_base") else "pixels.npy"
+    pixels = np.load(folder / name, mmap_mode="r", allow_pickle=False)
+    mask = folder / "subject.npy"
+    return (pixels, np.load(mask, mmap_mode="r", allow_pickle=False) if mask.is_file() else None,
+            record.get("denoise_detail_preset") in ADAPTIVE_IDS)
+
+
+def thumbnails(folder, keys, layers, strength, stop, *, viewport=None):
+    import cv2
+
+    check_cancelled(stop)
+    base, alpha, _ = _base(folder)
+    if viewport:
+        # 放大时用同一块鸟羽对比风格。蒙版和底图按完全相同的像素边界取样。
+        h, w = base.shape[:2]
+        x, y, right, bottom = (round(min(1., max(0., v)) * n) for v, n in zip(viewport, (w, h, w, h)))
+        if right > x and bottom > y:
+            base = base[y:bottom, x:right]
+            if alpha is not None:
+                alpha = alpha[y:bottom, x:right]
+    h, w = base.shape[:2]
+    scale = min(1, 192 / max(h, w))
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    rgb = cv2.resize(base, size, interpolation=cv2.INTER_AREA)
+    if alpha is not None:
+        alpha = cv2.resize(alpha, size, interpolation=cv2.INTER_AREA)
+    images = {}
+    for key in keys:
+        check_cancelled(stop)
+        try:
+            styled = _apply_layer(rgb, key, strength, False, stop, layers=layers, alpha=alpha)
+            pixels = (styled >> 8).astype(np.uint8)
+            fmt = getattr(QImage, "Format", QImage).Format_RGB888
+            images[key] = QImage(pixels.data, *size, pixels.strides[0], fmt).copy()
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            images[key] = str(exc)
+    return images
+
+
+def _hover_image(folder, key, layers, strength, stop):
+    base, alpha, adaptive = _base(folder)
+    styled = _apply_layer(base, key, strength, adaptive, stop, layers=layers, alpha=alpha)
+    bands = brand_rows(styled, None, 100, display=True, adaptive=adaptive, cancelled=stop)
+    return preview_image(bands, styled.shape[1], styled.shape[0])
+
+
+class _Strip(QListWidget):
+    left = pyqtSignal()
+
+    def update_grid(self):
+        self.setGridSize(QSize(135, 86 + self.fontMetrics().height()))
+        self.setFixedHeight(self.gridSize().height() + self.horizontalScrollBar().sizeHint().height() + 12)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        types = getattr(QEvent, "Type", QEvent)
+        if event.type() in (types.FontChange, types.StyleChange):
+            self.update_grid()
+
+    def leaveEvent(self, event):
+        self.left.emit()
+        super().leaveEvent(event)
+
+
+class LookGallery(QWidget):
+    def __init__(self, section):
+        super().__init__(section.body)
+        self.s = s = section
+        self.hide()
+        self._hover = None
+        self._pending = QTimer(self)
+        self._pending.setSingleShot(True)
+        self._pending.timeout.connect(self._preview)
+        self._viewport_timer = QTimer(self)
+        self._viewport_timer.setSingleShot(True)
+        self._viewport_timer.timeout.connect(self._icons)
+        self._items = {}
+        self._region = None
+        self._key = ""
+        self._delete = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.category = _combo(self, "风格分类")
+        self.category.addItems(["全部风格", "收藏", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
+        self.favorite = QCheckBox("收藏", self)
+        self.favorite.setEnabled(False)
+        layout.addWidget(_row(self, self.category, self.favorite))
+        self.strip = _Strip(self)
+        self.strip.setAccessibleName("当前照片风格缩略图")
+        self.strip.setViewMode(getattr(QListView, "ViewMode", QListView).IconMode)
+        self.strip.setMovement(getattr(QListView, "Movement", QListView).Static)
+        self.strip.setFlow(getattr(QListView, "Flow", QListView).LeftToRight)
+        self.strip.setWrapping(False)
+        self.strip.setMouseTracking(True)
+        self.strip.setIconSize(QSize(116, 80))
+        self.strip.update_grid()
+        self.strip.setHorizontalScrollMode(getattr(QListView, "ScrollMode", QListView).ScrollPerPixel)
+        self.strip.setVerticalScrollBarPolicy(getattr(Qt, "ScrollBarPolicy", Qt).ScrollBarAlwaysOff)
+        layout.addWidget(self.strip)
+        self.name = QLineEdit(self)
+        self.name.setAccessibleName("个人 LUT 名称")
+        self.rename = QPushButton("改名", self)
+        self.remove = QPushButton("删除", self)
+        self.manage = _row(self, self.name, self.rename, self.remove)
+        layout.addWidget(self.manage)
+        self.manage.hide()
+        self.category.currentIndexChanged.connect(self.refresh)
+        self.strip.itemClicked.connect(self.choose)
+        self.strip.itemActivated.connect(self.choose)
+        self.strip.itemEntered.connect(self.hover)
+        self.strip.left.connect(self.cancel_hover)
+        self.strip.viewportEntered.connect(self.cancel_hover)
+        self.favorite.toggled.connect(self.toggle_favorite)
+        self.rename.clicked.connect(lambda: self.update_personal(False))
+        self.remove.clicked.connect(lambda: self.update_personal(True))
+        self.name.textEdited.connect(self.reset_delete)
+        s.extra.gallery_toggle.toggled.connect(self.toggle)
+
+    def reset_delete(self):
+        self._delete = None
+        self.remove.setText("删除")
+
+    def toggle(self, show):
+        self.setVisible(show)
+        self.cancel_hover()
+        if show:
+            if self.s._selection() not in self.s._results:
+                self.s._look_activated()
+            self.refresh()
+        else:
+            self._viewport_timer.stop()
+            self.s._stop_helpers("thumbnails")
+
+    def _selected(self, key):
+        s = self.s
+        self._key = key
+        self.reset_delete()
+        self.favorite.setEnabled(bool(key))
+        with QSignalBlocker(self.favorite):
+            self.favorite.setChecked(key in s.extra.favorites)
+        self.manage.setVisible(key.startswith("local-"))
+        self.name.setText(s.brand_labels.get(key, "").removeprefix(LOCAL_LABEL_PREFIX))
+
+    def refresh(self):
+        self._viewport_timer.stop()
+        self.s._stop_helpers("thumbnails")
+        if self.isHidden():
+            return
+        s = self.s
+        self.cancel_hover()
+        self.strip.clear()
+        label = self.category.currentText()
+        self._items = available = {}
+        for key, name in s.brand_labels.items():
+            if not (label == "全部风格" or (label == "收藏" and key in s.extra.favorites)
+                    or label != "收藏" and label in name):
+                continue
+            item = QListWidgetItem(name.split(" · ", 1)[-1], self.strip)
+            item.setToolTip(name)
+            item.setData(_ROLE, key)
+            available[key] = item
+        current = s.brand.currentData() or ""
+        self._selected(current)
+        if current in available:
+            self.strip.setCurrentItem(available[current])
+        if not available:
+            item = QListWidgetItem("暂无收藏" if label == "收藏" else "此分类暂无风格", self.strip)
+            item.setFlags(getattr(Qt, "ItemFlag", Qt).NoItemFlags)
+            return
+        self._icons(force=True)
+
+    def viewport_changed(self):
+        # 平移期间主图保持流畅，停下后只更新图标，保留分类、滚动位置和改名输入。
+        if self.isVisible() and not self.s._suspended and not self.s._closing:
+            self._viewport_timer.start(180)
+
+    def _icons(self, *, force=False):
+        s, available = self.s, self._items
+        if not available or self.isHidden() or s._suspended or s._closing or not s.photo:
+            return
+        key = s._selection()
+        result = s._results.get(key)
+        if not result:
+            return
+        viewport = s.viewport_provider(str(s.photo)) if s.viewport_provider else None
+        if not force and viewport == self._region:
+            return
+        self._region = viewport
+
+        def loaded(images):
+            if key != s._selection() or self.isHidden() or available is not self._items:
+                return
+            for lut, image in images.items():
+                item = available[lut]
+                if isinstance(image, str):
+                    item.setToolTip(image)
+                    continue
+                # 系统默认会给已选图标套上高亮色，干扰对 LUT 原色的判断。保留文字选中态。
+                pixmap = QPixmap.fromImage(image)
+                icon = QIcon(pixmap)
+                icon.addPixmap(pixmap, getattr(QIcon, "Mode", QIcon).Selected)
+                item.setIcon(icon)
+
+        function = partial(thumbnails, Path(result.workspace.name), tuple(available),
+                           key.layers, int(s.brand_strength.value()), viewport=viewport)
+        s.background("thumbnails", function, loaded, resources=(result.workspace,))
+
+    def choose(self, item):
+        self.cancel_hover()
+        key = item.data(_ROLE)
+        if key:
+            self._selected(key)
+            self.s.brand.setCurrentIndex(self.s.brand.findData(key))
+            self.s._look_activated()
+
+    def toggle_favorite(self, checked):
+        try:
+            set_favorite(self._key, checked)
+        except (OSError, sqlite3.Error) as exc:
+            self.s._message(str(exc))
+            self._selected(self._key)
+            return
+        if checked:
+            self.s.extra.favorites.add(self._key)
+        else:
+            self.s.extra.favorites.discard(self._key)
+        self.refresh()
+
+    def update_personal(self, deleting):
+        s = self.s
+        key = self._key
+        if not key.startswith("local-"):
+            return
+        if deleting and self._delete != key:
+            self._delete = key
+            self.remove.setText("确认删除")
+            s._message("将从个人库移除该 LUT。已保存的配方会保留引用，重新导入同一文件即可恢复。")
+            return
+        try:
+            update_local_lut(key, None if deleting else self.name.text())
+            labels = local_lut_labels()
+            if deleting:
+                for box in (s.brand, s.extra.base):
+                    with QSignalBlocker(box):
+                        if box.currentData() == key:
+                            box.setCurrentIndex(0)
+                        if box.findData(key) >= 0:
+                            box.removeItem(box.findData(key))
+                s.brand_labels.pop(key, None)
+                s.extra.favorites.discard(key)
+                set_favorite(key, False)
+                s._settings_changed()
+            s._add_local_luts(labels)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            s._message(str(exc))
+        self.refresh()
+
+    def cancel_hover(self):
+        self._pending.stop()
+        self.s._stop_helpers("hover")
+        if self._hover is not None:
+            self._hover = None
+            if self.s.photo:
+                self.s.overlay_changed.emit(str(self.s.photo), None)
+            if not self.s._closing and not self.s._suspended:
+                self.s.comparison.changed()
+
+    def hover(self, item):
+        self.cancel_hover()
+        key = item.data(_ROLE)
+        if key and key != self.s.brand.currentData():
+            self._hover = key
+            self._pending.start(320)
+
+    def _preview(self):
+        s = self.s
+        key = s._selection()
+        if not self._hover or not s.comparison.available() or self.isHidden():
+            return
+        result = s._results[key]
+        hover = self._hover
+        fn = partial(_hover_image, Path(result.workspace.name), hover, key.layers, int(s.brand_strength.value()))
+
+        def show(image):
+            if self._hover == hover and key == s._selection() and s.comparison.available():
+                s.overlay_changed.emit(str(s.photo), {"hover": image})
+        s.background("hover", fn, show, resources=(result.workspace,))

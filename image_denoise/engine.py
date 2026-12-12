@@ -15,6 +15,7 @@ import threading
 import numpy as np
 
 from .mps_graph import MPSGraphRunner, library_path
+from .priority import PriorityRegion
 from .types import check_cancelled
 
 _LOG = logging.getLogger(__name__)
@@ -327,8 +328,7 @@ class DenoiseEngine:
         done = 0
         if progress is not None:
             progress(0, total)
-        positions = product(ys, xs)
-        while group := list(islice(positions, batch_size)):
+        def infer_group(group):
             check_cancelled(cancelled)
             tiles = [rgb[y, x] for (y, _), (x, _) in group]
             if len(group) == batch_size and batch_size > 1:
@@ -340,12 +340,43 @@ class DenoiseEngine:
                 check_cancelled(cancelled)
                 if prediction.shape != tile.shape or not np.isfinite(prediction).all():
                     raise RuntimeError("NAFNet 返回了无效的 RGB 像素")
+                yield y, x, wy, wx, prediction
+
+        def accumulate(values, *, report=True):
+            nonlocal done
+            for y, x, wy, wx, prediction in values:
                 weight = wy[:, None] * wx[None, :]
                 accumulated[y, x] += prediction * weight[:, :, None]
                 total_weight[y, x] += weight
-                done += 1
-                if progress is not None:
-                    progress(done, total)
+                if report:
+                    done += 1
+                    if progress is not None:
+                        progress(done, total)
+
+        positions = product(ys, xs)
+        if isinstance(progress, PriorityRegion):
+            batches = list(iter(lambda: list(islice(positions, batch_size)), []))
+            priority = progress.groups(batches)
+            saved = {}
+            for index in priority:
+                # 部分推理后端复用返回缓冲区。复制局部批次，限制在途内存。
+                saved[index] = [(y, x, wy, wx, pred.copy()) for y, x, wy, wx, pred in infer_group(batches[index])]
+                accumulate(saved[index])
+            if saved:
+                check_cancelled(cancelled)
+                progress.publish(accumulated, total_weight)
+                # 局部边界与未完成的块也有重叠。按原光栅顺序重新累加，避免浮点末位差。
+                accumulated.fill(0)
+                total_weight.fill(0)
+            for index, group in enumerate(batches):
+                check_cancelled(cancelled)
+                if index in saved:
+                    accumulate(saved.pop(index), report=False)
+                else:
+                    accumulate(infer_group(group))
+        else:
+            while group := list(islice(positions, batch_size)):
+                accumulate(infer_group(group))
         check_cancelled(cancelled)
         accumulated /= total_weight[:, :, None]
         np.clip(accumulated, 0.0, 1.0, out=accumulated)

@@ -91,7 +91,8 @@ def prepare(repo_root):
     output = root / "build" / "denoise_mpsgraph" / arch
     binary, plan = output / LIBRARY_NAME, output / "nafnet_graph.json"
     digest = hashlib.sha256(arch.encode())
-    for path in (source, root / "image_denoise" / "architecture.py", Path(__file__)):
+    for path in (source, source.with_name("shadow_quantize.h"),
+                 root / "image_denoise" / "architecture.py", Path(__file__)):
         digest.update(path.read_bytes())
     signature = digest.hexdigest()
     stamp = output / "source.sha256"

@@ -33,7 +33,7 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
                     adobe="Adobe AI 降噪缓存", as_shot=as_shot, local_luts=local_lut_labels())
 
     def render(raw, look, mode, external, folder, cancelled, *, stage_cache, strengths=None,
-               detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None):
+               detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None, **kwargs):
         calls.append(("render", raw, look, mode, external, strengths, detail_preset, brand_lut))
         paths = [raw, external] if external is not None else [raw]
         assert stage_cache.is_dir()
@@ -556,13 +556,14 @@ def test_denoise_slider_preview_export_and_viewport_restore(window, tmp_path, mo
     for level in (56, 54, 57):
         section.luma.slider.setValue(level)
     section.luma.slider.setSliderDown(False)
-    assert not section.detail_check.isChecked() and section.luma.spin.value() == 57
+    assert section.detail_check.isChecked() and section.luma.spin.value() == 57
+    assert section._selection().sharpen == 40
     QTest.keyClick(section.chroma.slider, Qt.Key.Key_Right)
     assert section.chroma.spin.value() == 99
     section.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert [c[0] for c in calls[start:]] == ["render", "export"]
-    assert calls[-2][5:7] == ((57, 99), False)
+    assert calls[-2][5:7] == ((57, 99), True)
     assert all(type(v) is int for v in calls[-2][5])
     section.set_target(photo, "B")
     _wait_until(lambda: section.raw is not None)
@@ -630,7 +631,8 @@ def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, 
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == style
     section.chroma.slider.setValue(80)
-    assert not section.detail_check.isChecked() and section._selection().strengths == (60, 80)
+    assert section.detail_check.isChecked() == (style == ui.ADAPTIVE_ID)
+    assert section._selection().strengths == (60, 80)
     assert QApplication.activeModalWidget() is None
 
 

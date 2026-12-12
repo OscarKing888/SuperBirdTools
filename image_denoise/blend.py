@@ -25,21 +25,26 @@ def blend_prediction(source, prediction, luma_strength, chroma_strength, *, canc
             result *= luma
             result += original * (1 - luma)
             continue
-        delta = result - original
-        delta_y = delta @ _LUMA
-        result[:] = original + chroma * delta
-        result += ((luma - chroma) * delta_y)[..., None]
-        # 极饱和彩色像素的独立混合值可能越界。只压缩这些像素的色差，保持目标亮度和色相。
-        # 三通道逐元素比较，避免每个像素都走通用轴归约。
-        red, green, blue = result[..., 0], result[..., 1], result[..., 2]
-        low = np.minimum(np.minimum(red, green), blue)
-        high = np.maximum(np.maximum(red, green), blue)
-        outside = (low < 0) | (high > 1)
-        if outside.any():
-            rgb = result[outside]
-            y = np.clip(rgb @ _LUMA, 0, 1)
-            floor = y / np.maximum(y - low[outside], 1e-12)
-            ceiling = (1 - y) / np.maximum(high[outside] - y, 1e-12)
-            scale = np.minimum(1, np.minimum(floor, ceiling))
-            result[outside] = np.clip(y[:, None] + (rgb - y[:, None]) * scale[:, None], 0, 1)
+        mix_channels(original, result, luma, chroma)
     return prediction
+
+
+def mix_channels(original, result, luma, chroma):
+    """混合显示 RGB，权重可以是标量或每像素一值的二维图。只写入 result。"""
+    delta = result - original
+    delta_y = delta @ _LUMA
+    result[:] = original + (chroma[..., None] if np.ndim(chroma) else chroma) * delta
+    result += ((luma - chroma) * delta_y)[..., None]
+    # 极饱和彩色像素的独立混合值可能越界。只压缩这些像素的色差，保持目标亮度和色相。
+    red, green, blue = result[..., 0], result[..., 1], result[..., 2]
+    low = np.minimum(np.minimum(red, green), blue)
+    high = np.maximum(np.maximum(red, green), blue)
+    outside = (low < 0) | (high > 1)
+    if outside.any():
+        rgb = result[outside]
+        y = np.clip(rgb @ _LUMA, 0, 1)
+        floor = y / np.maximum(y - low[outside], 1e-12)
+        ceiling = (1 - y) / np.maximum(high[outside] - y, 1e-12)
+        scale = np.minimum(1, np.minimum(floor, ceiling))
+        result[outside] = np.clip(y[:, None] + (rgb - y[:, None]) * scale[:, None], 0, 1)
+    return result

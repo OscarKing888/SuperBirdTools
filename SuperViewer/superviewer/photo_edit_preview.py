@@ -37,7 +37,12 @@ class PhotoEditPreviewBridge(QObject):
         self._descriptions = {}
         self._previews = (ab.a_panel.preview,ab.b_panel.preview)
         self._suspended = False
+        from .sony_look_overlay import LookOverlay
+        self.look_overlay = LookOverlay(self)
         for preview in self._previews:
+            preview.canvas.viewport_interacted.connect(self.sony_section.gallery.viewport_changed)
+            preview.canvas.viewport_content_changed.connect(self.sony_section.gallery.viewport_changed)
+            preview.canvas.individual_centered.connect(self.sony_section.gallery.viewport_changed)
             preview.edit_preview_requested.connect(lambda token,path,preview=preview:self._request(preview,token,path))
             preview.source_changed.connect(lambda preview=preview:self._source_changed(preview))
         controller.state_changed.connect(self._state_changed)
@@ -58,6 +63,7 @@ class PhotoEditPreviewBridge(QObject):
     def activate_editing(self,source):
         preview = self.ab.active_panel()
         if source_key(source)==source_key(preview.source_identity_path()):
+            self.look_overlay.clear(preview)
             if self._sony_comparison.pop(preview, None) or self.sony_section.preview_pending():
                 self.sony_section.sync_comparison(False)
             if self._sony_looks.pop(preview, None) is not None:
@@ -71,6 +77,7 @@ class PhotoEditPreviewBridge(QObject):
         preview = self.ab.active_panel()
         if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
             return
+        self.look_overlay.clear(preview)
         self._sony_comparison[preview] = source_key(source)
         self._set_sony_view(preview, before=True)
 
@@ -90,6 +97,7 @@ class PhotoEditPreviewBridge(QObject):
         preview = self.ab.active_panel()
         if self._suspended or source_key(source) != source_key(preview.source_identity_path()):
             return
+        self.look_overlay.clear(preview)
         self.controller.cancel_render(preview)
         self._requests.pop(preview, None)
         self._sony_comparison[preview] = source_key(source)
@@ -121,6 +129,7 @@ class PhotoEditPreviewBridge(QObject):
         self.sony_section.set_suspended(value)
         self.controller.set_suspended(value)
         if value:
+            self.look_overlay.clear()
             self._requests.clear()
             self._descriptions.clear()
 
@@ -130,6 +139,8 @@ class PhotoEditPreviewBridge(QObject):
         previous = self._view_state.get(preview)
         self._view_state[preview] = (path, mode, before)
         if self._sony_comparison.get(preview) != path:
+            if not self.look_overlay.layer.get("partial") or source_key(self.sony_section.photo) != path:
+                self.look_overlay.clear(preview)
             self._sony_comparison.pop(preview, None)
         if (not self._changing_sony_view and preview is self.ab.active_panel() and path == source_key(self.sony_section.photo)
                 and previous and previous[0] == path and previous[1:] != (mode, before)
@@ -142,6 +153,8 @@ class PhotoEditPreviewBridge(QObject):
             del self._sony_looks[preview]
         if (preview.preview_source_mode()!="edited" or preview.edit_before()
                 or not preview.source_identity_path() or is_video(preview.source_identity_path())):
+            if not self.look_overlay.layer.get("partial"):
+                self.look_overlay.clear(preview)
             self.controller.cancel_render(preview)
             self._requests.pop(preview,None)
             self._descriptions.pop(preview,None)
