@@ -113,6 +113,10 @@ BUILTIN_RECIPES = {
     "纯降噪 · 60 / 98": LookRecipe(detail="off"),
     "A1M2 · Adobe Color 近似": LookRecipe(layers=LookLayers(base_lut=PROFILE_KEY)),
     "拍鸟标准": LookRecipe(layers=LookLayers(protect_detail=True)),
+    "A1M2 · 拍鸟轻调色": LookRecipe(
+        brand="bird_n", strength=32,
+        layers=LookLayers(base_lut=PROFILE_KEY, protect_detail=True, refine=True, color=82,
+                          light=30, highlights=True, protect_color=True)),
     "高 ISO 林鸟": LookRecipe(luma=72, chroma=100, sharpen=35,
                              layers=LookLayers(protect_detail=True, background=96, refine=True)),
     "白羽高光保护": LookRecipe(brand="bird_n", strength=30,

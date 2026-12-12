@@ -49,9 +49,15 @@ def test_profile_follows_current_raw_and_camera_look_exclusion(window, tmp_path,
     assert x.base.currentData() == ""
     x.apply(recipe)
     assert x.value() == recipe
+    bird = "A1M2 · 拍鸟轻调色"
+    x.recipe.setCurrentIndex(x.recipe.findData(bird))
+    x.apply_current()
+    assert x.value() == BUILTIN_RECIPES[bird]
+    assert x.value().layers.refine and x.value().layers.protect_color and x.value().strength == 32
     s.mode.setCurrentIndex(s.mode.findData("external"))
     assert not x.base.currentData() and not x.base.model().item(x.base.findData(PROFILE_KEY)).isEnabled()
     s._load_choices(info)
+    assert x.recipe.findData(bird) == -1
     assert x.base.findData(PROFILE_KEY) < 0 and x.recipe.findData(name) < 0
 
 

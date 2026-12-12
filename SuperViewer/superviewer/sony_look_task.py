@@ -224,7 +224,7 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
         if record.get("base_lut"):
             suffix += "_base" + str(record["base_lut_strength"])
         if record.get("subject_count"):
-            suffix += "_bird"
+            suffix += "_subject"
     if brand_lut:
         name = brand_lut
         if brand_lut.startswith("local-"):
