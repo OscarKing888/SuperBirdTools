@@ -21,6 +21,8 @@
 
 `SidecarSyncAction` 在已有 `metadata_work_pool()` 执行：取得同 stem 跨进程锁，重取最新待写版本，严格读取并合并 XML，原子发布，再确认该版本。新编辑不会被旧确认清除；失败保存错误并退避重试，重启恢复。关闭先停止协调/投递，等运行中的应用 worker 真正结束，未执行编辑保留在 SQLite。
 
+[`complete_xmp_packet()`](../app_common/exif_io/xmp_sidecar.py) 仅在可写 XMP 包的结束指令缺最后一个 `>`，且补齐后能严格解析完整的 `x:xmpmeta` 与 RDF 时，在内存中补齐该字符。浏览、配方读取和导出均不改写原侧车。保存时把修改与已有字段合并，成功后一次性发布。正文损坏、只读包尾截断或写入失败时保留原侧车和待同步编辑。XML 解析失败时，同步状态提示包含侧车路径和行列位置。同一版本重复遇到相同错误时继续退避重试，只在首次失败或原因改变时发出失败通知并记录警告。
+
 旧 [`metadata_sqlite.py`](../app_common/exif_io/metadata_sqlite.py) 仍是可丢弃的解析/合并/目录列表缓存，`SUPERBIRD_METADATA_CACHE_DIR` 只覆盖它。其失效按资源或子树处理，读取更新访问时间；XMP 后台指纹包含 SHA-256，避免 Windows 同大小且保留 mtime 的外部修改漏检。旧缓存不迁移为用户编辑。
 
 ## 文件操作与导出
