@@ -96,10 +96,15 @@ class _Strip(QListWidget):
         self.left.emit()
         super().leaveEvent(event)
 
+    def hideEvent(self, event):
+        # 键盘收起分组时缩略条可能收不到 leaveEvent，按鼠标离开处理临时预览。
+        self.left.emit()
+        super().hideEvent(event)
+
 
 class LookGallery(QWidget):
     def __init__(self, section):
-        super().__init__(section.body)
+        super().__init__(section.lut_group.body)
         self.s = s = section
         self.hide()
         self._hover = None

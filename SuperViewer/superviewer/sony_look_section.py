@@ -1,4 +1,4 @@
-"""Camera RAW 页内的索尼创意外观分组。"""
+"""Camera RAW 页内的降噪和外观分组，共用一套配方、预览和显影任务。"""
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -11,11 +11,13 @@ from typing import NamedTuple
 try:
     from PyQt6.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt6.QtGui import QImage
-    from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
+    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                                  QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt5.QtGui import QImage
-    from PyQt5.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
+    from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                                  QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.photo_edit.brand_luts import BRAND_LUTS
@@ -25,6 +27,7 @@ from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields, strength_editor
 from .photo_edit_controller import EditWorker
+from .photo_edit_forms import form_layout
 from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY
 from .sony_look_controls import LookControls
 from .sony_look_compare import LookComparison
@@ -36,6 +39,19 @@ from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL, default_camera_look
 
 MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
          "external": "外部降噪成片", "acr": "Adobe ACR 降噪"}
+
+
+def _tab_stops(layout):
+    # 两组控件分散创建。按表单行遍历到第一个可聚焦控件，复合输入框内部由 Qt 管理。
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        widget = item.widget()
+        if widget is not None and widget.focusPolicy() & getattr(Qt, "FocusPolicy", Qt).TabFocus:
+            yield widget
+        else:
+            child = widget.layout() if widget is not None else item.layout()
+            if child is not None:
+                yield from _tab_stops(child)
 
 
 class LocalPathEdit(QLineEdit):
@@ -101,7 +117,7 @@ class ViewportChoice:
     fmt: str = "png"
 
 
-class SonyLookSection(CollapsibleSection):
+class SonyLookSection(QWidget):
     applied = pyqtSignal(str, str, object, int)
     denoised_ready = pyqtSignal(str, object)
     target_changing = pyqtSignal(str)
@@ -111,7 +127,7 @@ class SonyLookSection(CollapsibleSection):
     _partial_ready = pyqtSignal(int, object, int, object)
 
     def __init__(self, parent=None):
-        super().__init__("索尼创意外观", parent=parent, expanded=True)
+        super().__init__(parent)
         self.photo = self.raw = None
         self.output_recorder = None
         self._viewport = ""
@@ -140,20 +156,22 @@ class SonyLookSection(CollapsibleSection):
         self._timer.setInterval(140)
         self._timer.timeout.connect(self._drive)
 
-        body = QVBoxLayout(self.body)
-        # 外层折叠分组已有左右留白，窄栏为大字体和双控件行留出完整宽度。
-        body.setContentsMargins(0, 4, 0, 6)
-        form = QFormLayout()
-        form.setHorizontalSpacing(4)
-        form.setRowWrapPolicy(getattr(QFormLayout, "RowWrapPolicy", QFormLayout).WrapLongRows)
-        form.setFieldGrowthPolicy(getattr(QFormLayout, "FieldGrowthPolicy", QFormLayout).AllNonFixedFieldsGrow)
-        body.addLayout(form)
+        # 两组只管理各自的显隐。配方和成片操作放在同一滚动区内，折叠任一组仍能使用。
+        body = QVBoxLayout(self)
+        body.setContentsMargins(0, 0, 0, 0)
+        self.recipe_area = QWidget(self)
+        self.denoise_group = CollapsibleSection("降噪与细节", self)
+        self.lut_group = CollapsibleSection("外观与 LUT", self)
+        self.output_area = QWidget(self)
+        for widget in (self.recipe_area, self.denoise_group, self.lut_group, self.output_area):
+            body.addWidget(widget)
 
-        self.mode = QComboBox(self.body)
+        denoise, looks = self.denoise_group.body, self.lut_group.body
+        self.mode = QComboBox(denoise)
         for key, label in MODES.items():
             self.mode.addItem(label, key)
-        self.look = QComboBox(self.body)
-        self.brand = QComboBox(self.body)
+        self.look = QComboBox(looks)
+        self.brand = QComboBox(looks)
         for selector in (self.mode, self.look, self.brand):
             selector.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
             selector.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, selector.sizePolicy().verticalPolicy())
@@ -161,13 +179,13 @@ class SonyLookSection(CollapsibleSection):
         for key, label in BRAND_LUTS.items():
             self.brand.addItem(label, key)
         self.brand.setToolTip("在显影后的 sRGB 图像上应用拍鸟、风景或人像风格。")
-        self.brand_strength = strength_editor(self.body, "LUT 强度", 100)
+        self.brand_strength = strength_editor(looks, "LUT 强度", 100)
         self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
-        self.luma, self.chroma = denoise_strength_fields(self.body, get_runtime_user_options())
-        self.detail_check = QCheckBox("细节增强", self.body)
+        self.luma, self.chroma = denoise_strength_fields(denoise, get_runtime_user_options())
+        self.detail_check = QCheckBox("细节增强", denoise)
         self.detail_check.setAccessibleName("细节增强")
         self.detail_check.setToolTip("从 RAW 开始时使用 60% / 98%。自适应模式可以独立调节，取消勾选可对比同强度纯降噪。")
-        self.detail_style = QComboBox(self.body)
+        self.detail_style = QComboBox(denoise)
         self.detail_style.setAccessibleName("细节增强方式")
         self.detail_style.addItem("自适应 · 保持明暗", ADAPTIVE_ID)
         self.detail_style.addItem("经典 · 锐化 90", PRESET_ID)
@@ -175,83 +193,45 @@ class SonyLookSection(CollapsibleSection):
                                         self.detail_style.sizePolicy().verticalPolicy())
         self.detail_style.setMinimumWidth(0)
         self.detail_style.setToolTip("自适应仅在纹理和轮廓处锐化，额外抑制暗部平坦区噪声。经典沿用旧版明暗、对比度和锐化配方。")
-        self.sharpen = strength_editor(self.body, "自适应锐化", DEFAULT_SHARPEN, percent=False)
+        self.sharpen = strength_editor(denoise, "自适应锐化", DEFAULT_SHARPEN, percent=False)
         self.sharpen.spin.setMinimumWidth(self.brand_strength.spin.minimumWidth())
         self.sharpen.setToolTip("锐化 0 只关闭锐化，仍会抑制暗部平坦区的噪声。取消勾选细节增强预设可查看纯降噪。")
-        self.preview_check = QCheckBox("预览外观", self.body)
+        self.preview_check = QCheckBox("预览外观", self.output_area)
         self.preview_check.setChecked(True)
-        self.preview_check.setToolTip("取消勾选可查看原片。导出使用当前选择的处理参数。")
-        self.import_button = QPushButton("导入 .cube…", self.body)
+        self.preview_check.setToolTip("预览两组设置的合成效果。取消勾选可对照原片，导出仍使用当前设置。")
+        self.import_button = QPushButton("导入 .cube…", looks)
         self.import_button.setAccessibleName("导入本地品牌风格 LUT")
         self.import_button.setToolTip("选择适用于显影后 sRGB 图像的 .cube 文件，保存到个人 LUT 库。")
-        self.raw_field = LocalPathEdit(self.body)
+        self.raw_field = LocalPathEdit(denoise)
         self.raw_field.setPlaceholderText("拖入 ARW 或粘贴路径")
-        self.external_field = LocalPathEdit(self.body)
+        self.external_field = LocalPathEdit(denoise)
         self.external_field.setPlaceholderText("拖入成片或粘贴路径")
-        self.format = QComboBox(self.body)
+        self.format = QComboBox(self.output_area)
         for fmt, label in (("png", "PNG · 16 位"), ("png8", "PNG · 8 位"),
                            ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
             self.format.addItem(label, fmt)
         self.format.setToolTip("PNG 16 位保留母片精度。PNG 8 位与主图的 8 位像素一致，自适应预设会减少暗部取整产生的彩点。")
-        self.directory = LocalPathEdit(self.body)
+        self.directory = LocalPathEdit(self.output_area)
         self.directory.setPlaceholderText("与原始 ARW 同目录")
         self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
-        self.extra = extra = LookControls(self)
-        self._form = form
-        for title, field in (("配对原片", self.raw_field), ("像素来源", self.mode), ("降噪成片", self.external_field),
-                             (self.luma.accessibleName(), self.luma), (self.chroma.accessibleName(), self.chroma),
-                             ("机内外观", self.look), ("品牌风格 LUT", self.brand), ("LUT 强度", self.brand_strength),
-                             ("导出格式", self.format), ("输出目录", self.directory)):
-            field.setAccessibleName(title)
-            field.setMinimumWidth(0)
-            if field is self.mode:
-                form.addRow("处理配方", extra.recipe_row)
-                form.addRow(extra.editor)
-                form.addRow(extra.recommend)
-            form.addRow(title, field)
-            if field is self.chroma:
-                form.addRow(self.detail_check, self.detail_style)
-                form.addRow("自适应锐化", self.sharpen)
-                form.addRow(extra.subject)
-                form.addRow("背景降噪", extra.background)
-                form.addRow(extra.mask_row)
-            if field is self.look:
-                form.addRow("基础色彩配置", extra.base)
-                form.addRow("配置强度", extra.base_strength)
-            if field is self.brand_strength:
-                form.addRow(extra.switches)
-                self.gallery = LookGallery(self)
-                form.addRow(self.gallery)
-                form.addRow(extra.import_base)
-                form.addRow("色彩强度", extra.color)
-                form.addRow("明暗强度", extra.light)
-                form.addRow(extra.protection)
-                form.addRow("磁盘缓存", extra.cache_row)
-                self.comparison = LookComparison(self, form)
-                comparison = QHBoxLayout()
-                comparison.setSpacing(4)
-                comparison.addWidget(self.preview_check)
-                comparison.addWidget(self.import_button)
-                comparison.addStretch()
-                form.addRow(comparison)
-        self._form = form
+        self.extra = LookControls(self)
+        self._layout_controls()
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
         self._adobe.setEnabled(False)
 
-        actions = QHBoxLayout()
-        self.cancel_button = QPushButton("取消", self.body)
-        self.export_button = QPushButton("导出外观", self.body)
-        self.export_button.setToolTip("只导出本组的显影结果。要同时导出 Camera RAW 调整和调色，请使用底部的“导出调整”。")
-        actions.addWidget(self.export_button)
-        actions.addWidget(extra.batch)
-        actions.addWidget(self.cancel_button)
-        body.addLayout(actions)
-        self.status = QLabel(self.body)
+        self.status = QLabel(self)
         self.status.setWordWrap(True)
         self.status.setMinimumWidth(0)
         self.status.setTextFormat(getattr(Qt, "TextFormat", Qt).PlainText)
         self.status.setTextInteractionFlags(getattr(Qt, "TextInteractionFlag", Qt).TextSelectableByMouse)
-        body.addWidget(self.status)
+        progress = QHBoxLayout()
+        progress.addWidget(self.status, 1)
+        self.cancel_button = QPushButton("取消", self)
+        progress.addWidget(self.cancel_button)
+        body.addLayout(progress)
+        stops = list(_tab_stops(body))
+        for current, following in zip(stops, stops[1:]):
+            QWidget.setTabOrder(current, following)
 
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.look.currentIndexChanged.connect(self._settings_changed)
@@ -274,8 +254,65 @@ class SonyLookSection(CollapsibleSection):
         self.hide()
         self._controls()
 
-    def _row_visible(self, field, visible):
-        label = self._form.labelForField(field)
+    def _layout_controls(self):
+        extra = self.extra
+        recipe = form_layout(self.recipe_area)
+        denoise = form_layout(self.denoise_group.body)
+        looks = form_layout(self.lut_group.body)
+        output = form_layout(self.output_area)
+        for form in (recipe, denoise, looks, output):
+            form.setHorizontalSpacing(4)
+
+        def field(form, label, control):
+            control.setAccessibleName(label)
+            control.setMinimumWidth(0)
+            form.addRow(label, control)
+
+        recipe.addRow("处理配方", extra.recipe_row)
+        recipe.addRow(extra.editor)
+
+        field(denoise, "配对原片", self.raw_field)
+        field(denoise, "像素来源", self.mode)
+        field(denoise, "降噪成片", self.external_field)
+        denoise.addRow(extra.recommend)
+        denoise.addRow(self.luma.accessibleName(), self.luma)
+        denoise.addRow(self.chroma.accessibleName(), self.chroma)
+        denoise.addRow(self.detail_check, self.detail_style)
+        denoise.addRow("自适应锐化", self.sharpen)
+        denoise.addRow(extra.subject)
+        denoise.addRow("背景降噪", extra.background)
+        denoise.addRow(extra.mask_row)
+        denoise.addRow("磁盘缓存", extra.cache_row)
+
+        field(looks, "机内外观", self.look)
+        looks.addRow("基础色彩配置", extra.base)
+        looks.addRow("配置强度", extra.base_strength)
+        field(looks, "品牌风格 LUT", self.brand)
+        looks.addRow("LUT 强度", self.brand_strength)
+        looks.addRow(extra.switches)
+        self.gallery = LookGallery(self)
+        looks.addRow(self.gallery)
+        looks.addRow(extra.import_base)
+        looks.addRow("色彩强度", extra.color)
+        looks.addRow("明暗强度", extra.light)
+        looks.addRow(extra.protection)
+
+        output.addRow(extra.preview_row)
+        self.comparison = LookComparison(self, output)
+        field(output, "导出格式", self.format)
+        field(output, "输出目录", self.directory)
+        actions = QHBoxLayout()
+        self.export_button = QPushButton("导出外观", self.output_area)
+        self.export_button.setToolTip("保存降噪与外观两组的显影结果。要同时导出常规调整和调色，请使用底部的“导出调整”。")
+        actions.addWidget(self.export_button)
+        actions.addWidget(extra.batch)
+        output.addRow(actions)
+
+    @staticmethod
+    def _row_visible(field, visible):
+        # 标签跟随控件所在的表单，不能通过分组是否展开推断业务可见性。
+        form = field.parentWidget().layout()
+        label = form.labelForField(field) if isinstance(form, QFormLayout) else None
         if label is not None:
             label.setVisible(visible)
         field.setVisible(visible)
@@ -393,7 +430,8 @@ class SonyLookSection(CollapsibleSection):
                     self.look.removeItem(index)
             if self.raw is not None:
                 if mode == "denoise":
-                    self.look.addItem("仅降噪（无外观）", NO_LOOK)
+                    # 关闭机内外观时仍可叠加基础校色和品牌 LUT。
+                    self.look.addItem("无机内外观", NO_LOOK)
                 elif (not self.look.count() and mode in ("raw", "external")
                       or mode == "raw" and self.extra.base.findData(PROFILE_KEY) >= 0):
                     self.look.addItem(RAW_BASE_LABEL, NO_LOOK)
@@ -411,22 +449,25 @@ class SonyLookSection(CollapsibleSection):
     def _controls(self):
         paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
         show_options = not paired or self.raw is not None
+        self.recipe_area.setVisible(show_options)
+        self.lut_group.setVisible(show_options)
+        self.output_area.setVisible(show_options)
         self._row_visible(self.raw_field, paired)
-        for field in (self.mode, self.look, self.brand, self.brand_strength, self.preview_check, self.format, self.directory):
-            self._row_visible(field, show_options)
-        self._row_visible(self.external_field, self.mode.currentData() == "external" and not paired)
+        self._row_visible(self.mode, show_options)
+        self._row_visible(self.external_field, show_options and self.mode.currentData() == "external" and not paired)
         for field in (self.luma, self.chroma):
             self._row_visible(field, show_options and self.mode.currentData() == "denoise")
         self.detail_check.setVisible(show_options)
         self.detail_style.setVisible(show_options and self.detail_check.isChecked())
         self._row_visible(self.sharpen, show_options and self.detail_check.isChecked()
                           and self.detail_style.currentData() == ADAPTIVE_ID)
-        self.import_button.setVisible(show_options)
-        only = (self.mode.currentData() == "denoise" and self.look.currentData() == NO_LOOK
-                and not self.brand.currentData() and not self.extra.base.currentData())
-        self.preview_check.setText("预览降噪" if only else "预览外观")
-        self.export_button.setText("导出降噪成片" if only else "导出外观")
-        self.export_button.setVisible(show_options)
+        if self.mode.currentData() == "denoise":
+            styled = self.look.currentData() != NO_LOOK or self.brand.currentData() or self.extra.base.currentData()
+            self.preview_check.setText("预览降噪与外观" if styled else "预览降噪")
+            self.export_button.setText("导出降噪与外观" if styled else "导出降噪成片")
+        else:
+            self.preview_check.setText("预览外观")
+            self.export_button.setText("导出外观")
         available = not (self._closing or self._suspended)
         exporting = self._want_export or self._action == "export"
         self.extra.visibility(show_options, available and not exporting and bool(self.raw),

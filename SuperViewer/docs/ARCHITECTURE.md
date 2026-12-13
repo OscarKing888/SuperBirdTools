@@ -673,7 +673,9 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ## 索尼 RAW 创意外观
 
-Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 在选择外观、像素来源或内置降噪强度后自动更新活动主图。组内复选框与工具栏的“调整前”共用原图，导出当前参数的全尺寸母片。内置降噪的两项百分比初值来自批量降噪设置，随后随各视口的当前照片保留。「仅降噪（无外观）」使用与批量入口一致的 sRGB 显影；选用机内外观时在现有 Sony 线性阶段的编码域内混合。两者共用[亮度和色差混合](../../image_denoise/blend.py)，独立的中间缓存保留全强度模型输出。
+Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 用两个同级的 `CollapsibleSection` 分开「降噪与细节」和「外观与 LUT」。上方选择处理配方，下方共用预览、对比和导出。折叠保留选择与任务，收起风格列表时撤下悬停对照。
+
+选择外观、像素来源或内置降噪强度后自动更新活动主图。预览复选框与工具栏的“调整前”共用原图。内置降噪的两项百分比初值来自批量降噪设置，随后随各视口的当前照片保留。「无机内外观」使用与批量入口一致的 sRGB 显影。选用机内外观时在现有 Sony 线性阶段的编码域内混合。两者共用[亮度和色差混合](../../image_denoise/blend.py)，独立的中间缓存保留全强度模型输出。
 
 Camera RAW 的「品牌风格 LUT」与调色页的「颜色查找 LUT → 内置外观」共用 33³ 色表。拍鸟与风景沿用 A1 Looks 的六套尼康、佳能、富士模拟配方。[色表与许可](../../app_common/photo_edit/a1_looks) · [原始工具包会话](https://chatgpt.com/share/6b1bf427-f2cc-83ea-9291-d38054441db0)
 
@@ -693,7 +695,7 @@ Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后
 
 ### 拍鸟、校色与批量导出
 
-- [LookControls](../superviewer/sony_look_controls.py) 在原分组内编辑 [LookRecipe 和 LookLayers](../superviewer/sony_look_recipe.py)。[个人配方库](../superviewer/sony_look_library.py)将配方、收藏、缓存容量保存在本机 `LUTs/looks.sqlite3`，配方不携带路径或蒙版。[批量任务](../superviewer/sony_look_batch.py)从组内或右键启动，逐张调用相同显影和导出进程。每张重新解析外部输入和配置，按当前照片的 XMP 发布。取消保留已完成的图像与 XMP。带风格的成片不登记为普通降噪预览。
+- [LookControls](../superviewer/sony_look_controls.py) 让两组控件共用 [LookRecipe 和 LookLayers](../superviewer/sony_look_recipe.py)。[个人配方库](../superviewer/sony_look_library.py)将配方、收藏、缓存容量保存在本机 `LUTs/looks.sqlite3`，配方不携带路径或蒙版。[批量任务](../superviewer/sony_look_batch.py)从两组下方或右键菜单启动，逐张调用相同显影和导出进程。每张重新解析外部输入和配置，按当前照片的 XMP 发布。取消保留已完成的图像与 XMP。带风格的成片不登记为普通降噪预览。
 - [推荐](../../image_denoise/recommendation.py)读取 ISO 和原分辨率局部统计。仅在用户点击时应用。[鸟体分割](../../image_denoise/subject.py)读取已安装的 YOLO 分割模型，可用 SAM 精修。检测到可靠眼喙时追加局部亮度细节保护。无模型或未检出时使用原全局配方。这里复用检测和关键点函数，不执行清晰度评分或写回。
 - [基础色彩与品牌风格](../superviewer/sony_look_layers.py)按顺序在 RGB16 处理。基础可选本地 sRGB 色表或 [A1M2 本机 Adobe Color 近似](../superviewer/sony_look_profile.py)。后者仅用于标准显影或仅降噪，校验本机 DCP 及 XMP 大表后，根据原照增益估计双光源权重，在内存中生成 33³ 色表。影调来自中性灰测量，无法恢复 sRGB 已截断的颜色。应用包不包含 Adobe 配置。[风格浏览器](../superviewer/sony_look_gallery.py)从品牌前的底图生成缩略图，悬停预览不提交选择。
 - [局部预览](../superviewer/sony_look_region.py)按原片可见范围、鸟或对焦点生成 [优先区域](../../image_denoise/priority.py)，按原网格处理重叠及滤波边界。仅对大图标准 RAW 内置降噪的纯降噪和自适应分支开放。[临时叠层](../superviewer/sony_look_overlay.py)只在画布上绘制进度、蒙版、悬停及[对比基准](../superviewer/sony_look_compare.py)。反斜杠按住查看，失焦撤销。比较不修改源像素、缩放或导出。
@@ -706,11 +708,11 @@ Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后
 外观目录按原片携带的表构建，拍摄标记单独匹配。启用 Picture Profile 时可能记录为 Off，此时默认选择第一份可用表（优先 ST），并提示拍摄状态。缺少全部可用表时，RAW 来源使用 LibRaw 的标准 sRGB 显影承载品牌 LUT；外部成片沿用配对校验和颜色映射。命令行可通过 `--look none --mode raw` 使用同一底图。
 RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。优先读取同目录同名的 10 位机内 HIF，核对显示画幅、可用的机身／拍摄时间和色彩标记。已核实同一曝光时保留 HIF 自身的尺寸，包括机内 M/S 尺寸。HIF 已按容器方向解码，sRGB 的 0–1023 码值按满量程精确展开至 0–65535；其他支持的 SDR 色域按 ICC 或 NCLX 转入 sRGB。没有同名 HIF 时，核对并使用 ARW 内嵌的全尺寸 8 位机内 JPEG。两种底图独立于创意外观表，均在两层 LUT 之前生成。基础校色和品牌风格均关闭或强度为 0% 时保留这份 16 位底图。复用预览和发布导出时都会核对 HIF 的出现、更换或移除。有同名 HIF 但画幅、拍摄信息或格式不兼容时报告原因。XMP 以 `sony_look_base=as-shot-hif` 和 `sony_look_base_file` 记录 HIF，JPEG 沿用 `as-shot-embedded-jpeg`。
 当前输入最近两份全分辨率成片可立即复用（显示缓冲区合计超过 480 MiB 时保留一份）。缓存按 RAW、外观、来源、内置降噪双强度和配对路径区分，复用前核对输入文件版本。长时间降噪时继续选择外观或调整强度只显示最终选择。
-PNG、TIFF、DNG 入口自动配对同名 ARW，外部成片路径和输出目录都可在分组内编辑。选好外观即可直接导出，
+PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中编辑输入路径，在两组下方指定输出目录。选好外观即可直接导出，
 复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。
 [PhotoEditPreviewBridge](../superviewer/photo_edit_preview.py) 让 A/B 两侧独立保留所应用的外观和调整前对照。
 切图和长按导航丢弃过期响应。折叠保留任务，关闭窗口时协作取消正在发布的导出。
-「导出外观」只处理本组。无品牌和基础色表的纯降噪成片由后台调用
+两组共用的导出按钮保存显影结果，页底「导出调整…」还包括常规调整与调色。无品牌和基础色表的纯降噪成片由后台调用
 `DenoiseController.record_denoised_output` 登记，后续与普通降噪成片共同参与来源校验。
 
 - [RAW 直接显影](../superviewer/sony_look_worker.py)使用原片的索尼外观表、光源混合权重与拍摄参数，关闭解码器自带的 RawNR 和 Marble 色噪处理，保留清晰度。切换外观时采用目标外观的默认褪色和清晰度。内置降噪在外观之前对线性 RGB

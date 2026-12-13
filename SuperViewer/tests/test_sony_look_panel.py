@@ -162,7 +162,12 @@ def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_pa
         field = selector.style().subControlRect(
             QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, selector)
         assert field.width() >= selector.fontMetrics().horizontalAdvance(selector.currentText())
-        assert selector.geometry().right() < section.body.width()
+        assert selector.geometry().right() < section.denoise_group.body.width()
+    section.extra.more.click()
+    section.denoise_group.set_expanded(False)
+    QApplication.processEvents()
+    assert section.extra.switches.rect().contains(section.import_button.geometry())
+    assert section.output_area.rect().contains(section.export_button.geometry())
 
 
 def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path, monkeypatch):
@@ -407,14 +412,17 @@ def test_switch_photo_during_blend_releases_mapped_files_before_cleanup(window, 
 def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeypatch):
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
-    assert section.isVisible() and section.is_expanded() and section.window() is window
+    assert section.isVisible() and section.window() is window
     assert section.raw_field.text() == str(photo.with_suffix(".ARW"))
     assert section.mode.currentData() == "external"
-    section.header_button.setFocus()
-    for _ in range(2):
-        QTest.keyClick(section.header_button, Qt.Key.Key_Space)
-        assert not section.is_expanded()
-        QTest.keyClick(section.header_button, Qt.Key.Key_Space)
+    for group in (section.denoise_group, section.lut_group):
+        assert group.is_expanded()
+        group.header_button.setFocus()
+        for _ in range(2):
+            QTest.keyClick(group.header_button, Qt.Key.Key_Space)
+            assert not group.is_expanded()
+            QTest.keyClick(group.header_button, Qt.Key.Key_Space)
+            assert group.is_expanded()
     assert section.look.currentData() == "FL" and calls == ["catalogue"]
     _wait_until(lambda: preview.preview_source_mode() == "edited" and preview._full_preview_loaded)
     assert "索尼外观 FL" in preview._preview_note
@@ -484,6 +492,8 @@ def test_cancelled_direct_export_does_not_publish(window, tmp_path, monkeypatch)
     monkeypatch.setattr(ui, "render_look", slow)
     section.export_button.click()
     _wait_until(started.is_set)
+    section.denoise_group.set_expanded(False)
+    section.lut_group.set_expanded(False)
     assert section.cancel_button.isVisible()
     section.cancel_button.click()
     release.set()
@@ -643,8 +653,8 @@ def test_adaptive_strength_switches_pixels_restores_and_exports_current_master(w
     QTest.keyClick(section.sharpen.slider, Qt.Key.Key_Right)
     assert section._selection().sharpen == 41
     selection = section._selection()
-    section.set_expanded(False)
-    section.set_expanded(True)
+    section.denoise_group.set_expanded(False)
+    section.denoise_group.set_expanded(True)
     assert section._selection() == selection
     for value in (0, 52, 0):
         section.sharpen.spin.setValue(value)
@@ -739,7 +749,7 @@ def test_no_look_remains_selectable_without_sony_tables(tmp_path, monkeypatch):
         assert section._selection().brand_lut == "fuji-astia-100f" and section.export_button.isEnabled()
         section.mode.setCurrentIndex(section.mode.findData("denoise"))
         assert section._selection().look == ui.NO_LOOK and section.look.count() == 1
-        assert section.look.currentText() == "仅降噪（无外观）"
+        assert section.look.currentText() == "无机内外观"
         section.mode.setCurrentIndex(section.mode.findData("raw"))
         assert section._selection().look == ui.NO_LOOK and section.look.currentText() == ui.RAW_BASE_LABEL
     finally:

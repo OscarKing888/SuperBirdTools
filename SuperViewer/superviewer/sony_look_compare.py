@@ -65,18 +65,18 @@ def _read_reference(key, folder, stage, kind, stop):
 class LookComparison:
     def __init__(self, section, form):
         self.section = s = section
-        self.choice = _combo(s.body, "对比基准", 12)
+        self.choice = _combo(s.output_area, "对比基准", 12)
         self.choice.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum,
                                   self.choice.sizePolicy().verticalPolicy())
         for key, name in (("source", "原片 · 标准 RAW"), ("pure", "纯降噪"), ("unstyled", "未叠加 LUT"),
                           ("base", "品牌 LUT 前"), ("snapshot", "已固定的成片")):
             self.choice.addItem(name, key)
-        self.pin = QPushButton("固定当前", s.body)
+        self.pin = QPushButton("固定当前", s.output_area)
         self.pin.setToolTip("记下当前成片，改参数后仍可用它作对比。切换照片后释放。")
-        self.split = QCheckBox("左右分割", s.body)
+        self.split = QCheckBox("左右分割", s.output_area)
         self.split.setChecked(True)
         self.split.setToolTip("左侧是对比基准，右侧是当前成片。拖动中线移动分割位置。按住反斜杠键查看整张基准图。")
-        self.row = _row(s.body, self.split, self.pin, wrap=True)
+        self.row = _row(s.output_area, self.split, self.pin, wrap=True)
         form.addRow("对比基准", self.choice)
         form.addRow(self.row)
         self.set_visible(False)

@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app_common.photo_edit.brand_luts import brand_lut_path
 from app_common.photo_edit.local_luts import import_local_lut, local_lut_labels
+from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.types import DenoiseCancelled
 
 from SuperViewer.superviewer import sony_look_batch as batch, sony_look_library as library
@@ -21,6 +22,60 @@ from SuperViewer.tests.test_sony_look_panel import _open
 
 def ready(s):
     return not s._job and not s._want_preview and s._selection() in s._results
+
+
+def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_path, monkeypatch):
+    s, _, calls = _open(window, tmp_path, monkeypatch, choose=None)
+    x = s.extra
+    assert not x.cache_row.isVisible()
+    s.detail_check.click()
+    s.brand.setCurrentIndex(s.brand.findData("bird_n"))
+    s.brand_strength.spin.setValue(35)
+    _wait_until(lambda: ready(s) and "35%" in window.preview_panel._preview_note)
+    before = list(calls)
+    recipe = x.value()
+    assert x.cache_row.isVisible() and not x.more.isChecked()
+    x.more.click()
+    assert x.cache_row.isVisible() and x.color.isVisible()
+    assert s.denoise_group.title() == "降噪与细节"
+    assert s.lut_group.title() == "外观与 LUT"
+    denoise = (s.mode, x.recommend, s.luma, s.chroma, s.detail_check, s.sharpen, x.subject, x.capacity)
+    looks = (s.look, x.base, s.brand, s.brand_strength, x.more, x.gallery_toggle, x.color, s.import_button)
+    shared = (x.recipe, x.save, s.preview_check, x.compare, s.format, s.directory, s.export_button, x.batch, s.status)
+    for first, second in ((False, True), (True, False), (False, False)):
+        s.denoise_group.set_expanded(first)
+        s.lut_group.set_expanded(second)
+        QApplication.processEvents()
+        assert all(w.isVisible() == first for w in denoise)
+        assert all(w.isVisible() == second for w in looks)
+        assert all(w.isVisible() for w in shared)
+        assert x.value() == recipe and ready(s) and not s._timer.isActive()
+    assert calls == before
+    s.denoise_group.header_button.setFocus()
+    QTest.keyClick(s.denoise_group.header_button, Qt.Key.Key_Tab)
+    assert s.lut_group.header_button.hasFocus()
+    QTest.keyClick(s.lut_group.header_button, Qt.Key.Key_Tab)
+    assert s.preview_check.hasFocus()
+    assert s.preview_check.text() == "预览降噪与外观" and s.export_button.text() == "导出降噪与外观"
+    s.export_button.click()
+    _wait_until(lambda: s.status.text().startswith("已导出"))
+    assert calls == before + [("export", ADAPTIVE_ID, "denoise", "png", "", "bird_n", 35)]
+
+
+def test_missing_pair_keeps_raw_input_and_message_available(window, tmp_path, monkeypatch):
+    s, photo, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    s.lut_group.set_expanded(False)
+    raw = s.raw
+    hint = "请选择配对原片"
+    s._load_choices(dict(raw=None, external=photo, looks={}, hint=hint))
+    s._controls()
+    assert s.raw_field.isVisible() and s.raw_field.isEnabled() and not s.mode.isVisible()
+    assert s.status.isVisible() and s.status.text() == hint
+    assert not any(w.isVisible() for w in (s.extra.recipe, s.lut_group, s.export_button))
+    s._load_choices(dict(raw=raw, external=photo, looks={"Standard": "ST"}))
+    s._controls()
+    assert s.mode.isVisible() and s.extra.recipe.isVisible() and s.export_button.isEnabled()
+    assert s.lut_group.isVisible() and not s.lut_group.is_expanded()
 
 
 def test_profile_follows_current_raw_and_camera_look_exclusion(window, tmp_path, monkeypatch):
@@ -72,14 +127,17 @@ def test_preset_save_restoration_custom_chroma_and_selection_batch(window, tmp_p
     tools.apply(recipe)
     assert tools.value() == recipe
     assert s.luma.slider.value() == 58 and tools.base_strength.slider.value() == 77
-    s.set_expanded(False)
-    s.set_expanded(True)
+    s.denoise_group.set_expanded(False)
+    s.lut_group.set_expanded(False)
     assert tools.value() == recipe
+    assert tools.save.isVisible()
     tools.save.click()
+    assert tools.name.isVisible()
     tools.name.setText("林鸟 · 测试")
     tools.confirm.click()
     assert library.preferences()[0] == {"林鸟 · 测试": recipe}
     assert tools.recipe.currentText() == "林鸟 · 测试"
+    s.denoise_group.set_expanded(True)
     s.luma.slider.setValue(62)
     assert tools.recipe.currentText() == "自定义" and s.detail_check.isChecked()
     assert tools.value() == replace(recipe, luma=62)
@@ -91,6 +149,8 @@ def test_preset_save_restoration_custom_chroma_and_selection_batch(window, tmp_p
     monkeypatch.setattr(window._file_list, "selected_photo_paths", lambda: paths)
     monkeypatch.setattr(window._denoise, "start_for_paths", lambda inputs, **kw: sent.append((inputs, kw)))
     s.directory.setText(str(tmp_path))
+    s.denoise_group.set_expanded(False)
+    assert tools.batch.isVisible()
     tools.batch.click()
     assert sent == [(paths, {"recipe": recipe, "directory": str(tmp_path), "cache_gb": 0})]
     s.set_target(photo, "B")
@@ -164,8 +224,10 @@ def test_gallery_hover_does_not_select_and_personal_lut_confirm_delete(window, t
     canvas = window.preview_panel.canvas
     _wait_until(lambda: canvas.look_overlay and "hover" in canvas.look_overlay.layer)
     assert s._selection() == current
-    g.cancel_hover()
+    s.lut_group.set_expanded(False)
     assert canvas.look_overlay is None
+    s.lut_group.set_expanded(True)
+    assert g.isVisible() and s._selection() == current
     g.choose(g.strip.item(0))
     _wait_until(lambda: ready(s))
     assert s.brand.currentData() == key and g.manage.isVisible()

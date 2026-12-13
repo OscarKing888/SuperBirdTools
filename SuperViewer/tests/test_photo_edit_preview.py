@@ -273,6 +273,7 @@ def test_held_navigation_blocks_edit_render_until_final_committed_selection(wind
     assert not calls and not preview._full_preview_timer.isActive()
     assert preview.get_preview_image_size()==(128,96)
     window._on_file_selected_from_list(str(photos[2]))
-    _wait_until(lambda:preview._full_preview_loaded)
-    assert calls and all(source==str(photos[2]) for source in calls)
+    # “调整前”的原图加载与 Camera RAW 页的直方图渲染分别完成，二者没有固定先后。
+    _wait_until(lambda:preview._full_preview_loaded and bool(calls))
+    assert all(source==str(photos[2]) for source in calls)
     assert window._photo_edit.session().state.source==str(photos[2])

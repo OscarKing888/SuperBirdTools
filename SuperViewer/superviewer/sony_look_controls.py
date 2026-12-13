@@ -55,7 +55,7 @@ class LookControls:
         self.section = section
         self.personal = {}
         self.favorites = set()
-        p = section.body
+        p = section.recipe_area
         self.recipe = _combo(p, "处理配方", 10)
         self.save = QPushButton("存为…", p)
         self.recipe_row = _row(p, self.recipe, self.save)
@@ -67,6 +67,8 @@ class LookControls:
         self.editor = _row(p, self.name, self.confirm, self.delete)
         self.editor.hide()
         self._confirming = None
+
+        p = section.denoise_group.body
         self.recommend = QPushButton("按照片推荐", p)
         self.recommend.setToolTip("在后台测量 ISO、暗部噪声和局部纹理，点击后应用推荐参数。")
         self.subject = QCheckBox("智能主体保护", p)
@@ -78,6 +80,18 @@ class LookControls:
         self.mask = QCheckBox("查看蒙版", p)
         self.mask.setToolTip("仅在当前主图上以红色显示受保护区域，不写入导出成片。")
         self.mask_row = _row(p, self.refine, self.mask, wrap=True)
+        self.capacity = _combo(p, "降噪磁盘缓存")
+        self.capacity.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum,
+                                    self.capacity.sizePolicy().verticalPolicy())
+        self.capacity.addItem("仅当前照片", 0)
+        for size in (2, 5, 10, 20, 50, 100):
+            self.capacity.addItem(f"上限 {size} GB", size)
+        self.capacity.setToolTip("可选保存本机模型预测，切图后可复用。与源图分开保存，超出上限时清理最久未用的缓存。")
+        self.clear = QPushButton("清除", p)
+        self.clear.setToolTip("只清除 SuperViewer 的跨照片降噪缓存，不改原片、成片或 XMP。")
+        self.cache_row = _row(p, self.capacity, self.clear)
+
+        p = section.lut_group.body
         self.base = _combo(p, "基础色彩配置", 15)
         self.base.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum,
                                 self.base.sizePolicy().verticalPolicy())
@@ -89,26 +103,20 @@ class LookControls:
         self.import_base.clicked.connect(lambda: section._choose_lut(base=True))
         self.more = QCheckBox("高级选项", p)
         self.gallery_toggle = QCheckBox("浏览风格", p)
+        self.switches = _row(p, self.more, self.gallery_toggle, section.import_button, wrap=True)
         self.color = strength_editor(p, "色彩强度", 100)
         self.light = strength_editor(p, "明暗强度", 100)
         self.highlights = QCheckBox("保护高光", p)
         self.keep = QCheckBox("保护主体原色", p)
         self.keep.setToolTip("在鸟体内保留基础校色的色差。明暗仍受明暗强度控制。")
         self.protection = _row(p, self.highlights, self.keep, wrap=True)
-        self.capacity = _combo(p, "降噪磁盘缓存")
-        self.capacity.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum,
-                                    self.capacity.sizePolicy().verticalPolicy())
-        self.capacity.addItem("仅当前照片", 0)
-        for size in (2, 5, 10, 20, 50, 100):
-            self.capacity.addItem(f"上限 {size} GB", size)
-        self.capacity.setToolTip("可选保存本机模型预测，切图后可复用。与源图分开保存，超出上限时清理最久未用的缓存。")
-        self.clear = QPushButton("清除", p)
-        self.clear.setToolTip("只清除 SuperViewer 的跨照片降噪缓存，不改原片、成片或 XMP。")
-        self.cache_row = _row(p, self.capacity, self.clear)
+
+        p = section.output_area
         self.batch = QPushButton("批量应用", p)
         self.batch.setToolTip("用当前参数和格式导出列表中选中的 ARW。留空时使用各自原片目录。")
         self.compare = QCheckBox("对比", p)
-        self.switches = _row(p, self.more, self.gallery_toggle, self.compare, wrap=True)
+        self.preview_row = _row(p, section.preview_check, self.compare, wrap=True)
+
         self._reload_recipes()
         self.recipe.activated.connect(self.apply_current)
         self.save.clicked.connect(self.show_editor)
@@ -326,8 +334,6 @@ class LookControls:
             self.base.model().item(profile).setEnabled(s.mode.currentData() in ("denoise", "raw"))
         masks = (adaptive and self.subject.isChecked()) or (brand and self.keep.isChecked())
         more = self.more.isChecked()
-        for field in (self.recipe_row, self.base, self.switches, self.batch):
-            s._row_visible(field, show)
         if not show:
             self.editor.hide()
         self.recommend.setVisible(show)
@@ -339,9 +345,10 @@ class LookControls:
         self.import_base.setEnabled(enabled and not s._import_job)
         for field in (self.protection, self.color, self.light):
             s._row_visible(field, show and more and brand)
-        s._row_visible(self.cache_row, show and more)
+        s._row_visible(self.cache_row, show and s.mode.currentData() == "denoise")
         for control in (self.recipe_row, self.editor, self.recommend, self.base, self.base_strength, self.switches,
-                        self.protection, self.background, self.color, self.light, self.subject, self.mask_row, self.cache_row):
+                        self.protection, self.background, self.color, self.light, self.subject, self.mask_row,
+                        self.cache_row, self.compare):
             control.setEnabled(enabled)
         self.batch.setEnabled(enabled and s._selection() is not None and not s._import_job)
         s.gallery.setEnabled(enabled and not s._import_job)

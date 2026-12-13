@@ -488,7 +488,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         raise ValueError("自适应锐化需要启用细节增强预设，数值范围为 0–100")
     if detail_preset:
         if mode != "denoise" or look != NO_LOOK:
-            raise ValueError("细节增强预设需要仅降噪（无外观）")
+            raise ValueError("细节增强预设需要使用内置降噪，并选择“无机内外观”")
         if luma_strength is None:
             luma_strength = DETAIL_STRENGTHS[0]
         if chroma_strength is None:
