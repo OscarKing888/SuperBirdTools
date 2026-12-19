@@ -2,6 +2,8 @@
 
 对应 [核心加速计划](../docs/plans/core-acceleration-plan.md) 的 M0-1。脚本直接调用现有生产函数，不修改生产代码。
 
+另见 [CFexpress 存储卡实测](CARD_BENCHMARK.md)，这是独立的外置卷读写与回读校验工具。
+
 ## 文件
 
 | 文件 | 作用 |
