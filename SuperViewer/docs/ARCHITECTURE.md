@@ -693,6 +693,10 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 自适应预设 v2 在模型确认平坦且无明显色边的暗部扩大色差采样范围。[暗部色差处理](../../image_denoise/shadow_chroma.py) 的 `suppress_lut_chroma()` 只处理各层 LUT 新增的暗部色斑，生成完整强度端点时计算一次。滑块继续在两份 RGB16 端点间混合，每层的零强度直接使用该层之前的底图。`adaptive_rgb8_rows()` 在混合后按带联合舍入，保护颜色均值、均匀色块和细边。主图及 PNG 8 位导出复用 `result_rows(display=True)`。PNG 默认 16 位，和 TIFF 一样保留母片精度。旧版预设的已有结果保留原来的量化和 XMP 版本号。
 
+### 富士 3D LUT 采集
+
+「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)，与 `python -m fuji_lut` 共用 [workflow.run](../../fuji_lut/workflow.py)。[生成器](../../fuji_lut/raf.py) 在模板副本上建立 X-M5 色卡。[USB 会话](../../fuji_lut/camera.py) 和手动显影共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，成功后可调用 `import_local_lut` 加入现有个人库。面板只持有自己的任务，退出时先请求中断并等候 USB 释放。它不访问当前照片、调色控件或编辑配方。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
+
 ### Sony PP 模拟 · 实验性
 
 - 直接选中 HIF / HEIF / HEIC 时，[面板](../superviewer/sony_look_section.py)以 `heif` 和 `as-shot` 表示当前成片，在调色步骤之前显示「外观、PP 与 LUT」。[读取选项](../superviewer/sony_look_task.py)只查本地色表，不查找同名 ARW。请求预览后才在子进程用 [selected_heif_pixels](../superviewer/sony_look_as_shot.py) 按原始位深、容器方向和 SDR 色彩标记生成 RGB16。另从 ARW 选择「按拍摄时」仍需独立检查配对、色彩和画幅。

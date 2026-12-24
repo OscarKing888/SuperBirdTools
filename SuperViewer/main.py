@@ -953,6 +953,10 @@ class MainWindow(QMainWindow):
         self._tag_history_actions.add_to_menu(edit_menu)
         self._move_history_actions.add_to_menu(edit_menu)
 
+        tools_menu = self.menuBar().addMenu("工具")
+        capture = tools_menu.addAction("富士 3D LUT 采集…")
+        capture.triggered.connect(self._open_fuji_lut)
+
         settings_menu = self.menuBar().addMenu("设置")
         user_options_act = QAction("用户选项...", self)
         user_options_act.triggered.connect(self._open_user_options_dialog)
@@ -998,6 +1002,16 @@ class MainWindow(QMainWindow):
             self._rebuild_send_to_toolbar()
 
         show_external_apps_settings_dialog(self, on_saved=on_saved)
+
+    def _open_fuji_lut(self):
+        # 单独的工具窗口，既不依赖选中的照片，也不切换调色配方。
+        from fuji_lut.window import CapturePanel
+
+        if getattr(self, "_fuji_lut_panel", None) is None:
+            self._fuji_lut_panel = CapturePanel(self)
+        self._fuji_lut_panel.showNormal()
+        self._fuji_lut_panel.raise_()
+        self._fuji_lut_panel.activateWindow()
 
     def _open_user_options_dialog(self) -> None:
         dialog = SuperViewerUserOptionsDialog(self, options=get_runtime_user_options())
@@ -1837,6 +1851,12 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._shutdown_finalized:
             super().closeEvent(event)
+            return
+        panel = getattr(self, "_fuji_lut_panel", None)
+        if panel is not None and not panel.close():
+            event.ignore()
+            if not self._shutdown_retry_timer.isActive():
+                self._shutdown_retry_timer.start(100)
             return
         photo_edit = getattr(self,"_photo_edit",None)
         if not self._shutdown_requested and photo_edit is not None:

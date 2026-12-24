@@ -1,0 +1,3 @@
+# 在 SuperViewer 的共享开发环境中额外安装。手动显影不需要 USB 依赖。
+pyusb>=1.3,<2
+libusb-package>=1.0.26.3,<2
