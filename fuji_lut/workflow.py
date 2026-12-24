@@ -18,9 +18,24 @@ from .models import BODIES, XM5, XT5, check_model, lacks_reala
 
 ROOT = Path.home() / "Pictures" / "SuperViewer" / "FujiLUT"
 TARGET = "SBT00001.RAF"
-READY = ROOT / XM5.name / TARGET
-XT5_READY = ROOT / XT5.name / TARGET
+CHARTS = Path(__file__).resolve().parent / "charts"
 DEFAULT = "REALA ACE"
+
+
+def default_chart(model):
+    """保留成对的个人色卡，缺失时直接读取源码或应用内的只读资源。"""
+    personal = ROOT / model / TARGET
+    if personal.is_file() and personal.with_name("capture.json").is_file():
+        return personal
+    return CHARTS / model / TARGET
+
+
+def is_builtin(source):
+    return source is not None and source.resolve().is_relative_to(CHARTS.resolve())
+
+
+READY = default_chart(XM5.name)
+XT5_READY = default_chart(XT5.name)
 
 
 @dataclass(frozen=True)

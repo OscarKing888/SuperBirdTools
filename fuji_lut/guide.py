@@ -7,7 +7,7 @@ from pathlib import Path
 from . import camera, chart
 from .batch import IncompleteBatch, InvalidChart
 from .models import BODIES, ModelMismatch, lacks_reala
-from .workflow import Job, TARGET
+from .workflow import Job, TARGET, is_builtin
 
 
 CONNECT = ("在机身的网络/USB 设置里选择「USB RAW 转换/备份恢复」。"
@@ -181,12 +181,15 @@ class Guide:
         p.detected.hide()
         p.section.set_expanded(True)
         self._card_location()
-        if not p.jpeg_folder.text() and p.raf.text():
+        builtin = bool(p.raf.text()) and is_builtin(Path(p.raf.text()))
+        if not p.jpeg_folder.text() and p.raf.text() and not builtin:
             p.jpeg_folder.setText(str(Path(p.raf.text()).parent))
         p.status.setText("手动显影 · 已停止 USB 检测")
+        tip = ("开始后会将内置色卡复制到任务目录，显影目录留空时自动使用副本所在目录。"
+               if builtin else "没有色卡时也可选同机型未压缩 RAF。")
         self._page(2, "选择机型和 JPEG 保存目录",
-                   "用 X RAW STUDIO 打开色卡 RAF。向导会提示要切换的胶片，自动读取保存到指定目录的"
-                   "全尺寸 JPEG。每种模式只保留一份。没有色卡时也可选同机型未压缩 RAF。",
+                   tip + "用 X RAW STUDIO 打开色卡 RAF。向导会提示要切换的胶片，自动读取保存到指定目录的"
+                   "全尺寸 JPEG。每种模式只保留一份。",
                    "开始引导", self._begin, "返回自动采集", self.enter,
                    raf=True, jpeg_folder=True, output=True, install=True, resume=True)
 
@@ -210,7 +213,7 @@ class Guide:
             p.status.setText("校准感光数据")
             p._submit(replace(job, action="prepare"))
             return
-        if self.manual and job.jpeg is None:
+        if self.manual and job.jpeg is None and not is_builtin(job.source):
             job = replace(job, jpeg=job.source.parent)
             p.jpeg_folder.setText(str(job.jpeg))
         if self.info.get("model") == job.model:
@@ -225,6 +228,12 @@ class Guide:
             return
         if step.status == "summary":
             self.summary = step.message
+            return
+        if step.status == "chart":
+            p.raf.setText(step.message)
+            if not p.jpeg_folder.text() or is_builtin(Path(p.jpeg_folder.text())):
+                p.jpeg_folder.setText(str(Path(step.message).parent))
+            self._card_location()
             return
         if step.status == "upload":
             p.status.setText("色卡校验通过")

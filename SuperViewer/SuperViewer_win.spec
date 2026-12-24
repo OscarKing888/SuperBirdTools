@@ -22,6 +22,7 @@ for candidate in (REPO_ROOT, APP_ROOT):
 
 
 from build_tools.viewer_ffmpeg import collect_viewer_ffmpeg
+from fuji_lut.bundled import collect_fuji_charts
 
 video_datas, video_hiddenimports = collect_viewer_ffmpeg()
 
@@ -59,6 +60,7 @@ def collect_tree(source: Path, dest: str) -> list[tuple[str, str]]:
 
 
 datas: list[tuple[str, str]] = list(video_datas) + denoise_datas + bird_datas
+datas.extend(collect_fuji_charts(REPO_ROOT))
 datas.extend(collect_tree(BUILD_METADATA, "."))
 datas.extend(collect_tree(APP_ROOT / "about.cfg", "."))
 datas.extend(collect_tree(APP_ROOT / "super_viewer.cfg", "."))

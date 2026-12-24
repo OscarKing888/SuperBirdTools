@@ -8,7 +8,7 @@
 
 - 确认 **X-T5 固件为 4.00 或以上**。富士从这个版本加入 REALA ACE。低版本被识别后，工具会提示缺项，继续处理其余 19 种。工具不会升级固件或写入自定义档位。[X-T5 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/)
 - 带好能传输数据的 USB 线和充足电量的电池。预留几 GB 磁盘空间，保存色卡、全尺寸返回 JPEG、色表和校验记录。
-- 默认色卡在 `~/Pictures/SuperViewer/FujiLUT/X-T5/SBT00001.RAF`。X-M5 有单独的 `X-M5` 目录。每张卡都要保留旁边的 `capture.json`。预制卡在本机保存，可复制这两个文件到另一台电脑的相应位置。
+- SuperViewer 自带 X-T5 和 X-M5 两套色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
 - 可先选「离线自检」。它通过合成 JPEG 验证采样、色表生成及 SuperViewer RGB16 回读，仅产生 `TEST-ONLY-33.cube`，不写个人库。预制卡、USB 协议和实际成色仍需在租来的机身上验证。
 
 ## 连接后一次采完
@@ -42,7 +42,7 @@
 
 ### 手动显影向导
 
-1. 如果驱动占用或机身固件不支持直接访问，按「使用手动显影向导」停止 USB 检测，选择机型、色卡和 JPEG 保存目录，点「开始引导」。打开富士 [X RAW STUDIO](https://www.fujifilm-x.com/zh-cn/stories/fujifilm-x-raw-studio-features-users-guide/)，连接同型号机身。选择本批次的 `SBT00001.RAF`。
+1. 如果驱动占用或机身固件不支持直接访问，按「使用手动显影向导」停止 USB 检测，选择机型、色卡和 JPEG 保存目录，点「开始引导」。使用内置色卡时，向导会在本次任务目录建立可写副本，显影目录留空会使用副本所在目录。按「打开色卡目录」即可找到文件。打开富士 [X RAW STUDIO](https://www.fujifilm-x.com/zh-cn/stories/fujifilm-x-raw-studio-features-users-guide/)，连接同型号机身。选择本批次的 `SBT00001.RAF`。
 2. 分别选用所需胶片，使用 L 3:2、JPEG 精细、sRGB、DR100、原片白平衡、曝光补偿 0 和白平衡偏移 0。颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先关闭。高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。保留 EXIF 和 MakerNote。X-T5 成片应为 7728 × 5152，X-M5 为 6240 × 4160。
 3. 按向导提示切到对应胶片，把全尺寸 JPEG 存入选定目录即可。向导等待文件写完后，按 EXIF 识别、校验并自动跳到下一种。可以乱序保存，保留每种模式一份，重复时按提示移走多余文件。没有对应模式时点「跳过此模式」。中途停止后可继续。已有一整批 JPEG 时也可以选顶部「批量读取显影 JPEG 文件夹」，一次处理目录里已有的文件。单个模式可选「从显影 JPEG 生成 LUT」。回读可离线进行。
 4. 如校验失败，检查是否选了缩略图、错误批次、错误模式或开启镜头校正。失败的显影不会发布色表。保留窗口日志、任务目录下的 `response.json` 和 `samples.npz`（如已生成）供排查。
@@ -54,6 +54,8 @@
 - 输入校准用模板白平衡、黑电平及 X-Trans 位置写入探针，测量与 Viewer 标准 RAW 解码一致的 LibRaw 线性 sRGB 变换，逆映射色块，再显影回读。此表作用于已显影的 SDR 照片，无法消除不同感光元件在同一光源下的光谱响应差异，无法恢复剪裁高光或复刻依赖周围像素的锐化、降噪和颗粒。
 
 ## 源码与命令行
+
+仓库的 `fuji_lut/charts/<机型>/` 包含 RAF、校验清单和来源说明。RAF 使用 Git LFS，源码构建前应拉取完整文件。macOS 和 Windows 的 Viewer 构建会校验机型、布局、SHA-256 及配套文件。可运行 `SuperViewer --check-fuji-charts --output report.json` 在成品内离线检查色卡和 USB 运行库，无需连接机身。
 
 需要共享开发环境、照片编辑原生组件和支持相应机型的 rawpy。USB 模式另需 PyUSB 和 libusb-package，已列在 Viewer 的依赖中。旧环境可在仓库根执行第一行。Windows 64 位用 `.venv\Scripts\python.exe` 替换解释器。
 

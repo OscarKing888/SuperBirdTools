@@ -1,0 +1,5 @@
+本目录是合成输入色卡，尚未经机身显影。保留 RAF 和 capture.json 在同一目录。
+X-M5 机身文件头、EXIF 及内嵌预览来自 raw.pixls.us 公开 CC0 样本 7747。
+https://raw.pixls.us/data/FUJIFILM/X-M5/DSCF0620_-_uncompressed.RAF
+只取前 5782016 字节作为模板，SHA-256 为 27c80e8fffc5753cbdce418886c2a6f43678267b1d6eb141c15c08b926152549。
+原始感光区整片替换为程序生成的色块。默认预览可能显示模板照片，实际 RAW 解码后才显示色块。

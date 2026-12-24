@@ -13,3 +13,4 @@ Python filter=lfs diff=lfs merge=binary -text
 *.pyc filter=lfs diff=lfs merge=binary -text
 *.ico filter=lfs diff=lfs merge=binary -text
 *.exe filter=lfs diff=lfs merge=binary -text
+fuji_lut/charts/*/SBT00001.RAF filter=lfs diff=lfs merge=binary -text

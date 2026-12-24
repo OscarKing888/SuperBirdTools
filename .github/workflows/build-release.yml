@@ -191,6 +191,13 @@ jobs:
           if ($editProbe.ExitCode -ne 0) { throw "Packaged photo editor failed: $($editProbe.ExitCode)" }
           $edit = Get-Content -LiteralPath $editReport -Raw | ConvertFrom-Json
           if (-not $edit.ok) { throw "Packaged photo editor failed: $($edit.error)" }
+          $chartReport = Join-Path $env:RUNNER_TEMP "fuji-charts-windows.json"
+          $chartProbe = Start-Process -FilePath "dist/SuperBirdTools/SuperViewer.exe" `
+            -ArgumentList @("--check-fuji-charts", "--output", "`"$chartReport`"") `
+            -WindowStyle Hidden -Wait -PassThru
+          if ($chartProbe.ExitCode -ne 0) { throw "Packaged Fuji chart check failed: $($chartProbe.ExitCode)" }
+          $charts = Get-Content -LiteralPath $chartReport -Raw | ConvertFrom-Json
+          if (-not $charts.ok) { throw "Packaged Fuji chart check failed: $($charts.error)" }
           $stampReport = Join-Path $env:RUNNER_TEMP "birdstamp-windows.json"
           $stamp = Start-Process -FilePath "dist/SuperBirdTools/SuperBirdStamp.exe" `
             -ArgumentList @("--check-runtime", "--output", "`"$stampReport`"") `
@@ -273,6 +280,8 @@ jobs:
           cat "$RUNNER_TEMP/denoise-macos.json"
           "dist/SuperViewer.app/Contents/MacOS/SuperViewer" --check-photo-edit --output "$RUNNER_TEMP/photo-edit-macos.json"
           cat "$RUNNER_TEMP/photo-edit-macos.json"
+          "dist/SuperViewer.app/Contents/MacOS/SuperViewer" --check-fuji-charts --output "$RUNNER_TEMP/fuji-charts-macos.json"
+          cat "$RUNNER_TEMP/fuji-charts-macos.json"
           ./.venv/bin/python3 build_tools/package_release.py --platform macos --arch arm64
 
       - name: Upload macOS package

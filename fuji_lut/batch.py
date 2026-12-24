@@ -15,7 +15,7 @@ from PIL import Image
 
 from . import camera, chart
 from .models import check_model, lacks_reala
-from .workflow import DEFAULT, _finish, _install, _read, load_target
+from .workflow import DEFAULT, TARGET, _finish, _install, _json, _read, is_builtin, load_target
 
 
 class InvalidChart(ValueError):
@@ -172,7 +172,18 @@ def collect(job, progress, check, on_folder, on_step=None):
     info = None
     with ExitStack() as stack:
         if pending and watching:
-            watcher = _Watch(job.jpeg, model)
+            directory = job.jpeg
+            if is_builtin(job.source):
+                # X RAW STUDIO 需要可浏览、可写的普通目录，不能让它写入签名的应用包。
+                copy = folder / "手动显影" / TARGET
+                copy.parent.mkdir()
+                copy.write_bytes(data)
+                _json(copy.with_name("capture.json"), record)
+                if not directory or is_builtin(directory):
+                    directory = copy.parent
+                emit(Step("chart", "", str(copy)))
+                progress(3, f"请在 X RAW STUDIO 中打开色卡副本  {copy}")
+            watcher = _Watch(directory, model)
         elif pending and manual:
             images = _jpeg_files(job.jpeg, model, progress, check)
         elif pending:

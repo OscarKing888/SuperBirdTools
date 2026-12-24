@@ -1,0 +1,7 @@
+X-T5 未压缩 RAF 合成数码色卡，配合 SuperViewer 的「富士 3D LUT 采集」工具。
+模板来自 raw.pixls.us 的 CC0 样片 6124（DSCF0023.RAF）。
+https://raw.pixls.us/data/Fujifilm/X-T5/DSCF0023.RAF
+本地只使用了原文件前 3899904 字节，SHA-256 为 25033c4eab31cb1f431f1257d0ba1bd4a987aed108776591b6c127a52d28d750。
+capture.json 中 source_sha256 对应补零后的输入模板。工具在副本上中和了镜头校正曲线，并重新生成全部感光数据。
+初始缩略图仍是模板照片，RAW 显影才能看到密集色块。请保留旁边的 capture.json。
+色卡已通过 LibRaw 离线校验，需连接 X-T5 实测机身显影。若固件拒绝，请用所租机身自己的横向 3:2 未压缩 DR100 RAF 重新制卡。

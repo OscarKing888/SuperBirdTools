@@ -33,6 +33,7 @@ for candidate in (REPO_ROOT, SUPERVIEWER_ROOT, SUPERBIRDSTAMP_ROOT):
 
 
 from build_tools.viewer_ffmpeg import collect_viewer_ffmpeg
+from fuji_lut.bundled import collect_fuji_charts
 
 video_datas, video_hiddenimports = collect_viewer_ffmpeg()
 
@@ -96,6 +97,7 @@ bird_datas, bird_binaries, bird_hiddenimports = collect_viewer_bird_body(
 # --------------------------------------------------------------------------- #
 use_app_workpath("superviewer")
 superviewer_datas = [
+    *collect_fuji_charts(REPO_ROOT),
     *edit_datas,
     *video_datas,
     *denoise_datas,
