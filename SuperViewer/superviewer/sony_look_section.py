@@ -28,7 +28,7 @@ from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields, strength_editor
 from .photo_edit_controller import EditWorker
 from .photo_edit_forms import form_layout
-from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY
+from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY, is_heif
 from .sony_look_controls import LookControls
 from .sony_look_compare import LookComparison
 from .sony_look_gallery import LookGallery
@@ -425,6 +425,10 @@ class SonyLookSection(QWidget):
     def _update_source_looks(self):
         mode = self.mode.currentData()
         with QSignalBlocker(self.look):
+            if mode == "heif":
+                self.look.clear()
+                self.look.addItem(f"当前 {self.photo.suffix[1:].upper()} · 按拍摄时", AS_SHOT)
+                return
             if self.look.currentData() in (AS_SHOT, NO_LOOK):
                 self.look.setCurrentIndex(self.look.findData(self._last_camera_look))
             for key in (AS_SHOT, NO_LOOK):
@@ -450,9 +454,11 @@ class SonyLookSection(QWidget):
         self._settings_changed()
 
     def _controls(self):
-        paired = self.photo is not None and self.photo.suffix.lower() != ".arw"
+        direct = self.mode.currentData() == "heif"
+        paired = self.photo is not None and not direct and self.photo.suffix.lower() != ".arw"
         show_options = not paired or self.raw is not None
         self.recipe_area.setVisible(show_options)
+        self.denoise_group.setVisible(not direct)
         self.lut_group.setVisible(show_options)
         self.output_area.setVisible(show_options)
         self._row_visible(self.raw_field, paired)
@@ -477,7 +483,8 @@ class SonyLookSection(QWidget):
         self.extra.visibility(show_options, available and not exporting and bool(self.raw),
                               self.detail_check.isChecked() and self.detail_style.currentData() == ADAPTIVE_ID)
         self.pp.sync(available and not exporting and bool(self.raw))
-        for field in (self.mode, self.look, self.brand, self.luma, self.chroma, self.detail_check,
+        self.look.setEnabled(available and not exporting and bool(self.raw) and not direct)
+        for field in (self.mode, self.brand, self.luma, self.chroma, self.detail_check,
                       self.detail_style, self.sharpen,
                       self.external_field, self.format, self.directory):
             field.setEnabled(available and not exporting and bool(self.raw))
@@ -663,7 +670,8 @@ class SonyLookSection(QWidget):
             self._schedule()
 
     def set_target(self, source, viewport=""):
-        photo = Path(source) if source and Path(source).suffix.lower() in (".arw", *EXTERNAL_SUFFIXES) else None
+        direct = is_heif(source)
+        photo = Path(source) if source and (direct or Path(source).suffix.lower() in (".arw", *EXTERNAL_SUFFIXES)) else None
         if self._closing or (photo, viewport) == (self.photo, self._viewport):
             return
         self.target_changing.emit(str(photo or ""))
@@ -694,6 +702,9 @@ class SonyLookSection(QWidget):
         self.photo, self._viewport, self.raw = photo, viewport, None
         self._as_shot_available = False
         self.look.setToolTip("")
+        self.directory.setPlaceholderText("与当前成片同目录" if direct else "与原始 ARW 同目录")
+        self.comparison.choice.setItemText(0, "当前成片 · 未调色" if direct else "原片 · 标准 RAW")
+        self.comparison.choice.model().item(self.comparison.choice.findData("pure")).setEnabled(not direct)
         if self._restoring:
             strengths = self._restoring.strengths
         else:
@@ -714,7 +725,15 @@ class SonyLookSection(QWidget):
             self.look.clear()
             self.raw_field.setText(self._restoring.raw_path if self._restoring else "")
             self.external_field.clear()
-            self.mode.setCurrentIndex(self.mode.findData("external" if photo and photo.suffix.lower() != ".arw" else "raw"))
+            heif = self.mode.findData("heif")
+            if direct:
+                if heif < 0:
+                    self.mode.addItem("当前 HEIF 成片", "heif")
+                self.mode.setCurrentIndex(self.mode.findData("heif"))
+            else:
+                if heif >= 0:
+                    self.mode.removeItem(heif)
+                self.mode.setCurrentIndex(self.mode.findData("external" if photo and photo.suffix.lower() != ".arw" else "raw"))
         with QSignalBlocker(self.preview_check):
             self.preview_check.setChecked(self._restoring.preview if self._restoring else True)
         self._adobe.setEnabled(False)
@@ -892,11 +911,13 @@ class SonyLookSection(QWidget):
         self._add_local_luts(info.get("local_luts"))
         self.raw = info["raw"]
         self._as_shot_available = bool(info.get("as_shot"))
-        if self._as_shot_available:
+        if is_heif(self.photo):
+            self.look.setToolTip("直接使用当前成片的色彩和画幅。若要重新显影，请选择 ARW 原片。")
+        elif self._as_shot_available:
             self.look.setToolTip(AS_SHOT_POLICY)
         else:
             self.look.setToolTip(info.get("as_shot_unavailable", ""))
-        if self.raw and self.photo.suffix.lower() != ".arw":
+        if self.raw and not is_heif(self.photo) and self.photo.suffix.lower() != ".arw":
             self.raw_field.setText(str(self.raw))
         saved = self._restoring
         with QSignalBlocker(self.external_field), QSignalBlocker(self.mode), QSignalBlocker(self.look):

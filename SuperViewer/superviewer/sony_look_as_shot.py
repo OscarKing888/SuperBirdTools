@@ -1,8 +1,10 @@
-"""按拍摄时的机内成片来源，优先配对的 10 位 HIF，其次为 ARW 内的全尺寸 JPEG。"""
+"""直接选择的 HEIF，或按拍摄时核验过的同名 10 位 HIF、ARW 内全尺寸 JPEG。"""
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+
+from app_common.image_formats import HEIF_IMAGE_EXTENSIONS
 
 AS_SHOT = "as-shot"
 AS_SHOT_LABEL = "按拍摄时"
@@ -10,6 +12,10 @@ AS_SHOT_POLICY = "优先使用同名的 10 位机内 HIF，缺少 HIF 时使用 
 
 # 在区分大小写的卷上也识别混合大小写扩展名，避免逐张照片遍历整个目录。
 _HIF_SUFFIXES = (".HIF", ".hif", ".Hif", ".HiF", ".HIf", ".hIF", ".hIf", ".hiF")
+
+
+def is_heif(path):
+    return bool(path and Path(path).suffix.lower() in HEIF_IMAGE_EXTENSIONS)
 
 
 def _display_size(size, orientation):
@@ -91,21 +97,35 @@ def open_camera_jpeg(raw):
         raise ValueError(reason)
 
 
-def _open_camera_hif(raw, path):
+def _open_heif(path, *, paired=False):
     import pillow_heif
-    import tifffile
     from PIL import Image
     from app_common.image_pixels import _check_heif_sdr
 
-    # libheif 已应用容器方向。保留原始 10 位整数，禁止转成 8 位或简单左移六位。
+    # libheif 已应用容器方向。读取原生码值，保留相机 10 位精度。
     image = pillow_heif.open_heif(path, convert_hdr_to_8bit=False, hdr_to_16bit=False)
-    if len(image) != 1 or image.info["bit_depth"] != 10 or image.mode != "RGB;10":
+    if paired and (len(image) != 1 or image.info["bit_depth"] != 10 or image.mode != "RGB;10"):
         raise ValueError("同名 HIF 需要是单幅 10 位 RGB 机内成片")
+    if len(image) != 1 or image.mode not in ("RGB", "RGB;10", "RGB;12"):
+        raise ValueError("外观与 LUT 仅支持单幅 8、10 或 12 位 RGB HEIF")
     _check_heif_sdr(image.info)
     tags = Image.Exif()
     if image.info.get("exif"):
         tags.load(image.info["exif"])
     exif = tags.get_ifd(34665)
+    nclx = image.info.get("nclx_profile") or {}
+    if image.info.get("icc_profile"):
+        _check_rgb_profile(image.info["icc_profile"])
+    elif (2 in (nclx.get("color_primaries", 2), nclx.get("transfer_characteristics", 2))
+          and exif.get(40961) != 1):
+        raise ValueError("同名 HIF 缺少可转换到 sRGB 的色彩标记" if paired else "HEIF 缺少可转换到 sRGB 的色彩标记")
+    return image, tags, exif
+
+
+def _open_camera_hif(raw, path):
+    import tifffile
+
+    image, tags, exif = _open_heif(path, paired=True)
     with tifffile.TiffFile(raw) as tif:
         raw_tags = tif.pages[0].tags
         raw_size, orientation, raw_exif = _camera_frame(raw_tags)
@@ -124,12 +144,6 @@ def _open_camera_hif(raw, path):
                                raw_exif.get("DateTimeOriginal"), exif.get(36867)))
         if not capture_matched and image.size != _display_size(raw_size, orientation):
             raise ValueError("同名 HIF 的拍摄信息不足以核对不同画幅的 ARW")
-    nclx = image.info.get("nclx_profile") or {}
-    if image.info.get("icc_profile"):
-        _check_rgb_profile(image.info["icc_profile"])
-    elif (2 in (nclx.get("color_primaries", 2), nclx.get("transfer_characteristics", 2))
-          and exif.get(40961) != 1):
-        raise ValueError("同名 HIF 缺少可转换到 sRGB 的色彩标记")
     return image
 
 
@@ -138,8 +152,9 @@ def _hif_pixels(image):
     from app_common.image_pixels import _nclx_to_srgb, srgb_profile
 
     codes = np.asarray(image)[:, :image.size[0]]
-    # 满量程 1023 对应 65535。查表避免在全图上构造 32 位或浮点临时数组。
-    scale = ((np.arange(1024, dtype=np.uint32) * 65535 + 511) // 1023).astype(np.uint16)
+    # 满量程（10 位时为 1023）对应 65535，不在全图上构造浮点临时数组。
+    peak = (1 << image.info["bit_depth"]) - 1
+    scale = ((np.arange(peak + 1, dtype=np.uint32) * 65535 + peak // 2) // peak).astype(np.uint16)
     rgb = scale[codes]
     icc = image.info.get("icc_profile")
     if icc:
@@ -153,6 +168,12 @@ def _hif_pixels(image):
             srgb = _nclx_to_srgb(rows.astype(np.float32) / 65535, nclx)
             rows[:] = np.rint(srgb * 65535).astype(np.uint16)
     return rgb
+
+
+def selected_heif_pixels(path):
+    """直接读取用户选中的成片，不寻找或替换为同名 ARW。"""
+    image, _, _ = _open_heif(path)
+    return _hif_pixels(image), f"当前 {path.suffix[1:].upper()}（{image.info['bit_depth']} 位）"
 
 
 def _jpeg_pixels(raw):

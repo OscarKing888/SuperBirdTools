@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app_common.exif_io.photo_meta import PhotoMetaDataXMP
 from app_common.photo_edit.storage import BAKED_FIELD, LOOK_FIELD, fingerprint
+from .sony_look_as_shot import is_heif
 from .sony_look_recipe import LookLayers, LookRecipe
 
 
@@ -35,21 +36,27 @@ def save_look(raw, recipe, cancelled):
     from app_common.image_processing_types import check_cancelled
 
     raw = Path(raw)
-    if raw.suffix.lower() != ".arw":
-        raise ValueError("只能保存到配对 ARW 的同名 XMP")
+    direct = is_heif(raw)
+    if direct:
+        recipe = recipe.for_heif()
+    elif raw.suffix.lower() != ".arw" or recipe.mode == "heif":
+        raise ValueError("请选择与配方对应的 ARW 或 HEIF 原片")
     snapshot = json.loads(recipe.to_json())
 
     def update(previous):
         check_cancelled(cancelled)
         if previous is not None and (not isinstance(previous, dict) or previous.get("schema") != 1):
             raise ValueError("无法覆盖未知版本的外观配方")
-        return dict(schema=1, recipe=snapshot)
+        # 机身同时记录的 ARW 和 HIF 会共用同名侧车，手动保存时只替换当前来源。
+        state = dict(previous or {"schema": 1})
+        state["heif_recipe" if direct else "recipe"] = snapshot
+        return state
 
     PhotoMetaDataXMP().update_json_field(str(raw), LOOK_FIELD, update)
     return raw.with_suffix(".xmp").name
 
 
-def read_look(path, cancelled):
+def read_look(path, cancelled, *, prefer_heif=False):
     from app_common.image_processing_types import check_cancelled
 
     check_cancelled(cancelled)
@@ -58,7 +65,12 @@ def read_look(path, cancelled):
     if saved is not None:
         if not isinstance(saved, dict) or saved.get("schema") != 1:
             raise ValueError("不支持的外观配方版本")
-        recipe = saved.get("recipe")
+        direct = is_heif(path) or prefer_heif
+        recipe = saved.get("heif_recipe" if direct else "recipe")
+        if recipe is None and Path(path).suffix.lower() == ".xmp":
+            recipe = saved.get("recipe" if direct else "heif_recipe")
+        if recipe is None:
+            raise ValueError("XMP 中没有为当前来源保存的外观配方")
     else:
         baked = meta.read_json_field(str(path), BAKED_FIELD)
         if not isinstance(baked, dict) or baked.get("baked") is not True:

@@ -24,6 +24,7 @@ from app_common.image_processing_types import check_cancelled
 from app_common.photo_edit.local_luts import local_lut_labels
 from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.detail_preset import PRESET_ID
+from .sony_look_as_shot import is_heif
 from .sony_look_strength import result_rows
 from .sony_look_recipe import DEFAULT_LAYERS
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL
@@ -108,6 +109,20 @@ def input_path(value, photo):
 
 
 def read_choices(photo, raw_hint, folder, cancelled):
+    if is_heif(photo):
+        # 已显影的成片只用自身做底图。打开面板只读个人库，选定效果后才解码。
+        info = dict(raw=photo, external=None, looks={}, as_shot=True)
+    else:
+        info = _raw_choices(photo, raw_hint, folder, cancelled)
+    if info["raw"]:
+        try:
+            info["local_luts"] = local_lut_labels()
+        except (OSError, sqlite3.Error) as exc:
+            info["hint"] = " ".join(filter(None, (info.get("hint"), f"个人 LUT 库读取失败：{exc}")))
+    return info
+
+
+def _raw_choices(photo, raw_hint, folder, cancelled):
     if photo.suffix.lower() == ".arw":
         raw, external = photo, _sibling(photo, EXTERNAL_SUFFIXES)
     else:
@@ -131,10 +146,6 @@ def read_choices(photo, raw_hint, folder, cancelled):
                 info["base_profile"] = True
         except (ImportError, OSError, ValueError, IndexError, KeyError, TypeError):
             pass
-    try:
-        info["local_luts"] = local_lut_labels()
-    except (OSError, sqlite3.Error) as exc:
-        info["hint"] = " ".join(filter(None, (info.get("hint"), f"个人 LUT 库读取失败：{exc}")))
     return dict(info, raw=raw, external=external)
 
 

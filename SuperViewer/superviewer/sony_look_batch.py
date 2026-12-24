@@ -8,11 +8,18 @@ from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.detail_preset import PRESET_ID
 from image_denoise.types import DenoiseCancelled, DenoiseResult, check_cancelled
 from .sony_capture_info import LOOK_LABELS
+from .sony_look_as_shot import is_heif
 from .sony_look_task import _run, _sibling, export_look, EXTERNAL_SUFFIXES, NO_LOOK, RAW_BASE_LABEL
 
 
 def _render_one(raw, recipe, directory, cache_gb, stop):
-    if not raw.is_file() or raw.suffix.lower() != ".arw":
+    if not raw.is_file():
+        raise ValueError("找不到原片")
+    if is_heif(raw):
+        recipe = recipe.for_heif()
+    elif recipe.mode == "heif":
+        raise ValueError("该配方需要 HIF / HEIF 成片")
+    elif raw.suffix.lower() != ".arw":
         raise ValueError("请选择索尼 ARW 原片")
     args = ["--raw", raw, "--look", recipe.look, "--mode", recipe.mode, "--no-proxy",
             "--layers", recipe.layers.to_json(), "--cache-gb", cache_gb]

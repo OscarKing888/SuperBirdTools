@@ -113,7 +113,7 @@ class LookControls:
 
         p = section.output_area
         self.batch = QPushButton("批量应用", p)
-        self.batch.setToolTip("用当前参数和格式导出列表中选中的 ARW。留空时使用各自原片目录。")
+        self.batch.setToolTip("用当前参数和格式导出列表中选中的照片。留空时使用各自原片目录。")
         self.compare = QCheckBox("对比", p)
         self.preview_row = _row(p, section.preview_check, self.compare, wrap=True)
 
@@ -181,6 +181,10 @@ class LookControls:
             self.recipe.clear()
             self.recipe.addItem("自定义", "")
             for name in (*BUILTIN_RECIPES, *self.personal):
+                recipe = self.personal.get(name) or BUILTIN_RECIPES[name]
+                direct = self.section.mode.currentData() == "heif"
+                if (direct and not recipe.supports_heif) or (not direct and recipe.mode == "heif"):
+                    continue
                 if (name in BUILTIN_RECIPES and BUILTIN_RECIPES[name].layers.base_lut == PROFILE_KEY
                         and self.base.findData(PROFILE_KEY) < 0):
                     continue
@@ -251,6 +255,10 @@ class LookControls:
 
     def apply(self, recipe):
         s = self.section
+        if s.mode.currentData() == "heif":
+            recipe = recipe.for_heif()
+        elif recipe.mode == "heif":
+            raise ValueError("请先选择 HIF / HEIF 成片，再应用此配方")
         if not s.raw or (recipe.mode == "acr" and not s._adobe.isEnabled()):
             raise ValueError("当前照片缺少该配方需要的原片或 ACR 信息")
         if recipe.look == "as-shot" and not s._as_shot_available:

@@ -123,6 +123,23 @@ def test_single_multi_and_directory_menus_and_resolved_sources(env):
     assert "成功 1" in controller._dialog.summary.text()
 
 
+def test_heif_menu_only_offers_compatible_color_recipes(env, monkeypatch, tmp_path):
+    from SuperViewer.superviewer.sony_look_library import save_recipe
+    from SuperViewer.superviewer.sony_look_recipe import LookRecipe
+
+    controller, *_ = env
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "LUT"))
+    save_recipe("机内成片", LookRecipe(mode="heif", look="as-shot", detail="off", brand="bird_n"))
+    save_recipe("标准外观", LookRecipe(mode="raw", detail="off", brand="bird_n"))
+    save_recipe("降噪配方", LookRecipe())
+    menu = QMenu()
+    controller.extend_file_menu(menu, ["猫.HIF"])
+    assert [a.text() for a in menu.actions()[-1].menu().actions()] == ["机内成片", "标准外观"]
+    menu = QMenu()
+    controller.extend_file_menu(menu, ["猫.ARW"])
+    assert "机内成片" not in [a.text() for a in menu.actions()[-1].menu().actions()]
+
+
 def test_recipe_batch_uses_own_options_and_does_not_register_styled_output(env, monkeypatch, tmp_path):
     from SuperViewer.superviewer import sony_look_batch
     from SuperViewer.superviewer.sony_look_recipe import BUILTIN_RECIPES

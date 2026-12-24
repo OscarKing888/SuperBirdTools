@@ -48,7 +48,9 @@ def _read_reference(key, folder, stage, kind, stop):
         return _read_mask(folder, stop)
     if kind == "base" or kind == "unstyled" and not (key.layers.base_lut or key.layers.active_pp):
         return read_look_preview(folder, stop, brand_strength=0 if key.brand_lut else 100)[0]
-    if kind == "source":
+    if kind == "source" and key.mode == "heif":
+        key = key._replace(layers=DEFAULT_LAYERS)
+    elif kind == "source":
         key = key._replace(mode="raw", look=NO_LOOK, external=None, strengths=None, detail_preset=False,
                            sharpen=None, layers=DEFAULT_LAYERS)
     elif kind == "pure":

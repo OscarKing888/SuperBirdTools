@@ -16,6 +16,7 @@ from image_denoise.types import DenoiseCancelled, DenoiseOptions
 
 from .file_context_menu import file_menu_group
 from .task_state import TaskSlot
+from .sony_look_as_shot import is_heif
 from .sony_look_recipe import LookRecipe
 from .qt_compat import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
                         QPushButton, QTextEdit, QThread, QVBoxLayout, pyqtSignal)
@@ -266,7 +267,9 @@ class DenoiseController(QObject):
             action = menu.addAction(label)
             action.setToolTip("NAFNet RGB 降噪；RAW 先渲染，原图保持不变。")
             action.triggered.connect(lambda _checked=False, p=list(paths): self.start_for_paths(p))
-            if any(Path(p).suffix.lower() == ".arw" for p in paths):
+            has_raw = any(Path(p).suffix.lower() == ".arw" for p in paths)
+            has_heif = any(is_heif(p) for p in paths)
+            if has_raw or has_heif:
                 from .sony_look_library import preferences
                 from .sony_look_profile import PROFILE_KEY, profile_paths
                 from .sony_look_recipe import BUILTIN_RECIPES
@@ -275,14 +278,18 @@ class DenoiseController(QObject):
                 except Exception as exc:
                     _log.warning("无法读取个人降噪配方：%s", exc)
                     personal, size = {}, 0
+                recipes = {name: recipe for name, recipe in {**personal, **BUILTIN_RECIPES}.items()
+                           if (not has_heif or recipe.supports_heif) and (not has_raw or recipe.mode != "heif")}
+                if not recipes:
+                    return
                 sub = menu.addMenu("应用 Camera RAW 配方")
-                sub.setToolTip("按预设格式导出到各自的 ARW 目录，保留原件")
+                sub.setToolTip("按预设格式导出到各自的原片目录，保留原件")
                 # 右键菜单不解码原片或读取配置内容。具体相机与版本由每张照片的工作进程验证。
                 try:
                     installed = all(p.is_file() for p in profile_paths())
                 except (OSError, ValueError):
                     installed = False
-                for name, recipe in {**personal, **BUILTIN_RECIPES}.items():
+                for name, recipe in recipes.items():
                     if name in BUILTIN_RECIPES and recipe.layers.base_lut == PROFILE_KEY and not installed:
                         continue
                     action = sub.addAction(name)

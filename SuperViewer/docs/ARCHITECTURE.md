@@ -695,6 +695,7 @@ Camera RAW 的品牌风格默认选「无」，在机内外观、降噪及细节
 
 ### Sony PP 模拟 · 实验性
 
+- 直接选中 HIF / HEIF / HEIC 时，[面板](../superviewer/sony_look_section.py)以 `heif` 和 `as-shot` 表示当前成片，在常规 Camera RAW 调整之前显示「外观与 LUT」。[读取选项](../superviewer/sony_look_task.py)只查本地色表，不查找同名 ARW。请求预览后才在子进程用 [selected_heif_pixels](../superviewer/sony_look_as_shot.py) 按原始位深、容器方向和 SDR 色彩标记生成 RGB16。另从 ARW 选择「按拍摄时」仍需独立检查配对、色彩和画幅。
 - [PPControls](../superviewer/sony_pp_controls.py) 放在基础色彩与品牌风格之间，独立选择预设、强度、白平衡并编辑菜单参数。[使用与模型说明](../../docs/sony_pp.md)列出测试命令、系数和限制。[参数快照与参考模型](../superviewer/sony_pp.py)生成 33³ 色表，白平衡由[标准 RAW 白点换算](../superviewer/sony_pp_balance.py)单独处理。细节组只存档。
 - [显影进程](../superviewer/sony_look_worker.py)在 `before_pp()` 和 `before_brand()` 两处复用底图。PP 强度变化只重混原照与 PP 端点，再应用品牌风格。白平衡可选独立解码与预测。旧配方缺省和零强度保持原处理路径。[拖动预览](../superviewer/sony_pp_live.py)仅在可见范围临时绘制，[同步四图](../superviewer/sony_pp_compare.py)只读取完整结果，按相同基础校色单独计算仅品牌分支。
 - [手动保存与恢复](../superviewer/sony_look_xmp.py)通过配对 ARW 的 XMP 写入可编辑显影配方。成片使用已烘焙标记保留快照。[调色底图](../superviewer/photo_edit_sources.py)把同一显影配方和实际强度交给后续导出。切图、四图对照和风格悬停不会写入这份配方。

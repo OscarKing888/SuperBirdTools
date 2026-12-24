@@ -66,11 +66,11 @@ class PPControls:
         self.compare = QPushButton("四图对照", body)
         self.compare.setToolTip("对照原始显影、仅品牌 LUT、仅 PP 和 PP + LUT。滚轮缩放，拖动平移。")
         self.save = QPushButton("保存到 XMP", body)
-        self.save.setToolTip("将当前完整的降噪与外观配方写入配对 ARW 的同名侧车，替换上一次手动保存的外观。")
+        self.save.setToolTip("将当前配方保存到所用 ARW 或 HEIF 的同名 XMP，替换上一次手动保存的同类外观。")
         self.load = QPushButton("恢复 XMP", body)
-        self.load.setToolTip("恢复配对 ARW 同名侧车中手动保存的显影配方。")
+        self.load.setToolTip("恢复当前 ARW 或 HEIF 同名 XMP 中手动保存的配方。")
         self.import_xmp = QPushButton("从 XMP 导入…", body)
-        self.import_xmp.setToolTip("从原片或已导出成片的 XMP 读取显影配方，应用于当前配对原片。")
+        self.import_xmp.setToolTip("从原片或已导出成片的 XMP 读取显影配方，应用于当前照片。")
         form.addRow(_row(body, self.compare, self.save, self.load, self.import_xmp, wrap=True))
         self.choice.currentIndexChanged.connect(self._choose)
         self.enabled.toggled.connect(self._toggle)
@@ -142,6 +142,7 @@ class PPControls:
         self.standard.setVisible(not standard and mode in ("raw", "denoise") and bool(look))
         self.standard.setText("改用无机内外观" if mode == "denoise" else "改用标准 RAW 显影")
         self.strength.setEnabled(active)
+        self.wb.setVisible(mode != "heif")
         self.wb.setEnabled(active and standard)
         self.advanced.setEnabled(active)
         self.reset.setEnabled(active)
@@ -162,7 +163,9 @@ class PPControls:
             lines.append(f"参考 {pp.params.balance_label}，{wb}。")
             if pp.params.knee == "Auto" and pp.params.gamma == "Still" or pp.params.slope == 5:
                 lines.append("膝点旁路。")
-        if look and not standard:
+        if mode == "heif" and active:
+            lines.append("PP 会叠加在已显影的成片上。")
+        elif look and not standard and mode != "heif":
             lines.append("机内外观、按拍摄时或外部成片可能已调色。启用 PP 会额外叠加，无法可靠换算白点。")
         self.summary.setText("\n".join(lines))
         self.summary.setVisible(bool(lines))
@@ -250,7 +253,7 @@ class PPControls:
             except ValueError as exc:
                 s._message(str(exc))
 
-        s.background("pp-load", partial(read_look, path), ready)
+        s.background("pp-load", partial(read_look, path, prefer_heif=s.mode.currentData() == "heif"), ready)
 
     def _import(self):
         s = self.section

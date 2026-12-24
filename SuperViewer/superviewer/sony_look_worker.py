@@ -25,7 +25,7 @@ from image_denoise.types import DenoiseOptions
 
 from .sony_capture_info import LOOK_LABELS
 from . import sony_look_profile
-from .sony_look_as_shot import AS_SHOT, AsShotSource
+from .sony_look_as_shot import AS_SHOT, AsShotSource, is_heif, selected_heif_pixels
 from .sony_look_layers import LookStages, style_channels
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
@@ -389,7 +389,7 @@ def _acr_signature(raw, xmp, acr, versions):
 
 
 def verify_result_inputs(record, *, recheck_acr=False):
-    if record.get("look") == AS_SHOT:
+    if record.get("look") == AS_SHOT and record.get("mode") != "heif":
         current = AsShotSource.for_raw(record["source"]).hif
         if (str(current) if current else None) != record.get("as_shot_hif"):
             raise ValueError("同名 HIF 已变化，请重新预览「按拍摄时」")
@@ -523,7 +523,10 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     brand_strength = validate_brand_strength(brand_strength)
     if keep_brand_base and (not brand_lut or brand_strength != 100):
         raise ValueError("缓存强度端点需要完整的品牌风格 LUT")
-    if look == AS_SHOT and mode != "raw":
+    if mode == "heif" or is_heif(raw):
+        if mode != "heif" or not is_heif(raw) or look != AS_SHOT:
+            raise ValueError("直接处理 HIF / HEIF 请使用当前成片（--mode heif --look as-shot）")
+    elif look == AS_SHOT and mode != "raw":
         raise ValueError("按拍摄时使用机内成片，请选择 RAW 原片作为像素来源")
     brand_label = _lut_name(brand_lut, "品牌风格") if brand_lut else ""
     profile_inputs = {}
@@ -550,7 +553,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if sharpen is None and (luma_strength, chroma_strength) != DETAIL_STRENGTHS:
             raise ValueError("经典细节增强预设需要亮度 60% 和彩噪 98%")
     paths = [raw]
-    camera = AsShotSource.for_raw(raw) if look == AS_SHOT else None
+    camera = AsShotSource.for_raw(raw) if look == AS_SHOT and mode == "raw" else None
     if camera and camera.hif:
         paths.append(camera.hif)
     if mode == "external":
@@ -623,6 +626,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
                                        tuple(focus) if focus else None, features)
             except (OSError, ValueError, EOFError):
                 raise ValueError("主体蒙版已失效，请重新显影") from None
+    elif mode == "heif":
+        pixels, detail = selected_heif_pixels(raw)
+        diagnostics["as_shot_hif"] = str(raw)
     elif camera:
         pixels = camera.pixels()
         detail = camera.label
@@ -772,7 +778,7 @@ def output_sidecar(raw, record, width, height, *, fmt="png"):
     for key in ("look_layers", "base_lut", "base_lut_name", "base_lut_strength", "subject_count", "subject_note"):
         if key in record:
             fields[key] = str(record[key])
-    if "look_layers" in record and LookLayers.read(record["look_layers"]).pp:
+    if record["mode"] == "heif" or ("look_layers" in record and LookLayers.read(record["look_layers"]).pp):
         from .sony_look_xmp import baked_look
         fields[BAKED_FIELD] = baked_look(raw, record, fmt)
     replaced = RENDER_FIELDS | {EDIT_FIELD, *fields}
@@ -840,7 +846,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="索尼创意外观离线显影")
     parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut", "recommend"])
-    parser.add_argument("--raw", type=Path)
+    parser.add_argument("--raw", type=Path, help="原片路径，heif 模式传入当前 HIF / HEIF 成片")
     parser.add_argument("--look", help="机内表名称，none 用标准底图，as-shot 保留拍摄时成片。指定 PP 时默认 none")
     parser.add_argument("--cube", type=Path, help="导入个人库的 .cube 文件")
     parser.add_argument("--brand-lut", metavar="ID", help="在显影后的 sRGB 图像上应用内置或本地 LUT 的 ID")
@@ -850,7 +856,7 @@ def main(argv=None):
     parser.add_argument("--brand-strength", type=int, metavar="0..100", help="品牌风格 LUT 百分比，显影默认 100，导出默认使用已存强度")
     parser.add_argument("--keep-brand-base", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--reuse-base", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
+    parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr", "heif"], default="raw")
     parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
     parser.add_argument("--detail-preset", action="store_true", help="使用 60%% / 98%% 内置降噪与细节增强配方")
@@ -900,7 +906,9 @@ def main(argv=None):
         elif args.action == "export":
             export(args.folder, args.destination, brand_strength=args.brand_strength, png_8bit=args.png_8bit)
         else:
-            if args.look is None and layers.pp and args.mode in ("raw", "denoise"):
+            if args.look is None and args.mode == "heif":
+                args.look = AS_SHOT
+            elif args.look is None and layers.pp and args.mode in ("raw", "denoise"):
                 args.look = NO_LOOK
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,

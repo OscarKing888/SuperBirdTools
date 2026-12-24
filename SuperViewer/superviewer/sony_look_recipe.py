@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, replace
 import json
 
 from .sony_look_profile import PROFILE_KEY, require_standard
+from .sony_look_as_shot import AS_SHOT
 from .sony_pp import PictureProfile
 
 
@@ -100,16 +101,16 @@ class LookRecipe:
     fmt: str = "png"
 
     def __post_init__(self):
-        from .sony_look_as_shot import AS_SHOT
         from .sony_capture_info import LOOK_LABELS
         for value, name in ((self.luma, "亮度降噪"), (self.chroma, "彩噪降噪"),
                             (self.sharpen, "自适应锐化"), (self.strength, "LUT 强度")):
             _percent(value, name)
-        if self.mode not in ("raw", "denoise", "external", "acr") or self.fmt not in ("png", "png8", "tiff", "jpeg"):
+        if self.mode not in ("raw", "denoise", "external", "acr", "heif") or self.fmt not in ("png", "png8", "tiff", "jpeg"):
             raise ValueError("配方的来源或输出格式无效")
         if self.look not in ("none", AS_SHOT, *LOOK_LABELS) or not isinstance(self.brand, str):
             raise ValueError("配方中的机内外观或品牌风格无效")
-        if self.look == AS_SHOT and self.mode != "raw" or self.look == "none" and self.mode == "acr":
+        if ((self.look == AS_SHOT and self.mode not in ("raw", "heif"))
+                or (self.mode == "heif" and self.look != AS_SHOT) or (self.look == "none" and self.mode == "acr")):
             raise ValueError("配方的像素来源与机内外观不兼容")
         if self.detail not in ("adaptive", "classic", "off") or self.detail != "off" and (
                 self.mode != "denoise" or self.look != "none"):
@@ -123,6 +124,17 @@ class LookRecipe:
 
     def to_json(self):
         return json.dumps(dict(asdict(self), layers=self.layers.to_dict()), ensure_ascii=False, separators=(",", ":"))
+
+    @property
+    def supports_heif(self):
+        """可移用标准显影后的色表和 PP，但不能丢弃配方指定的 RAW 降噪、机内表或 DCP。"""
+        return (self.mode in ("raw", "heif") and self.look in ("none", AS_SHOT)
+                and self.layers.base_lut != PROFILE_KEY)
+
+    def for_heif(self):
+        if not self.supports_heif:
+            raise ValueError("该配方需要 RAW 显影，请选择 ARW 原片")
+        return self if self.mode == "heif" else replace(self, mode="heif", look=AS_SHOT)
 
     @classmethod
     def read(cls, text):

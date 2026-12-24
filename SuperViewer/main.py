@@ -701,7 +701,7 @@ class MainWindow(QMainWindow):
         section = self.camera_raw_panel.sony_looks
         paths = self._file_list.selected_photo_paths()
         if not paths:
-            section._message("请在照片列表中选择要导出的 ARW")
+            section._message("请在照片列表中选择要导出的 ARW 或 HEIF")
             return
         self._denoise.start_for_paths(paths, recipe=recipe, directory=directory, cache_gb=cache_gb)
 
