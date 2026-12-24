@@ -50,6 +50,43 @@ def _expected_red(controller, rgb):
     return round(result[0, 0, 0] * 255)
 
 
+@pytest.mark.parametrize("camera_raw", [False, True])
+def test_curve_histogram_stays_during_drag_and_updates_from_final_preview(window, tmp_path, camera_raw):
+    photo = tmp_path / "曲线直方图.png"
+    Image.new("RGB", (640, 400), (95, 110, 125)).save(photo)
+    select(window, photo)
+    if camera_raw:
+        panel = window.camera_raw_panel
+        panel.form.groups["曲线"].set_expanded(True)
+        form = panel.form
+    else:
+        panel = window.color_adjust_panel
+        form = _curve(window)
+    editor = form.curve_editor
+    graph = editor.graph
+    preview = window.preview_panel
+    _wait_until(lambda: graph.histogram_paths and preview._full_preview_loaded)
+    before = graph.histogram_paths
+    slider = editor.band_editors[1].slider
+    slider.setSliderDown(True)
+    slider.setValue(16)
+    _wait_until(lambda: preview.canvas._curve_frame is not None)
+    assert graph.histogram_paths is before
+    slider.setSliderDown(False)
+    _wait_until(lambda: preview._full_preview_loaded and graph.histogram_paths is not before)
+    assert graph.histogram_paths is panel.histogram.histogram_paths
+    # 直方图按浮点区间计数，画布则四舍五入为 8 位，两者可能相差一档。
+    sample = np.array([[[95, 110, 125, 255]]], dtype=np.float32) / 255
+    output = render_pixels(sample, window._photo_edit.session().state.current.recipe)
+    expected = np.minimum(255, (output[0, 0, :3] * 256).astype(int))
+    assert [c.argmax() for c in panel.histogram.histogram["channels"]] == list(expected)
+    assert rendered(preview) > 95 and abs(rendered(preview) - expected[0]) <= 1
+    panel.undo_button.click()
+    _wait_until(lambda: preview._full_preview_loaded and rendered(preview) == 95)
+    assert panel.histogram.histogram["channels"][0].argmax() == 95
+    assert graph.histogram_paths == before
+
+
 @pytest.mark.parametrize("mode", ["point", "mixed", "spatial"])
 def test_camera_point_curve_previews_before_color_and_keeps_full_image(window, tmp_path, mode):
     path = tmp_path / "分区与参数曲线.png"

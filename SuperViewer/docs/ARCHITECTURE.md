@@ -795,6 +795,13 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中�
   Camera RAW 的四段参数曲线在点曲线之前独立应用。回归见
   [图形与交互](../../app_common/tests/test_photo_edit_curve_editor.py)和
   [原生像素对照](../../app_common/tests/test_photo_edit_tone_curve.py)。
+- [`ImageInfoTabPanel_PhotoEdit.bind_curve_histogram()`](../superviewer/image_info_tab_photo_edit.py)
+  将本页顶部 `HistogramView` 的 RGB 路径同步到 Camera RAW 或调色页的每个 `CurveEditor`。
+  同一份统计只生成一次归一化路径，曲线图按自身坐标绘制在网格下层。新建、复制的曲线组
+  立即复用已有路径。照片、底图或显影版本改变时清空旧分布，按当前请求编号接收结果。
+  完整预览交付直方图后，旧面板请求失效。交互与切图回归见
+  [test_photo_edit_panels.py](../tests/test_photo_edit_panels.py)和
+  [test_photo_edit_live.py](../tests/test_photo_edit_live.py)。
 - [LiveCurvePreview](../superviewer/photo_edit_live.py) 为曲线图、滑块和数字框保留一个在途任务和最新参数。
   Camera RAW 点曲线以 `CAMERA_CURVE` 标记，直接从底图执行 Camera RAW 和全部后续调色步骤。
   含暗角、局部明暗等依赖画幅的设置时，交互帧对完整构图取样，保持画布的全分辨率源图。

@@ -663,6 +663,69 @@ def test_same_input_histogram_is_real_and_fixed_actions_fit_narrow_panel(panels)
     camera.hide()
 
 
+@pytest.mark.parametrize("tab", ["camera", "color"])
+def test_curve_background_follows_cached_selection_and_rejects_stale_results(panels, tmp_path, tab):
+    from types import SimpleNamespace
+    pytest.importorskip("app_common.photo_edit._native")
+    controller, camera, colors = panels
+    panel = camera if tab == "camera" else colors
+    form = camera.form if tab == "camera" else group_for(colors, "curves").form
+    graph = form.curve_editor.graph
+    panel.show()
+    assert wait_for(lambda: graph.histogram_paths)
+    source = panel.current_photo_path()
+    first = panel.histogram.histogram
+    assert graph.histogram_paths is panel.histogram.histogram_paths
+    assert tuple(values.argmax() for values in first["channels"]) == (66, 104, 150)
+
+    # 两张照片都有现成会话，切换时仍须立即移除旧分布，不能等新结果到达。
+    other = tmp_path / "切换直方图.png"
+    Image.new("RGB", (40, 24), (218, 149, 62)).save(other)
+    controller.ensure_loaded(str(other))
+    assert wait_for(lambda: controller.session(str(other)) is not None)
+    panel.on_photo_selected(str(other))
+    pending = panel._histogram_request
+    assert pending and not graph.histogram_paths
+    panel.accept_preview_histogram(source, first)
+    assert not graph.histogram_paths
+    assert wait_for(lambda: graph.histogram_paths)
+    assert tuple(values.argmax() for values in panel.histogram.histogram["channels"]) == (218, 149, 62)
+    assert graph.histogram_paths is panel.histogram.histogram_paths
+    panel.on_photo_selected(source)
+    assert not graph.histogram_paths
+    old = panel._histogram_request
+    panel.accept_preview_histogram(source, first)
+    panel._render_ready(source, panel, old, SimpleNamespace(histogram=None))
+    assert panel.histogram.histogram is first and graph.histogram_paths
+    assert not controller.session().dirty
+    panel.on_photo_selected("")
+    assert not graph.histogram_paths and panel.histogram.histogram is None
+    panel.hide()
+
+
+def test_duplicate_curve_groups_share_current_and_subsequent_histograms(panels):
+    pytest.importorskip("app_common.photo_edit._native")
+    controller, _, colors = panels
+    colors.show()
+    group = group_for(colors, "curves")
+    group.enabled.click()
+    assert wait_for(lambda: colors.histogram.histogram_paths)
+    group.duplicate.trigger()
+    graphs = [item.form.curve_editor.graph for item in colors.groups if item.kind == "curves"]
+    assert len(graphs) == 2
+    initial = colors.histogram.histogram_paths
+    assert all(graph.histogram_paths is initial for graph in graphs)
+    group.set_expanded(False)
+    group.form.channel_selector.setCurrentIndex(2)
+    serial = controller.session().serial
+    colors.histogram.set_histogram(colors.histogram.histogram)
+    assert all(graph.histogram_paths is colors.histogram.histogram_paths for graph in graphs)
+    assert colors.histogram.histogram_paths is not initial
+    assert controller.session().serial == serial and not group.is_expanded()
+    assert group.form.channel_selector.currentIndex() == 2
+    colors.hide()
+
+
 def test_protected_curve_limits_drag_numeric_input_and_undo(panels):
     from PyQt6.QtCore import QPoint
     controller, _, colors = panels

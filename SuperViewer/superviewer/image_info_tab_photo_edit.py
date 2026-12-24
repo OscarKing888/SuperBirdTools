@@ -25,7 +25,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
     def __init__(self,controller,parent=None):
         self.controller = controller
         self._refreshing = False
-        self._histogram_request = 0
+        self._histogram_request = None
         self._histogram_key = None
         self._target_name = ""
         self._operation_message = ""
@@ -100,6 +100,12 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
     def create_editor(self,body):
         raise NotImplementedError
 
+    def bind_curve_histogram(self, editor):
+        # 新增或复制调色步骤时也要立即显示本页已有的统计；Qt 随曲线控件销毁自动断开。
+        graph = editor.graph
+        graph.set_histogram_paths(self.histogram.histogram_paths)
+        self.histogram.paths_changed.connect(graph.set_histogram_paths)
+
     def set_target_name(self,value):
         self._target_name = value
         self._update_state()
@@ -173,35 +179,46 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
                 self.update_editor(session.state.current.recipe)
             else:
                 self.status.setText(error or ("正在读取编辑参数…" if self.current_photo_path() else ""))
-                self._histogram_key = None
-                self.histogram.set_histogram(None)
+                self._clear_histogram()
         finally:
             self._refreshing = False
+
+    def _clear_histogram(self):
+        self._histogram_key = None
+        self._histogram_request = None
+        if self.histogram.histogram is not None:
+            self.histogram.set_histogram(None)
 
     def _request_histogram(self):
         session = self._session()
         if self.isVisible() and session:
             state = session.state
             developed = self.controller.developed_input(state.source)
-            key = (state.source, state.fingerprint, state.active, state.current.recipe.signature(),
-                   developed.key if developed else None)
+            source = (state.source, state.fingerprint, state.active, developed.key if developed else None)
+            key = (source, state.current.recipe.signature())
             if key != self._histogram_key:
+                # 同一底图调参时保留最近一次分布。换片或更换显影版本时，不能冒用上一张的统计。
+                if self._histogram_key is None or self._histogram_key[0] != source:
+                    self._clear_histogram()
                 self._histogram_key = key
                 self._histogram_request = self.controller.request_render(self.current_photo_path(), self)
         else:
-            self._histogram_key = None
+            self._clear_histogram()
 
     def accept_preview_histogram(self, source, histogram):
         if self.isVisible() and self._matches(source):
             self.controller.cancel_render(self)
+            self._histogram_request = None
             self.histogram.set_histogram(histogram)
 
     def _render_ready(self,source,consumer,request_id,result):
         if consumer is self and request_id==self._histogram_request and self._matches(source):
+            self._histogram_request = None
             self.histogram.set_histogram(result.histogram)
 
     def _render_failed(self,source,consumer,request_id,error):
-        if consumer is self and request_id==self._histogram_request:
+        if consumer is self and request_id==self._histogram_request and self._matches(source):
+            self._clear_histogram()
             self._error_changed(source,error)
 
     def _error_changed(self,source,error):
@@ -334,7 +351,7 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         live = self.controller.curve_preview
         if live and live.dragging and not self.controller._closing:
             self.controller.finish_gesture()
-        self._histogram_key = None
+        self._clear_histogram()
         self.controller.cancel_render(self)
         super().hideEvent(event)
 

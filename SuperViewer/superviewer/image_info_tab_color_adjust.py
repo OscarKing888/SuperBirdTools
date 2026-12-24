@@ -81,6 +81,8 @@ class AdjustmentGroup(CollapsibleSection):
         row.addWidget(self.actions)
         body.addLayout(row)
         self.form = AdjustmentForm(kind, self.body)
+        if kind == "curves":
+            panel.bind_curve_histogram(self.form.curve_editor)
         body.addWidget(self.form)
         self.enabled.toggled.connect(lambda value: panel.set_step_enabled(self, value))
         self.form.changed.connect(lambda value, commit: panel.set_step_params(self, value, commit))

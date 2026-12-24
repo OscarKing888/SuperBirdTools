@@ -50,6 +50,7 @@ class ImageInfoTabPanel_CameraRaw(ImageInfoTabPanel_PhotoEdit):
         self.enabled = QCheckBox("启用 Camera RAW 调整",self)
         body.addWidget(self.enabled)
         self.form = CameraRawForm(self)
+        self.bind_curve_histogram(self.form.curve_editor)
         body.addWidget(self.form)
         self.enabled.toggled.connect(self._enabled_changed)
         self.form.changed.connect(self._camera_changed)
