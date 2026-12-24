@@ -319,8 +319,10 @@ RAW／降噪加载、焦点居中与键盘导航共 165 项通过，Python 编�
 
 ## 调色页分区曲线
 
-L1 调色页沿用 L2 单滚动区和固定底栏。在已有 L3 `AdjustmentGroup` 的 `body` 内，
-L4 `AdjustmentForm` 复用 L5 `CurveEditor` 和 `ScalarEditor`，控件随列宽伸缩，窄栏允许换行。
+L1 调色页与 Camera RAW 页各自沿用 L2 单滚动区和固定底栏。L3 调色的 `AdjustmentGroup`
+默认展开，Camera RAW 的“曲线”沿用默认收起。两组的 `body` 中共用 L4 `ToneCurveEditor`，
+组合 L5 分区复选框、`CurveEditor`、三行 `ScalarEditor` 和重置按钮。图与滑块随列宽伸缩，
+窄栏允许换行。两页各自保留通道选择、编辑模式和折叠状态。
 
 ```text
 [全部展开] [全部收起] [定位曲线]
@@ -336,7 +338,22 @@ L4 `AdjustmentForm` 复用 L5 `CurveEditor` 和 `ScalarEditor`，控件随列宽
   中灰       ───●─────          [  0 ]
   高光       ──●──────          [ -6 ]
   [          重置当前曲线            ]
+
+Camera RAW ▸ 曲线（展开后）
+  点曲线通道 [RGB                    ▾]
+  同一分区控件（复选框、图、三行偏移、重置当前曲线）
+  ▼ 参数曲线     高光／亮调／暗调／阴影及三个分界点
+  [             重置本组             ]
 ```
+
+鼠标悬停预览所在分区，按下后锁定该区，横向越界也不跳区。曲线图用两条细线和半透明色带
+标出固定另两点时的可调范围，实线显示实际输出。滑块、键盘与拖动使用相同上下限。
+覆盖两页的鼠标越界、键盘选区、数值联动、撤销重做、旧配方、单通道与重置、深浅色和窄栏。
+Camera RAW 的参数曲线是独立的前置处理，默认展开。重置当前曲线保留参数曲线和其他通道，
+重置本组恢复两类曲线。Camera RAW 仍保存 0–255 点对，调色仍保存 0–1 输入和输出。
+两页都由原有编辑会话负责预览、撤销和 XMP 保存。切页结束当前拖动，回来后悬停只显示范围。
+Camera RAW 窗口回归覆盖点曲线叠加反相、混合通道和暗角，逐次检查拖动中的画面、
+松手后的全分辨率结果、XMP 回读和一次撤销。布局检查使用 Viewer 的 Fusion 深浅色主题。
 
 新 RGB 曲线默认分区，自动调节按照片分布定位三个点。复选框仅切换编辑方式，折叠、切通道
 不写配方。坐标就是原有 XMP 点曲线，滑块显示相对对角线的偏移，图、键盘和数值框共享动态
@@ -351,8 +368,9 @@ L5 控件持续反馈，拖动过程中不重建表单，松手后一次更新�
 见[真实窗口交互与导出验证](../../SuperViewer/tests/test_photo_edit_live.py)。
 
 验证覆盖 [分区曲线边界和原生渲染](../../app_common/tests/test_photo_edit_tone_curve.py)、
+[色带绘制与手势](../../app_common/tests/test_photo_edit_curve_editor.py)、
 [自动估计](../../app_common/tests/test_photo_edit_auto_adjust.py) 和
-[调色页交互](../../SuperViewer/tests/test_photo_edit_panels.py)。macOS 离屏实际检查深浅色、
+[两页控件与参数](../../SuperViewer/tests/test_photo_edit_panels.py)。macOS 离屏实际检查深浅色、
 窄栏 16 pt 字体、鼠标、键盘、连续拖动、撤销、重复折叠和旧配方回读。
 用仓库三张样片的临时副本对照旧版，按全分辨率浮点 RGB 统计任一通道首次到达 0 或 1 的像素。
 三张新版结果均未新增这类像素。逆光 `DSC00286.HIF` 中原亮度在 .035～.20 的像素，

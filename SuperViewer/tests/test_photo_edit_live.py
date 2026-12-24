@@ -50,6 +50,62 @@ def _expected_red(controller, rgb):
     return round(result[0, 0, 0] * 255)
 
 
+@pytest.mark.parametrize("mode", ["point", "mixed", "spatial"])
+def test_camera_point_curve_previews_before_color_and_keeps_full_image(window, tmp_path, mode):
+    path = tmp_path / "分区与参数曲线.png"
+    Image.new("RGB", (1200, 800), (95, 90, 75)).save(path)
+    select(window, path)
+    ctl, panel, preview = window._photo_edit, window.camera_raw_panel, window.preview_panel
+    recipe = Recipe(steps=[AdjustmentStep("invert")])
+    recipe.camera.update(exposure=.25, curveShadows=12)
+    if mode == "mixed":
+        recipe.steps.append(AdjustmentStep("vibrance", {"vibrance": 16}))
+    if mode == "spatial":
+        recipe.camera["vignetteAmount"] = -50
+    ctl.edit(recipe)
+    panel.form.groups["曲线"].set_expanded(True)
+    graph = panel.form.curve_editor.graph
+    panel.findChild(QScrollArea).ensureWidgetVisible(graph)
+    _wait_until(lambda: graph.isVisible() and preview._full_preview_loaded)
+    original = preview.canvas._source_pixmap
+    before = ctl.session().state.current.recipe.validated()
+    start = graph._point(graph.points[2]).toPoint()
+    QTest.mousePress(graph, Qt.MouseButton.LeftButton, pos=start)
+    for offset in (5, 12):
+        QTest.mouseMove(graph, start - QPoint(0, offset))
+        _wait_until(lambda: preview.canvas._curve_frame is not None and not ctl.curve_preview.reading
+                    and not ctl.curve_preview._pending)
+        assert ctl.curve_preview.dragging and preview.canvas._source_pixmap is original
+        assert not preview._full_preview_loaded and graph.preview_band == 1
+        assert not preview.edit_before() and preview.preview_source_mode() == "edited"
+        if offset == 5:
+            first = _center(preview.canvas)
+    # 提高中灰后再反相，实际显示应变暗。检查混合通道和依赖完整构图的暗角。
+    live = _center(preview.canvas)
+    assert live < first
+    if mode == "mixed":
+        window.image_info_tabs.setCurrentWidget(window.color_adjust_panel)
+    else:
+        QTest.mouseRelease(graph, Qt.MouseButton.LeftButton, pos=start - QPoint(0, 12))
+    _wait_until(lambda: preview._full_preview_loaded and not ctl.curve_preview.dragging)
+    assert preview.canvas._curve_frame is None and not ctl.session().history.gesture_active
+    assert preview.get_preview_image_size() == (1200, 800)
+    assert abs(live - _center(preview.canvas)) <= 1
+    expected = ctl.renderer(ctl.session().snapshot(), proxy=False).display_image
+    assert preview.canvas._source_pixmap.toImage().convertToFormat(expected.format()) == expected
+    ctl.flush()
+    _wait_until(lambda: not ctl._saving)
+    assert RecipeStore().load(path).current.recipe == ctl.session().state.current.recipe
+    if mode == "mixed":
+        serial = ctl.session().serial
+        window.image_info_tabs.setCurrentWidget(panel)
+        QTest.mouseMove(graph, start + QPoint(0, 10))
+        assert ctl.session().serial == serial
+        QTest.mouseRelease(graph, Qt.MouseButton.LeftButton, pos=start)
+    ctl.undo()
+    assert ctl.session().state.current.recipe == before
+
+
 @pytest.mark.parametrize("graph", [False, True])
 @pytest.mark.parametrize("suffix", [None, "colorBalance", "channelMixer"])
 def test_curve_drag_paints_during_gesture_and_commits_one_exact_frame(

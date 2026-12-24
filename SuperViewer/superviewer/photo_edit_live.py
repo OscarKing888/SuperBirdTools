@@ -25,6 +25,10 @@ _FORMAT = getattr(QImage, "Format", QImage)
 _MAX_MIXED_PIXELS = 256_000
 # 这些步骤的每个输出通道只依赖同一输入通道，可一次性对灰阶表求出整条变换。
 _CHANNEL_STEPS = {"curves", "levels", "brightnessContrast", "exposure", "invert", "posterize", "colorBalance"}
+# Camera RAW 先于全部调色步骤，独立标记不会和导入配方的字符串步骤编号冲突。
+CAMERA_CURVE = object()
+_CHANNEL_CAMERA = {"exposure", "temperature", "tint", "pointCurve", "pointCurveRed", "pointCurveGreen",
+                   "pointCurveBlue", "curveHighlights", "curveLights", "curveDarks", "curveShadows", "curveSplits"}
 
 
 @dataclass
@@ -162,16 +166,26 @@ def _table_frame(bgra, recipe, view, visible, cancelled, buffers=None):
 
 def render_curve_frame(state, step_id, cache, developed, view, visible, buffers, cancelled):
     recipe = state.current.recipe
-    index = next(i for i, step in enumerate(recipe.steps) if step.id == step_id)
-    tail = Recipe(steps=[step for step in recipe.steps[index:] if step.enabled], camera_enabled=False)
-    recipe.steps = recipe.steps[:index]
-    separate = all(step.kind in _CHANNEL_STEPS for step in tail.steps)
+    if step_id is CAMERA_CURVE:
+        prefix = Recipe()
+        if any(key not in _CHANNEL_CAMERA and value != prefix.camera[key] for key, value in recipe.camera.items()):
+            # 局部明暗、锐化和暗角等依赖完整构图。仅临时绘制全幅取样，不能对灰阶表或裁切区域显影。
+            result = render_recipe(state, proxy=True, cache=cache, developed=developed,
+                                   cancelled=cancelled, histogram=False)
+            return CurveFrame(display_image(result.rgba, cancelled))
+        tail = recipe
+    else:
+        index = next(i for i, step in enumerate(recipe.steps) if step.id == step_id)
+        prefix = Recipe(recipe.camera, recipe.steps[:index], recipe.camera_enabled)
+        tail = Recipe(steps=recipe.steps[index:], camera_enabled=False)
+    state.current.recipe = prefix
+    separate = all(step.kind in _CHANNEL_STEPS for step in tail.steps if step.enabled)
     # 键只包含曲线之前的步骤。拖动中变化的控制点不影响底图，调换顺序或切换母片则不能复用。
-    key = _curve_key(state, recipe, developed)
+    key = _curve_key(state, prefix, developed)
     full = cache.get_memory(key)
     # 刚启用曲线就开始拖动时，精确缓存可能还没生成。只在前序处理为空时借用
     # 已经显示的完整原图或匹配强度的显影画面，绝不把它写回正式解码缓存。
-    use_display = full is None and buffers.image is not None and recipe.is_identity()
+    use_display = full is None and buffers.image is not None and prefix.is_identity()
     tile_key = ImageCache.key([key, view.getRect(), visible.getRect(), use_display])
     tile = cache.get_memory(tile_key)
     if not separate and view == visible:
@@ -181,7 +195,7 @@ def render_curve_frame(state, step_id, cache, developed, view, visible, buffers,
     if full is not None or tile is not None or use_display:
         if not buffers.validated:
             resolve_input_geometry(state, developed)
-            for step in recipe.steps:
+            for step in prefix.steps:
                 if step.enabled and step.kind == "colorLookup" and step.params.get("asset"):
                     load_asset(state.source, step.params["asset"])
         if use_display and (separate or tile is None):

@@ -9,6 +9,7 @@ except ImportError:
 from app_common.photo_edit.catalog import camera_defaults
 from .image_info_tab_photo_edit import ImageInfoTabPanel_PhotoEdit
 from .photo_edit_forms import CameraRawForm
+from .photo_edit_live import CAMERA_CURVE
 from .sony_look_section import SonyLookSection
 
 
@@ -72,7 +73,8 @@ class ImageInfoTabPanel_CameraRaw(ImageInfoTabPanel_PhotoEdit):
         if session:
             recipe = session.state.current.recipe.validated()
             recipe.camera = value
-            self.apply_recipe(recipe,commit)
+            point_curve = self.form.edit_path == (self.form.channel_selector.currentData(),)
+            self.apply_recipe(recipe, commit, curve_id=CAMERA_CURVE if point_curve else None)
 
     def reset_editor(self):
         session = self._session()

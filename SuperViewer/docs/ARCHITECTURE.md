@@ -787,12 +787,18 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中�
   定位提亮点，固定中灰，按高光情况回收亮部。
   [`ToneCurve`](../../app_common/photo_edit/tone_curve.py) 用原生自然样条的分段导数极值计算
   各点的可调区间。自动估计超限时等比例收缩，手动只约束正在修改的点。
-  `AdjustmentForm._tone_curve()` 让 `CurveEditor` 与三行 `ScalarEditor` 绑定同一条 RGB 总曲线。
-  仍以普通控制点写入配方，分区开关只影响编辑方式。不能无损表示的旧曲线和单色通道保留
-  自由点编辑。曲线图的采样及边界与原生渲染对照见
-  [test_photo_edit_tone_curve.py](../../app_common/tests/test_photo_edit_tone_curve.py)。
+  [`ParameterForm.curve()`](../superviewer/photo_edit_forms.py) 为 Camera RAW 与调色绑定同一
+  [`ToneCurveEditor`](../../app_common/photo_edit/qt_controls.py)，分别转换 0–255 点对与 0–1 输入输出字段。
+  分区开关只影响编辑方式。不能无损表示的旧曲线和单色通道保留自由点编辑。
+  `CurveEditor` 按 `ToneCurve.bounds()` 两端的控制点绘制范围色带，悬停选区，拖动锁定。
+  实线和边界均按原生算法采样，Camera RAW 用单调三次插值，调色用自然样条。
+  Camera RAW 的四段参数曲线在点曲线之前独立应用。回归见
+  [图形与交互](../../app_common/tests/test_photo_edit_curve_editor.py)和
+  [原生像素对照](../../app_common/tests/test_photo_edit_tone_curve.py)。
 - [LiveCurvePreview](../superviewer/photo_edit_live.py) 为曲线图、滑块和数字框保留一个在途任务和最新参数。
-  `render_for_viewer` 在首个启用的曲线前通过 `prepare_curve_cache` 留下屏幕像素。拖动中按底图指纹、
+  Camera RAW 点曲线以 `CAMERA_CURVE` 标记，直接从底图执行 Camera RAW 和全部后续调色步骤。
+  含暗角、局部明暗等依赖画幅的设置时，交互帧对完整构图取样，保持画布的全分辨率源图。
+  `render_for_viewer` 在首个启用的调色曲线前通过 `prepare_curve_cache` 留下屏幕像素。拖动中按底图指纹、
   显影版本和前序配方取用。刚启用曲线且没有前序处理时，可借用指纹匹配的完整默认预览或强度匹配的显影画面。
   通道独立时由原生渲染器计算 256 级映射，放大后只处理可见区域。
   后续步骤混合通道时提前准备适应窗口的样本，放大后按可见区域重新取样。内置色表保留最近两份编码，

@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QScrollArea, QFileDialog
 
 from app_common.photo_edit.catalog import ADJUSTMENT_TITLES,normalize_camera,normalize_adjustment
 from app_common.photo_edit.brand_luts import BRAND_LUTS
-from app_common.photo_edit.qt_controls import ScalarEditor,CurveEditor,ColorWheel
+from app_common.photo_edit.qt_controls import ScalarEditor, CurveEditor, ColorWheel, ToneCurveEditor
+from app_common.photo_edit.tone_curve import ToneCurve
 from app_common.photo_edit.model import AdjustmentStep
 from SuperViewer.superviewer.photo_edit_forms import CameraRawForm,AdjustmentForm
 from SuperViewer.superviewer.photo_edit_controller import PhotoEditController
@@ -555,6 +556,9 @@ def test_all_adjustment_forms_keep_valid_defaults_and_accept_edits():
 def test_camera_curves_color_wheel_keyboard_and_collapse_preserve_parameters(panels):
     controller,camera,_ = panels
     curve = camera.form.findChild(CurveEditor)
+    # RGB 默认保护黑白点，关闭分区后仍能用方向键调整原来的自由点。
+    camera.form.curve_protection.click()
+    assert curve.tone is None and not controller.session().dirty
     curve.selected = 1
     QTest.keyClick(curve,Qt.Key.Key_Down)
     assert controller.session().state.current.recipe.camera["pointCurve"][1][1]==254
@@ -567,6 +571,84 @@ def test_camera_curves_color_wheel_keyboard_and_collapse_preserve_parameters(pan
     group.set_expanded(False)
     assert controller.session().state.current.recipe.signature()==signature
     normalize_camera(controller.session().state.current.recipe.camera)
+
+
+def test_camera_and_color_share_controls_but_keep_separate_curves_and_history(panels):
+    controller, camera, colors = panels
+    form = camera.form
+    group = form.groups["曲线"]
+    camera.show()
+    group.set_expanded(True)
+    color = group_for(colors, "curves").form
+    graph = form.curve_editor.graph
+    assert type(form.curve_editor) is type(color.curve_editor) is ToneCurveEditor
+    assert graph.tone == color.curve_editor.graph.tone == ToneCurve()
+    assert all(control.isVisible() for control in form.band_editors)
+    session = controller.session()
+    slider = form.band_editors[0].slider
+    slider.setSliderDown(True)
+    slider.setValue(12)
+    slider.setValue(0)
+    slider.setSliderDown(False)
+    assert session.state.current.recipe.is_identity() and not session.history.can_undo
+    slider.setSliderDown(True)
+    slider.setValue(4)
+    slider.setValue(12)
+    slider.setSliderDown(False)
+    points = [[0, 0], [51, 63], [128, 128], [204, 204], [255, 255]]
+    assert session.state.current.recipe.camera["pointCurve"] == points
+    assert not session.state.current.recipe.steps and color.curve_editor.graph.tone == ToneCurve()
+    colors.undo_button.click()
+    assert session.state.current.recipe.is_identity() and not session.history.can_undo
+    camera.redo_button.click()
+    assert graph.tone.offsets == (12, 0, 0)
+    serial = session.serial
+    for index in (1, 2, 3):
+        form.channel_selector.setCurrentIndex(index)
+        assert graph.tone is None and form.curve_protection.isHidden()
+        assert all(control.isHidden() for control in form.band_editors)
+        group.set_expanded(False)
+        group.set_expanded(True)
+        form.channel_selector.setCurrentIndex(0)
+        assert graph.tone.offsets == (12, 0, 0)
+    assert session.serial == serial
+    graph.select_band(1)
+    QTest.keyClick(graph, Qt.Key.Key_Down)
+    assert session.state.current.recipe.camera["pointCurve"][2] == [128, 127]
+    assert form.band_editors[1].value() == -1
+    camera.hide()
+
+
+def test_camera_custom_curve_reset_preserves_parameter_curve_channels_and_adjustments(panels):
+    controller, camera, colors = panels
+    recipe = controller.session().state.current.recipe.validated()
+    custom = [[0, 12.5], [116.25, 123], [255, 240]]
+    red = [[0, 0], [104, 130], [255, 255]]
+    recipe.camera.update(pointCurve=custom, pointCurveRed=red, curveDarks=17, curveSplits=[23, 55, 75])
+    recipe.steps = [AdjustmentStep("curves")]
+    controller.edit(recipe)
+    form = camera.form
+    editor = form.curve_editor
+    original = controller.session().state.current.recipe.validated()
+    assert editor.graph.tone is None and editor.protection.isHidden()
+    assert editor.reset_button.text() == "重置为分区曲线"
+    form.channel_selector.setCurrentIndex(1)
+    assert editor.graph.tone is None
+    editor.reset_button.click()
+    assert form.values["pointCurveRed"] == [] and form.values["pointCurve"] == custom
+    camera.undo_button.click()
+    form.channel_selector.setCurrentIndex(0)
+    editor.reset_button.click()
+    expected = original.validated()
+    expected.camera["pointCurve"] = []
+    assert controller.session().state.current.recipe == expected and editor.graph.tone == ToneCurve()
+    colors.undo_button.click()
+    assert controller.session().state.current.recipe == original
+    assert editor.graph.tone is None and form.values["pointCurve"] == custom
+    form.reset_group("曲线")
+    assert form.values == normalize_camera({})
+    assert editor.graph.tone == ToneCurve()
+    assert controller.session().state.current.recipe.steps == original.steps
 
 
 def test_same_input_histogram_is_real_and_fixed_actions_fit_narrow_panel(panels):

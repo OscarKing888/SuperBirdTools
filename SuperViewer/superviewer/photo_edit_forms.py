@@ -16,8 +16,7 @@ from app_common.collapsible_section import CollapsibleSection
 from app_common.photo_edit.brand_luts import BRAND_LUTS
 from app_common.photo_edit.catalog import (CAMERA_GROUPS,COLOR_BANDS,HUE_BANDS,GRADE_WHEELS,VIGNETTE_STYLES,
     camera_defaults,normalize_camera,adjustment_defaults,normalize_adjustment)
-from app_common.photo_edit.qt_controls import ScalarEditor,CurveEditor,ColorWheel
-from app_common.photo_edit.tone_curve import BAND_NAMES, ToneCurve
+from app_common.photo_edit.qt_controls import ScalarEditor, ToneCurveEditor, ColorWheel
 from .rarity_badge import ColorButton
 
 
@@ -38,6 +37,7 @@ class ParameterForm(QWidget):
         self.values = deepcopy(values)
         self.normalizer = normalizer
         self._bindings = []
+        self.edit_path = ()
 
     def _path(self,path):
         return path() if callable(path) else (path,) if isinstance(path,str) else path
@@ -62,7 +62,12 @@ class ParameterForm(QWidget):
             self.refresh()
             return
         self.refresh()
-        self.changed.emit(deepcopy(self.values),commit)
+        self._notify(commit, parts)
+
+    def _notify(self, commit, path=()):
+        # 松开时参数可能与最后一次移动相同，仍需按原编辑字段结束这次拖动。
+        self.edit_path = path
+        self.changed.emit(deepcopy(self.values), commit)
 
     def set_values(self,values):
         self.values = self.normalizer(values)
@@ -122,23 +127,34 @@ class ParameterForm(QWidget):
         layout.addRow(label,button)
         return button
 
+    def curve(self, layout, path, *, camera_raw=False):
+        editor = self.curve_editor = ToneCurveEditor(self, camera_raw=camera_raw)
+        self.curve_protection = editor.protection
+        self.band_editors = editor.band_editors
+        layout.addRow(editor)
+
+        def update():
+            parts = path()
+            values = self.get(parts)
+            if camera_raw:
+                points = [(x / 255, y / 255) for x, y in values]
+            else:
+                points = [(p["input"], p["output"]) for p in values]
+            editor.set_points(points, master=parts in (("pointCurve",), ("master",)))
+
+        def change(points, commit):
+            # 两个原生步骤使用不同的坐标单位和恒等表示，保留旧配方的自由点精度。
+            if camera_raw:
+                values = [[x * 255, y * 255] for x, y in points]
+            else:
+                values = [dict(input=x, output=y) for x, y in points or [(0, 0), (1, 1)]]
+            self.patch(path, values, commit)
+
+        self._bindings.append(update)
+        editor.changed.connect(change)
+
 
 class CameraRawForm(ParameterForm):
-    def curve(self,layout,path):
-        editor = CurveEditor(self)
-        layout.addRow(editor)
-        def update():
-            values = self.get(path)
-            editor.set_points([[a/255,b/255] for a,b in values])
-        self._bindings.append(update)
-        def changed(points,commit):
-            self.patch(path,[[x*255,y*255] for x,y in points],commit)
-        editor.changed.connect(changed)
-        reset = QPushButton("重置当前曲线",self)
-        reset.clicked.connect(lambda:self.patch(path,[]))
-        layout.addRow(reset)
-        return editor
-
     def __init__(self,parent=None):
         super().__init__(camera_defaults(),normalize_camera,parent)
         self.groups = {}
@@ -148,8 +164,18 @@ class CameraRawForm(ParameterForm):
             group = CollapsibleSection(title,expanded=index<2,parent=self)
             self.groups[title] = group
             body = form_layout(group.body)
+            fields = body
+            if title == "曲线":
+                channel = self.channel_selector = self.choice(body, "点曲线通道", (
+                    ("pointCurve", "RGB"), ("pointCurveRed", "红"),
+                    ("pointCurveGreen", "绿"), ("pointCurveBlue", "蓝")))
+                self.curve(body, lambda channel=channel: (channel.currentData(),), camera_raw=True)
+                # 参数曲线先于点曲线生效，分界点只控制这里的四段明暗。
+                parametric = CollapsibleSection("参数曲线", expanded=True, parent=group.body)
+                body.addRow(parametric)
+                fields = form_layout(parametric.body)
             for scalar in scalars:
-                self.scalar(body,scalar.label,scalar.key,scalar.minimum,scalar.maximum,scalar.decimals)
+                self.scalar(fields,scalar.label,scalar.key,scalar.minimum,scalar.maximum,scalar.decimals)
             if title=="效果":
                 self.choice(body,"暗角样式",VIGNETTE_STYLES,path="vignetteStyle")
                 seed = QDoubleSpinBox(self)
@@ -162,12 +188,9 @@ class CameraRawForm(ParameterForm):
                         seed.setValue(self.values["seed"])
                 self._bindings.append(update_seed)
                 body.addRow("颗粒种子",seed)
-            elif title=="曲线":
-                for i,label in enumerate(("阴影分区","中间分区","高光分区")):
-                    self.scalar(body,label,("curveSplits",i),0,100)
-                channel = self.choice(body,"点曲线通道",(("pointCurve","RGB"),("pointCurveRed","红"),
-                    ("pointCurveGreen","绿"),("pointCurveBlue","蓝")))
-                self.curve(body,lambda channel=channel:(channel.currentData(),))
+            elif title == "曲线":
+                for i, label in enumerate(("阴影分区", "中间分区", "高光分区")):
+                    self.scalar(fields, label, ("curveSplits", i), 0, 100)
             elif title=="颜色混合器":
                 channel = self.choice(body,"调整",(("hslHue","色相"),("hslSat","饱和度"),("hslLum","明亮度")))
                 for i,label in enumerate(COLOR_BANDS):
@@ -198,8 +221,10 @@ class CameraRawForm(ParameterForm):
                  "颜色混合器":["hslHue","hslSat","hslLum"],"色彩分级":[key for key,_ in GRADE_WHEELS]}.get(title,[])
         for key in keys:
             self.values[key] = defaults[key]
+        if title == "曲线":
+            self.curve_protection.setChecked(True)
         self.refresh()
-        self.changed.emit(deepcopy(self.values),True)
+        self._notify(True)
 
 
 class AdjustmentForm(ParameterForm):
@@ -226,7 +251,7 @@ class AdjustmentForm(ParameterForm):
             def prefix():
                 return ("master",) if channel.currentData()=="master" else ("per_channel",channel.currentData())
             if kind=="curves":
-                self._tone_curve(body,prefix)
+                self.curve(body, prefix)
             else:
                 for key,label,lo,hi,decimals in (("in_black","输入黑场",0,1,3),("in_white","输入白场",0,1,3),
                     ("gamma","中间调",.01,9.99,2),("out_black","输出黑场",0,1,3),("out_white","输出白场",0,1,3)):
@@ -318,72 +343,6 @@ class AdjustmentForm(ParameterForm):
                 self.scalar(body,label,lambda i=i:("adjustments",channel.currentData(),i))
             self.check(body,"相对调整（关闭为绝对）","relative")
         self.refresh()
-
-    def _tone_curve(self, body, path):
-        protect = self.curve_protection = QCheckBox("分区调节（保护黑白点）", self)
-        protect.setToolTip("按暗部、中灰和高光调节，自动限制范围。取消勾选可自由增删曲线点。")
-        protect.setChecked(True)
-        protect.toggled.connect(self.refresh)
-        body.addRow(protect)
-        graph = CurveEditor(self, smooth=True)
-        body.addRow(graph)
-
-        def change(points, commit):
-            # 拖回初始直线时恢复原有两点表示，避免为无变化的手势增加撤销记录。
-            if commit and graph.tone is not None and list(map(tuple, points)) == ToneCurve().points:
-                points = [(0, 0), (1, 1)]
-            self.patch(path, [dict(input=x, output=y) for x, y in points], commit)
-
-        def adjust(index, value, commit):
-            if graph.tone is not None:
-                graph.selected = index + 1
-                curve = graph.tone.adjust(index, value)
-                # 单击滑块手柄也会收到释放信号。不能因此把未编辑的直线改写成五点。
-                if curve == graph.tone and len(self.get(path)) < 5:
-                    graph.update()
-                    return
-                change(curve.points, commit)
-
-        graph.changed.connect(change)
-        self.band_editors = []
-        for index, name in enumerate(BAND_NAMES):
-            control = ScalarEditor(parent=self)
-            control.setAccessibleName(name)
-            control.slider.setAccessibleName(name + "滑块")
-            control.spin.setAccessibleName(name + "数值")
-            control.changed.connect(lambda value, commit, i=index: adjust(i, value, commit))
-            self.band_editors.append(control)
-            body.addRow(name, control)
-
-        reset = QPushButton(self)
-        body.addRow(reset)
-
-        def reset_current():
-            if path() == ("master",):
-                protect.setChecked(True)
-            change([(0, 0), (1, 1)], True)
-
-        reset.clicked.connect(reset_current)
-
-        def update():
-            master = path() == ("master",)
-            points = [(p["input"], p["output"]) for p in self.get(path)]
-            # 只有无损可表达的总曲线能切换分区。单色通道和旧配方仍逐点编辑。
-            curve = ToneCurve.from_points(points) if master else None
-            protect.setVisible(curve is not None)
-            reset.setText("重置为分区曲线" if master and curve is None else "重置当前曲线")
-            tone = curve if protect.isChecked() else None
-            graph.set_points(points, tone=tone)
-            for index, control in enumerate(self.band_editors):
-                body.labelForField(control).setVisible(tone is not None)
-                control.setVisible(tone is not None)
-                if tone is not None:
-                    low, high = tone.bounds(index)
-                    control.set_range(low, high)
-                    control.set_value(tone.offsets[index])
-                    control.setToolTip(f"输入灰阶 {tone.inputs[index]}，可调偏移 {low:+d} 至 {high:+d}。")
-
-        self._bindings.append(update)
 
     def show_auto_values(self):
         """Expose the automatically estimated channel without editing the recipe."""

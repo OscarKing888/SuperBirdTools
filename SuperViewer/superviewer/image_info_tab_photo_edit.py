@@ -330,6 +330,10 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
             self.refresh_ui()
 
     def hideEvent(self,event):
+        # 两页都可能在曲线拖动中被切走，松开事件丢失时也要结束手势并同步表单。
+        live = self.controller.curve_preview
+        if live and live.dragging and not self.controller._closing:
+            self.controller.finish_gesture()
         self._histogram_key = None
         self.controller.cancel_render(self)
         super().hideEvent(event)
