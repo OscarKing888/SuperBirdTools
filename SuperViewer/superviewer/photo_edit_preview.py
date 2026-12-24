@@ -33,7 +33,7 @@ class PhotoEditPreviewBridge(QObject):
     def __init__(self,owner,controller,ab,camera_panel,color_panel):
         super().__init__(owner)
         self.controller,self.ab,self.panels = controller,ab,(camera_panel,color_panel)
-        self.sony_section = camera_panel.sony_looks
+        self.sony_section = color_panel.sony_looks
         self.inputs = controller.camera_inputs = CameraRawInputs(self.sony_section, ab)
         self.curves = controller.curve_preview = LiveCurvePreview(controller, ab, self._invalidate)
         self.sony_section.applied.connect(self._show_sony_look)
@@ -42,7 +42,7 @@ class PhotoEditPreviewBridge(QObject):
         self.sony_section.original_requested.connect(self._show_sony_original)
         self._sony_looks = {}
         self._sony_comparison = {}
-        self._denoise_after_drag = None
+        self._development_after_drag = None
         self._changing_sony_view = False
         self._view_state = {}
         self._requests = {}
@@ -78,10 +78,10 @@ class PhotoEditPreviewBridge(QObject):
         if preview in self._sony_looks:
             self.activate_editing(preview.source_identity_path())
         else:
-            self.sony_section.cancel_pending_preview()
+            self.sony_section.comparison.clear()
 
     def _target_changing(self, source):
-        self._denoise_after_drag = None
+        self._development_after_drag = None
         preview = self.ab.active_panel()
         if self.inputs.current(source, preview) is None:
             self.inputs.select(preview, None)
@@ -93,11 +93,12 @@ class PhotoEditPreviewBridge(QObject):
         if source_key(source)==source_key(preview.source_identity_path()):
             self.look_overlay.clear(preview)
             developed = self.inputs.current(source, preview)
-            if not developed and (self._sony_comparison.pop(preview, None) or self.sony_section.preview_pending()):
+            # 在同一页继续调色时，上方刚选的降噪、PP 和 LUT 仍应作为这次调色的底图。
+            if not developed and not self.sony_section.preview_pending() and self._sony_comparison.pop(preview, None):
                 self.sony_section.sync_comparison(False)
+            self.sony_section.comparison.clear()
             if self._sony_looks.pop(preview, None) is not None:
                 preview.refresh_edited_preview()
-            self.sony_section.cancel_pending_preview()
             # 用户执行编辑动作后必须看到结果，即使上一次停留在“调整前”。
             self._set_sony_view(preview, before=False)
 
@@ -106,21 +107,23 @@ class PhotoEditPreviewBridge(QObject):
         if (self._suspended or self.controller._closing
                 or source_key(source) != source_key(preview.source_identity_path())):
             return
-        if self.curves.dragging and self.curves.targets(preview):
-            # 不打断进行中的手势。只记录显影目录，松手时再核对该结果仍属于当前选择。
-            self._denoise_after_drag = (preview, source, result.workspace)
-            return
         # 仅对照原片也能复用已完成的降噪。未预览的品牌 LUT 不叠入调色。
-        self._remember_development(preview, source, result, result.base_strength, "Camera RAW 降噪")
+        if not self._remember_development(preview, source, result, result.base_strength, "内置降噪"):
+            return
         self._sony_looks.pop(preview, None)
         self._sony_comparison.pop(preview, None)
         self.controller.state_changed.emit(source)
 
     def _remember_development(self, preview, source, result, strength, label):
+        if self.curves.dragging and self.curves.targets(preview):
+            # 只记目录和已应用的强度，不持有整幅图。松手后核对当前选择再换底图。
+            self._development_after_drag = (preview, source, result.workspace, strength, label)
+            return False
         self.curves.cancel(preview)
         size = result.image.width(), result.image.height()
         display = result.image if result.brand_strength == strength else None
         self.inputs.select(preview, CameraRawInput(source_key(source), result.workspace, strength, size, label, display))
+        return True
 
     def _show_sony_original(self, source):
         preview = self.ab.active_panel()
@@ -161,7 +164,8 @@ class PhotoEditPreviewBridge(QObject):
             pp = self.sony_section.pp.value
             if pp and pp.active:
                 description = f"PP 模拟 · {pp.label} {pp.strength}% · {description}"
-            self._remember_development(preview, source, result, brand_strength, description)
+            if not self._remember_development(preview, source, result, brand_strength, description):
+                return
         session = self.controller.session(source)
         if session and not session.state.current.recipe.is_identity():
             # 已有调整必须在新母片上重算，不能用裸显影图覆盖调色结果。
@@ -241,13 +245,15 @@ class PhotoEditPreviewBridge(QObject):
     def _state_changed(self,source):
         if self._suspended:
             return
-        if self._denoise_after_drag and not self.curves.dragging:
-            preview, path, workspace = self._denoise_after_drag
-            self._denoise_after_drag = None
+        if self._development_after_drag and not self.curves.dragging:
+            preview, path, workspace, strength, label = self._development_after_drag
+            self._development_after_drag = None
             result = self.sony_section.current_result()
             if (preview is self.ab.active_panel() and result is not None and result.workspace is workspace
                     and source_key(path) == source_key(preview.source_identity_path())):
-                self._denoised_ready(path, result)
+                self._remember_development(preview, path, result, strength, label)
+                self._sony_looks.pop(preview, None)
+                self.controller.state_changed.emit(path)
                 if source_key(source) == source_key(path):
                     return  # 新底图已触发两页同步及一次最终渲染。
         session = self.controller.session(source)

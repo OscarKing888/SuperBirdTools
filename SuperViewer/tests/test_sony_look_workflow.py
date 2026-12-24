@@ -1,4 +1,4 @@
-"""真实 Camera RAW 面板中的配方、对比、风格管理与批量工具。"""
+"""真实调色页的显影配方、对比、风格管理与批量工具。"""
 from dataclasses import replace
 from pathlib import Path
 import threading
@@ -7,7 +7,7 @@ import pytest
 from PyQt6.QtCore import Qt, QPoint
 from PyQt6.QtGui import QIcon
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QScrollArea
 
 from app_common.photo_edit.brand_luts import brand_lut_path
 from app_common.photo_edit.local_luts import import_local_lut, local_lut_labels
@@ -16,12 +16,50 @@ from image_denoise.types import DenoiseCancelled
 
 from SuperViewer.superviewer import sony_look_batch as batch, sony_look_library as library
 from SuperViewer.superviewer.sony_look_recipe import BUILTIN_RECIPES, LookLayers, LookRecipe
+from SuperViewer.superviewer.sony_look_section import SonyLookSection
 from SuperViewer.tests.test_directory_selection_responsiveness import window, _wait_until
 from SuperViewer.tests.test_sony_look_panel import _open
 
 
 def ready(s):
     return not s._job and not s._want_preview and s._selection() in s._results
+
+
+def test_color_tab_owns_development_and_navigates_all_groups(window, tmp_path, monkeypatch):
+    section, _, calls = _open(window, tmp_path, monkeypatch, choose=None)
+    tabs, panel = window.image_info_tabs, window.color_adjust_panel
+    legacy = tabs.indexOf(window.camera_raw_panel)
+    assert legacy >= 0 and not tabs.isTabVisible(legacy)
+    assert tabs.currentWidget() is panel and tabs.isTabVisible(tabs.indexOf(panel))
+    assert window.findChildren(SonyLookSection) == [section]
+    assert section is window._photo_edit_preview.sony_section
+    assert panel.isAncestorOf(section) and not window.camera_raw_panel.isVisible()
+    assert len(window.camera_raw_panel.form.groups) == 7
+    scroll = panel.findChild(QScrollArea)
+    curve = next(group for group in panel.groups if group.kind == "curves")
+    ordered = (panel.locate_curve, section.denoise_group, section.lut_group,
+               section.output_area, panel.histogram, panel.auto_button, curve)
+    assert all(scroll.widget().isAncestorOf(widget) for widget in ordered)
+    assert all(a.mapTo(scroll.widget(), QPoint()).y() < b.mapTo(scroll.widget(), QPoint()).y()
+               for a, b in zip(ordered, ordered[1:]))
+    assert section.lut_group.isAncestorOf(section.pp.group)
+    assert panel.export_button.text() == "导出调整…"
+    assert panel.export_button.geometry().top() > scroll.geometry().bottom()
+    _wait_until(lambda: window._photo_edit.session() is not None)
+    panel.locate_curve.setFocus()
+    QTest.keyClick(panel.locate_curve, Qt.Key.Key_Tab)
+    assert section.extra.recipe.hasFocus()
+    initial = section.extra.value(), window._photo_edit.session().serial, list(calls)
+    for expanded in (False, True, False):
+        QTest.keyClick(panel.expand_all if expanded else panel.collapse_all, Qt.Key.Key_Space)
+        QApplication.processEvents()
+        assert all(g.is_expanded() == expanded for g in (section.denoise_group, section.lut_group, *panel.groups))
+        assert section.preview_check.isVisible() and section.export_button.isVisible()
+        QTest.keyClick(panel.locate_curve, Qt.Key.Key_Space)
+        _wait_until(lambda: not panel._reveal_timer.isActive() and curve.header_button.hasFocus())
+        assert 0 <= curve.mapTo(scroll.viewport(), QPoint()).y() < 10
+        assert not section.pp.advanced.is_expanded()
+        assert (section.extra.value(), window._photo_edit.session().serial, calls) == initial
 
 
 def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_path, monkeypatch):
@@ -38,7 +76,7 @@ def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_pat
     x.more.click()
     assert x.cache_row.isVisible() and x.color.isVisible()
     assert s.denoise_group.title() == "降噪与细节"
-    assert s.lut_group.title() == "外观与 LUT"
+    assert s.lut_group.title() == "外观、PP 与 LUT"
     denoise = (s.mode, x.recommend, s.luma, s.chroma, s.detail_check, s.sharpen, x.subject, x.capacity)
     looks = (s.look, x.base, s.brand, s.brand_strength, x.more, x.gallery_toggle, x.color, s.import_button)
     shared = (x.recipe, x.save, s.preview_check, x.compare, s.format, s.directory, s.export_button, x.batch, s.status)

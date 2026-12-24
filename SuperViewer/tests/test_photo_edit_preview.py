@@ -13,7 +13,7 @@ from SuperViewer.tests.test_directory_selection_responsiveness import window,_AP
 def select(window,path):
     window.show()
     window._on_file_selected_from_list(str(path))
-    window.image_info_tabs.setCurrentWidget(window.camera_raw_panel)
+    window.image_info_tabs.setCurrentWidget(window.color_adjust_panel)
     _wait_until(lambda:window._photo_edit.session(str(path)) is not None)
 
 
@@ -70,7 +70,7 @@ def test_a_b_share_recipe_but_before_and_view_modes_are_independent(window,tmp_p
     assert all(p.get_preview_image_size()==(1440,960) for p in (window.preview_a,window.preview_panel))
     assert window.preview_panel.edit_before() and not window.preview_a.edit_before()
     window.ab_preview.activate("a")
-    assert window.camera_raw_panel._target_name=="A"
+    assert window.color_adjust_panel._target_name=="A"
     assert window._photo_edit.session().state.current.recipe.camera["exposure"]==1
 
 
@@ -273,7 +273,7 @@ def test_held_navigation_blocks_edit_render_until_final_committed_selection(wind
     assert not calls and not preview._full_preview_timer.isActive()
     assert preview.get_preview_image_size()==(128,96)
     window._on_file_selected_from_list(str(photos[2]))
-    # “调整前”的原图加载与 Camera RAW 页的直方图渲染分别完成，二者没有固定先后。
+    # “调整前”的原图加载与调色页的直方图渲染分别完成，二者没有固定先后。
     _wait_until(lambda:preview._full_preview_loaded and bool(calls))
     assert all(source==str(photos[2]) for source in calls)
     assert window._photo_edit.session().state.source==str(photos[2])

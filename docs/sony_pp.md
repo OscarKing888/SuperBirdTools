@@ -4,17 +4,17 @@
 
 在仓库根目录运行 `./.venv/bin/python3 -m SuperViewer.entry`。Windows 64 位使用 `.\.venv\Scripts\python.exe -m SuperViewer.entry`。
 
-1. 选中 Sony ARW，打开 **Camera RAW → 外观与 LUT → Sony PP 模拟**。初始关闭。要排除机内创意外观，点击「改用标准 RAW 显影」。使用内置降噪时选「无机内外观」。若已用标准底图就无需切换。
+1. 选中 Sony ARW，打开 **调色 → 外观、PP 与 LUT → Sony PP 模拟**。初始关闭。要排除机内创意外观，点击「改用标准 RAW 显影」。使用内置降噪时选「无机内外观」。若已用标准底图就无需切换。
 2. 基础色彩配置选「无」，选择 **REALA ACE A**，保留原照白平衡。试选品牌风格「拍鸟 · 尼康 Standard」45%。也可以关闭品牌，单独查看 PP。两项强度都可独立调整。
 3. 点「四图对照」。左上为当前显影底图，右上为仅品牌或个人 LUT，左下为仅 PP，右下为 PP 后叠加 LUT。四图共用上游曝光、降噪、细节、基础校色及同一视野。关闭其中一层时对应的两组画面会相同。四图停在外观导出阶段，后续调色不参与。
 4. 滚轮以指针为中心同步缩放，在任一格拖动或按方向键同步平移。点「100%」查看细节，点「适应窗口」复位。可让对照窗保持打开再调面板，完整显影完成时四图更新并保留视野。Esc 退出对照。浏览、缩放和悬停都不会提交编辑、配方或 XMP。
 5. 展开「高级参数」微调。改参数后显示「自定义」，仍记住原预设。「恢复预设」恢复菜单值及 100% 强度，保留白平衡开关。取消「启用」可暂时旁路并保留改动。切换其他照片不会自动套用。
-6. 用上方「处理配方 → 存为…」保存整套设置以便跨照片使用，选中多张 ARW 后可点「批量应用」。用「保存到 XMP」将设置写入配对 ARW 的同名侧车。下次点「恢复 XMP」，也可「从 XMP 导入…」读取其他原片或成片的显影快照。个人 LUT 仍需在本机库中可用。
-7. 「导出外观」或「导出降噪与外观」保存完整尺寸的处理结果。TIFF 和默认 PNG 为 16 位，另可选 8 位 PNG 或 JPEG。如继续在调色页编辑，用「导出调整…」或调色页「导出…」保存合成结果。输出文件与同名 XMP 成对发布，重名自动编号，保留原片。
+6. 用上方「显影配方 → 存为…」保存整套设置以便跨照片使用，选中多张 ARW 后可点「批量导出」。用「保存到 XMP」将设置写入配对 ARW 的同名侧车。下次点「恢复 XMP」，也可「从 XMP 导入…」读取其他原片或成片的显影快照。个人 LUT 仍需在本机库中可用。
+7. 「导出外观」或「导出降噪与外观」保存完整尺寸的处理结果。TIFF 和默认 PNG 为 16 位，另可选 8 位 PNG 或 JPEG。如在下方继续调色，用页底的「导出调整…」保存合成结果。输出文件与同名 XMP 成对发布，重名自动编号，保留原片。
 
 ### 直接打开 HIF
 
-选中 HIF、HEIF 或 HEIC 后，**Camera RAW → 外观与 LUT** 直接使用当前成片。可以选基础校色、Sony PP、品牌或个人 LUT，做四图对照、保存配方、批量应用和全幅导出，无需同名 ARW。支持有可用色彩标记的单幅 SDR RGB 成片，8、10、12 位按满量程展开为 RGB16。PQ / HLG、多图或带透明度的输入会提示不支持。
+选中 HIF、HEIF 或 HEIC 后，**调色 → 外观、PP 与 LUT** 直接使用当前成片。可以选基础校色、Sony PP、品牌或个人 LUT，做四图对照、保存配方、单张和批量导出，无需同名 ARW。支持有可用色彩标记的单幅 SDR RGB 成片，8、10、12 位按满量程展开为 RGB16。PQ / HLG、多图或带透明度的输入会提示不支持。
 
 成片保留拍摄时的白平衡。RAW 降噪、重新选择机内创意外观、配方白平衡及 Adobe Color 近似需要选择 ARW。只包含显影后色表与 PP 的标准 RAW 配方可以导入 HEIF。直接在 HIF 上点「保存到 XMP」只更新同名侧车中的 `sony_look_recipe.heif_recipe`，保留同一侧车内 ARW 的 `recipe`。命令行可用 `--sony-look render --mode heif --raw 照片.HIF --brand-lut bird_n --folder pp-work`。
 
@@ -53,7 +53,7 @@
 
 `LookLayers.before_pp()` 标识原照白平衡下的 PP 前底图，`before_brand()` 包含 PP。更换品牌可直接复用 PP 结果。PP 全强度端点独立按上游签名、版本、颜色参数和实际解码增益缓存。改变白平衡需要另一份解码和相应降噪预测。只改 PP 强度重混原照和全强度端点，再计算非线性的品牌 LUT。关闭或 0% 直接沿用旧管线。拖动在主画布临时显示最长边 1100 像素的可见区域，缺少白平衡端点时等待重新显影。正式预览和导出始终读取全分辨率结果。
 
-[处理配方](../SuperViewer/superviewer/sony_look_recipe.py) 的 `layers.pp` 包含预设 ID、模型版本、参数快照、启用、自定义、强度和白平衡开关。无该字段的旧配方按关闭处理。[侧车读写](../SuperViewer/superviewer/sony_look_xmp.py) 通过 `PhotoMetaDataXMP` 保存 `XMP-superpicky:sony_look_recipe`。带 PP 快照的成片移除可执行原片指令，使用 `photo_edit_baked.input.development.look_recipe` 留档，重开不会二次执行。只在用户明确导入时还原显影参数。
+[显影配方](../SuperViewer/superviewer/sony_look_recipe.py) 的 `layers.pp` 包含预设 ID、模型版本、参数快照、启用、自定义、强度和白平衡开关。无该字段的旧配方按关闭处理。[侧车读写](../SuperViewer/superviewer/sony_look_xmp.py) 通过 `PhotoMetaDataXMP` 保存 `XMP-superpicky:sony_look_recipe`。带 PP 快照的成片移除可执行原片指令，使用 `photo_edit_baked.input.development.look_recipe` 留档，重开不会二次执行。只在用户明确导入时还原显影参数。
 
 ## 命令行与复测
 

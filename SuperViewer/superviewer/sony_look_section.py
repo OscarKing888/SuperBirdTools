@@ -1,4 +1,4 @@
-"""Camera RAW 页内的降噪和外观分组，共用一套配方、预览和显影任务。"""
+"""调色页的降噪和外观分组，共用一套配方、预览和显影任务。"""
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -120,6 +120,7 @@ class ViewportChoice:
 
 class SonyLookSection(QWidget):
     applied = pyqtSignal(str, str, object, int)
+    preview_pending_changed = pyqtSignal()
     denoised_ready = pyqtSignal(str, object)
     target_changing = pyqtSignal(str)
     original_requested = pyqtSignal(str)
@@ -151,6 +152,7 @@ class SonyLookSection(QWidget):
         self._last_camera_look = None
         self._as_shot_available = False
         self._action = ""
+        self._reported_pending = False
         self._want_export = self._want_preview = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -162,7 +164,7 @@ class SonyLookSection(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         self.recipe_area = QWidget(self)
         self.denoise_group = CollapsibleSection("降噪与细节", self)
-        self.lut_group = CollapsibleSection("外观与 LUT", self)
+        self.lut_group = CollapsibleSection("外观、PP 与 LUT", self)
         self.output_area = QWidget(self)
         for widget in (self.recipe_area, self.denoise_group, self.lut_group, self.output_area):
             body.addWidget(widget)
@@ -270,7 +272,7 @@ class SonyLookSection(QWidget):
             control.setMinimumWidth(0)
             form.addRow(label, control)
 
-        recipe.addRow("处理配方", extra.recipe_row)
+        recipe.addRow("显影配方", extra.recipe_row)
         recipe.addRow(extra.editor)
 
         field(denoise, "配对原片", self.raw_field)
@@ -306,7 +308,7 @@ class SonyLookSection(QWidget):
         field(output, "输出目录", self.directory)
         actions = QHBoxLayout()
         self.export_button = QPushButton("导出外观", self.output_area)
-        self.export_button.setToolTip("保存降噪与外观两组的显影结果。要同时导出常规调整和调色，请使用底部的“导出调整”。")
+        self.export_button.setToolTip("仅保存降噪和外观效果。要包含下方的调色步骤，请使用页底的“导出调整…”。")
         actions.addWidget(self.export_button)
         actions.addWidget(extra.batch)
         output.addRow(actions)
@@ -774,6 +776,7 @@ class SonyLookSection(QWidget):
         self._schedule()
 
     def _schedule(self):
+        self._notify_pending()
         self._timer.stop()
         if self._suspended or self._closing or not self.photo:
             return
@@ -847,6 +850,7 @@ class SonyLookSection(QWidget):
                 self._want_preview = False
                 self.pp.live.cancel()
                 self.applied.emit(str(self.photo), key.brand_lut or label, result.image, strength)
+                self._notify_pending()
                 if self._action != "export":
                     self._message(f"{title} · {result.image.width()} × {result.image.height()}", result.detail)
                 self.comparison.changed()
@@ -978,6 +982,7 @@ class SonyLookSection(QWidget):
         self.comparison.clear()
         self._stop_helpers()
         self._want_export = self._want_preview = False
+        self._notify_pending()
         self._timer.stop()
         if self._job:
             self._job.stop()
@@ -1058,12 +1063,20 @@ class SonyLookSection(QWidget):
     def cancel_pending_preview(self):
         self.comparison.clear()
         self._want_preview = False
+        self._notify_pending()
         if (self._action in ("render", "blend") and not self._want_export
                 and self._job_key.mode not in ("denoise", "acr")):
             self._job.stop()
 
     def preview_pending(self):
-        return self._want_preview
+        return self._want_preview and self._selection() is not None
+
+    def _notify_pending(self):
+        # 合并定时器、显影和混合都属于同一次底图更新。缺少配对原片时仍可做普通调色。
+        pending = self.preview_pending()
+        if pending != self._reported_pending:
+            self._reported_pending = pending
+            self.preview_pending_changed.emit()
 
     def set_suspended(self, value):
         if self._suspended == bool(value):

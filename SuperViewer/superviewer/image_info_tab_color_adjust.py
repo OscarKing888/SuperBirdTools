@@ -1,4 +1,4 @@
-"""Flat adjustment groups backed by the existing ordered, repeatable recipe."""
+"""调色页按显影、外观和有序调色步骤排列，共用一个滚动区。"""
 from copy import deepcopy
 import html
 from pathlib import Path
@@ -15,9 +15,10 @@ from app_common.file_browser._browser_core import _get_cached_actual_path
 from app_common.photo_edit.catalog import ADJUSTMENT_TITLES, adjustment_defaults
 from app_common.photo_edit.auto_adjust import auto_step_mode, can_auto_adjust
 from app_common.photo_edit.model import AdjustmentStep
-from .image_info_tab_photo_edit import ImageInfoTabPanel_PhotoEdit
+from .image_info_tab_photo_edit import ImageInfoTabPanel_PhotoEdit, add_action_row
 from .photo_edit_forms import AdjustmentForm
 from .photo_edit_controller import source_key
+from .sony_look_section import SonyLookSection
 
 
 def adjustment_sections(steps):
@@ -127,12 +128,46 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
 
     def create_ui(self):
         super().create_ui()
-        self.apply_all_button = QPushButton("应用到全部图片", self)
+        self.export_button.setToolTip("导出当前底图和所有已应用的调整，包含降噪、PP/LUT 和调色效果。")
+        self.reset_button.setToolTip("重置调色步骤，保留当前底图、降噪和外观。")
+        self.apply_all_button = QPushButton("应用调色到全部图片", self)
         self.apply_all_button.setToolTip(
-            "用当前照片的调色步骤替换当前列表（筛选后）全部图片的调色步骤，包括顺序和启用状态；"
-            "各图片的 Camera RAW 参数和编辑底图保持不变。仅写 XMP，不修改原图。")
+            "将当前调色步骤、顺序和启用状态应用到筛选后的全部图片。"
+            "保留每张照片的底图、降噪、外观及 Camera RAW 参数。仅写 XMP，不修改原图。")
         self.apply_all_button.clicked.connect(self._apply_all)
         self.layout().insertWidget(self.layout().count() - 1, self.apply_all_button)
+
+    def scroll_page(self):
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.expand_all = QPushButton("全部展开", page)
+        self.collapse_all = QPushButton("全部收起", page)
+        self.locate_curve = QPushButton("定位曲线", page)
+        self.locate_curve.setToolTip("展开并定位第一个曲线组，不改变已有效果。")
+        self.expand_all.clicked.connect(lambda: self.set_groups_expanded(True))
+        self.collapse_all.clicked.connect(lambda: self.set_groups_expanded(False))
+        self.locate_curve.clicked.connect(
+            lambda: self._reveal_group(next(group for group in self.groups if group.kind == "curves")))
+        add_action_row(layout, self.expand_all, self.collapse_all, self.locate_curve)
+        # 显影可以独立读取原片，在编辑会话载入前也可使用。
+        self.sony_looks = SonyLookSection(page)
+        self.sony_looks.preview_pending_changed.connect(self._update_actions)
+        layout.addWidget(self.sony_looks)
+        layout.addWidget(self.content)
+        return page
+
+    def refresh_ui(self):
+        self.sony_looks.set_target(self.current_photo_path(), self._target_name)
+        super().refresh_ui()
+
+    def request_shutdown(self):
+        self.sony_looks.request_shutdown()
+        super().request_shutdown()
+
+    def shutdown(self, *, wait_timeout_ms=0):
+        looks_done = self.sony_looks.shutdown(wait_timeout_ms)
+        return super().shutdown(wait_timeout_ms=wait_timeout_ms) and looks_done
 
     def _apply_all(self):
         batch = self.controller.batch
@@ -193,22 +228,9 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         self.auto_button = QPushButton("一键自动调节", self)
         self.auto_button.clicked.connect(self._auto_adjust)
         body.addWidget(self.auto_button)
-        note = QLabel("已启用的调整按下方顺序处理；收起分组不关闭效果。", self)
+        note = QLabel("调色按下方顺序生效，收起分组保留效果。", self)
         note.setWordWrap(True)
         body.addWidget(note)
-        row = QHBoxLayout()
-        self.expand_all = QPushButton("全部展开", self)
-        self.collapse_all = QPushButton("全部收起", self)
-        self.locate_curve = QPushButton("定位曲线", self)
-        self.locate_curve.setToolTip("展开并定位第一个曲线组，不改变已有效果。")
-        self.expand_all.clicked.connect(lambda: self.set_groups_expanded(True))
-        self.collapse_all.clicked.connect(lambda: self.set_groups_expanded(False))
-        self.locate_curve.clicked.connect(
-            lambda: self._reveal_group(next(group for group in self.groups if group.kind == "curves")))
-        row.addWidget(self.expand_all)
-        row.addWidget(self.collapse_all)
-        row.addWidget(self.locate_curve)
-        body.addLayout(row)
         host = QWidget(self)
         self.groups_layout = QVBoxLayout(host)
         self.groups_layout.setContentsMargins(0, 0, 0, 0)
@@ -219,24 +241,34 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         body.addStretch(1)
 
     def set_groups_expanded(self, expanded):
-        for group in self.groups:
+        for group in (self.sony_looks.denoise_group, self.sony_looks.lut_group, *self.groups):
             group.set_expanded(expanded)
 
     def _update_state(self):
         super()._update_state()
+        self.sony_looks.setEnabled(not self.controller._file_busy and not self.controller.batch.locks(self.current_photo_path()))
+        self.locate_curve.setEnabled(self.content.isEnabled())
+        self._update_actions()
+
+    def _update_actions(self):
         session = self._session()
         busy = bool(self.controller._operations.get(source_key(self.current_photo_path())))
-        available = bool(session and not busy and not self.controller._file_busy
-                         and not self.controller._suspended and not self.controller._closing
-                         and not self.controller.batch.locks(self.current_photo_path())
-                         and can_auto_adjust(session.state.current.recipe))
-        self.auto_button.setEnabled(available)
+        # 调色步骤可以先改。自动分析和导出必须等上方选中的显影完成，避免读到前一版底图。
+        pending = self.sony_looks.preview_pending()
+        live = self.controller.curve_preview
+        ready = bool(session and self.content.isEnabled() and not pending and not (live and live.dragging))
+        self.input.setEnabled(ready)
+        self.export_button.setEnabled(ready and not busy)
+        self.auto_button.setEnabled(ready and not busy and not self.controller._suspended
+                                    and not self.controller._closing and can_auto_adjust(session.state.current.recipe))
         self.auto_button.setText("自动调节中…" if busy else "一键自动调节")
         batch = self.controller.batch
-        self.apply_all_button.setText("查看全部应用进度…" if batch.busy else "应用到全部图片")
+        self.apply_all_button.setText("查看全部应用进度…" if batch.busy else "应用调色到全部图片")
         self.apply_all_button.setEnabled(batch.busy or
             self._files is not None and batch.can_start(self.current_photo_path()))
-        if session and not can_auto_adjust(session.state.current.recipe):
+        if pending:
+            self.auto_button.setToolTip("正在更新降噪和外观，完成后可自动调节。")
+        elif session and not can_auto_adjust(session.state.current.recipe):
             self.auto_button.setToolTip("最多支持 64 个步骤，请为缺少的基础调节组腾出位置后重试。")
         else:
             self.auto_button.setToolTip("分析暗部、中灰和高光，调整反差和颜色。可在曲线组继续微调。重复点击重新计算，支持一次撤销。")
@@ -363,7 +395,8 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         group.header_button.setFocus()
         scroll = self.findChild(QScrollArea)
         if scroll is not None:
-            scroll.verticalScrollBar().setValue(group.mapTo(self.content, group.rect().topLeft()).y())
+            # 显影组的高度随格式和折叠状态变化，按整个滚动页定位。
+            scroll.verticalScrollBar().setValue(group.mapTo(scroll.widget(), group.rect().topLeft()).y())
 
     def move_step(self, group, delta):
         recipe, index = self._recipe_step(group)

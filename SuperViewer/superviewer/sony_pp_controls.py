@@ -1,4 +1,4 @@
-"""Camera RAW 页内的 Sony PP 实验性处理层。折叠、浏览和对照均不提交配方。"""
+"""调色页的 Sony PP 实验性处理层。折叠、浏览和对照均不提交配方。"""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -23,12 +23,30 @@ from .sony_pp_live import LivePP
 from .sony_pp_balance import supports_balance
 
 
-def _note(parent, text=""):
-    label = QLabel(text, parent)
-    label.setTextFormat(getattr(Qt, "TextFormat", Qt).PlainText)
-    label.setWordWrap(True)
-    label.setMinimumWidth(0)
-    return label
+class _Note(QLabel):
+    """嵌套的表单有时按单行提示分配高度，按实际栏宽为每行说明留出空间。"""
+
+    def __init__(self, parent, text=""):
+        super().__init__(text, parent)
+        self.setTextFormat(getattr(Qt, "TextFormat", Qt).PlainText)
+        self.setWordWrap(True)
+        self.setMinimumWidth(0)
+
+    def _fit_text(self):
+        # heightForWidth 会计入旧的最小高度，先解除它才能在侧栏变宽时缩回。
+        self.setMinimumHeight(0)
+        if self.text() and self.width() > 0:
+            self.setMinimumHeight(self.heightForWidth(self.width()))
+
+    def setText(self, text):
+        if text != self.text():
+            super().setText(text)
+            self._fit_text()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self._fit_text()
 
 
 class PPControls:
@@ -36,7 +54,7 @@ class PPControls:
         self.section = section
         self.live = LivePP(section)
         self.value = self.dialog = None
-        self.group = CollapsibleSection("Sony PP 模拟 · 实验性", section.lut_group.body)
+        self.group = CollapsibleSection("Sony PP 模拟 · 实验性", section.lut_group.body, expanded=False)
         body = self.group.body
         form = form_layout(body)
         self.enabled = QCheckBox("启用", body)
@@ -53,7 +71,7 @@ class PPControls:
         self.reset = QPushButton("恢复预设", body)
         self.reset.setToolTip("恢复当前预设的菜单参数和 100% 强度，保留白平衡开关。")
         form.addRow(_row(body, self.wb, self.reset, wrap=True))
-        self.summary = _note(body)
+        self.summary = _Note(body)
         form.addRow(self.summary)
         self.standard = QPushButton("改用标准 RAW 显影", body)
         self.standard.setToolTip("明确选择无机内外观的标准显影，保留当前品牌 LUT、基础校色和降噪强度。")
@@ -89,7 +107,7 @@ class PPControls:
         form.setHorizontalSpacing(4)
         for key, (label, low, *options) in FIELDS.items():
             if key == "detail":
-                form.addRow(_note(body, "细节仅记录到配方，不参与渲染。锐化请在「降噪与细节」中调整。"))
+                form.addRow(_Note(body, "细节仅记录到配方，不参与渲染。锐化请在「降噪与细节」中调整。"))
             if isinstance(low, str):
                 widget = _combo(body, label, 7)
                 widget.addItems([low, *options])
@@ -137,6 +155,7 @@ class PPControls:
         s, pp = self.section, self.value
         self.group.setEnabled(enabled)
         active = bool(pp and pp.enabled)
+        self.group.setTitle(f"Sony PP · {pp.label} {pp.strength}%" if active else "Sony PP 模拟 · 实验性")
         mode, look = s.mode.currentData(), s.look.currentData()
         standard = supports_balance(mode, look)
         self.standard.setVisible(not standard and mode in ("raw", "denoise") and bool(look))

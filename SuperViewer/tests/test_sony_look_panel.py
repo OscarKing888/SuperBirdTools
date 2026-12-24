@@ -1,4 +1,4 @@
-"""真实 Camera RAW 页、活动视口和页内导出的联动回归。"""
+"""调色页显影与外观、活动视口和页内导出的联动回归。"""
 import threading
 import json
 from pathlib import Path
@@ -66,8 +66,8 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
         monkeypatch.setattr(QFileDialog, method, lambda *args: (_ for _ in ()).throw(AssertionError("unexpected picker")))
     window.show()
     window._on_file_selected_from_list(str(photo))
-    window.image_info_tabs.setCurrentWidget(window.camera_raw_panel)
-    section = window.camera_raw_panel.sony_looks
+    window.image_info_tabs.setCurrentWidget(window.color_adjust_panel)
+    section = window.color_adjust_panel.sony_looks
     _wait_until(lambda: section.look.count() == 2 and section._job is None)
     if choose:
         section.look.setCurrentIndex(section.look.findData(choose))
@@ -136,7 +136,7 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     assert section.brand_strength.value() == 35
 
 
-def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_path, monkeypatch):
+def test_narrow_color_panel_fits_portrait_name_at_large_font(window, tmp_path, monkeypatch):
     section, _, _ = _open(window, tmp_path, monkeypatch)
     section.preview_check.setChecked(False)
     combo = section.brand
@@ -146,7 +146,10 @@ def test_narrow_camera_raw_panel_fits_portrait_name_at_large_font(window, tmp_pa
     for widget in (section, *section.findChildren(QWidget)):
         widget.setFont(font)
     section.setFixedWidth(combo.sizeHint().width() + 40)
+    section.pp.group.set_expanded(True)
     QApplication.processEvents()
+    summary = section.pp.summary
+    assert summary.isVisible() and summary.height() >= summary.heightForWidth(summary.width())
     option = QStyleOptionComboBox()
     combo.initStyleOption(option)
     edit_field = combo.style().subControlRect(
@@ -454,7 +457,7 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
     assert red() == 148 and calls[-1][0] == "export"
     assert QApplication.activeModalWidget() is None
     # 常规编辑接管同一视口后，不应再显示上一次 Sony 成片。
-    window.camera_raw_panel.editing_started.emit(str(photo))
+    window.color_adjust_panel.editing_started.emit(str(photo))
     _wait_until(lambda: preview not in window._photo_edit_preview._sony_looks)
 
 
@@ -516,11 +519,14 @@ def test_latest_selection_only_and_original_while_running(window, tmp_path, monk
     section.look.setCurrentIndex(0)
     section.look.setCurrentIndex(1)
     _wait_until(started.is_set)
+    panel = window.color_adjust_panel
+    assert not panel.auto_button.isEnabled() and not panel.export_button.isEnabled()
     assert section.look.isEnabled() and section.mode.isEnabled()
     section.look.setCurrentIndex(0)
     section.preview_check.click()
     release.set()
     _wait_until(lambda: section._job is None)
+    _wait_until(lambda: panel.auto_button.isEnabled() and panel.export_button.isEnabled())
     assert accepted == [] and window.preview_panel.edit_before()
     assert [call[2] for call in calls[1:]] == ["FL"]
     section.preview_check.click()

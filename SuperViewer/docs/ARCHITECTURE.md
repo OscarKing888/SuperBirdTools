@@ -627,7 +627,7 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 `MetadataLoader._parse_rec` 携带等级与来源，支持重新打开目录。照片信息的 [`MetadataBadge`、`RarityBadge`、`ConservationBadge`](../superviewer/rarity_badge.py) 只读缓存，稀有度和保护等级均显示紧凑彩色徽章；初始化及主题更新保留徽章样式，不启动元数据读取。
 
-图片信息页用圆角徽章显示 Sony ARW 的压缩级别。“格式”下方的“机内外观”一行显示 ARW、HIF 拍摄时的创意外观（如 ST、FL、VV）。共享元数据工作池调用 [read_sony_capture_info](../superviewer/sony_capture_info.py) 一次读取当前原片，按路径、大小和修改时间复用结果。RAW 类型决定有损、无损或未压缩，Sony 双值 Quality 的 RAW 档位决定 L/M/S。外观取自 MakerNotes 的 `Sony:CreativeStyle`，缺少该字段时读取 `Sony:ColorMode`，与 Camera RAW 页共用索尼缩写。关闭、缺失或无法识别的外观隐藏整行。切图后忽略旧结果。
+图片信息页用圆角徽章显示 Sony ARW 的压缩级别。“格式”下方的“机内外观”一行显示 ARW、HIF 拍摄时的创意外观（如 ST、FL、VV）。共享元数据工作池调用 [read_sony_capture_info](../superviewer/sony_capture_info.py) 一次读取当前原片，按路径、大小和修改时间复用结果。RAW 类型决定有损、无损或未压缩，Sony 双值 Quality 的 RAW 档位决定 L/M/S。外观取自 MakerNotes 的 `Sony:CreativeStyle`，缺少该字段时读取 `Sony:ColorMode`，与调色页的机内外观共用索尼缩写。关闭、缺失或无法识别的外观隐藏整行。切图后忽略旧结果。
 
 [用户选项](../superviewer/super_viewer_user_options_dialog.py)与 BirdStamp 共用 [SettingsDialog / SettingsPage](../../app_common/settings_dialog.py)：公共对话框提供可拖动缩放的窗口、固定底部的确定/取消按钮，以及 `add_page(content, title, icon)` 页面注册接口；每页统一滚动、边距和左上对齐，表单按所需尺寸显示，放大不拉散控件，小窗口可滚动访问全部选项。底层 [SidebarTabWidget](../../app_common/sidebar_tabs.py) 负责顶部对齐的左侧 Tab、横排图标和文字，避免 macOS 原生竖向 Tab 的旋转错位（回归见 [test_settings_dialog.py](../../app_common/tests/test_settings_dialog.py)、[test_sidebar_tabs.py](../../app_common/tests/test_sidebar_tabs.py) 和[双应用布局测试](../../tests/test_shared_settings_dialog.py)）。浏览与性能、批量降噪、珍禽入册、两个徽章页和鸟清晰度统一通过公共页面接口接入；配置收集和保存仍由应用负责，无新增 CLI 参数。
 
@@ -673,19 +673,19 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ## 索尼 RAW 创意外观
 
-Camera RAW 页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 用两个同级的 `CollapsibleSection` 分开「降噪与细节」和「外观与 LUT」。上方选择处理配方，下方共用预览、对比和导出。折叠保留选择与任务，收起风格列表时撤下悬停对照。
+调色页顶部的 [SonyLookSection](../superviewer/sony_look_section.py) 用两个同级的 `CollapsibleSection` 分开「降噪与细节」和「外观、PP 与 LUT」。上方选择显影配方，下方共用预览、对比和导出。折叠保留选择与任务，收起风格列表时撤下悬停对照。
 
 选择外观、像素来源或内置降噪强度后自动更新活动主图。预览复选框与工具栏的“调整前”共用原图。内置降噪的两项百分比初值来自批量降噪设置，随后随各视口的当前照片保留。「无机内外观」使用与批量入口一致的 sRGB 显影。选用机内外观时在现有 Sony 线性阶段的编码域内混合。两者共用[亮度和色差混合](../../image_denoise/blend.py)，独立的中间缓存保留全强度模型输出。
 
-Camera RAW 的「品牌风格 LUT」与调色页的「颜色查找 LUT → 内置外观」共用 33³ 色表。拍鸟与风景沿用 A1 Looks 的六套尼康、佳能、富士模拟配方。[色表与许可](../../app_common/photo_edit/a1_looks) · [原始工具包会话](https://chatgpt.com/share/6b1bf427-f2cc-83ea-9291-d38054441db0)
+调色页显影阶段的「品牌风格 LUT」与下方的「颜色查找 LUT → 内置外观」共用 33³ 色表。拍鸟与风景沿用 A1 Looks 的六套尼康、佳能、富士模拟配方。[色表与许可](../../app_common/photo_edit/a1_looks) · [原始工具包会话](https://chatgpt.com/share/6b1bf427-f2cc-83ea-9291-d38054441db0)
 
 人像收录 LUT Archive 作者 shisongsong 独立设计的富士 Pro 400H、Astia 100F 胶片风格，两份原始文件与 MIT 许可随包提供。[文件来源与校验值](../../app_common/photo_edit/lut_archive/SOURCES.md)
 
-[内置预设](../../app_common/photo_edit/brand_luts.py)使用文件名作为配方 ID。Camera RAW 还支持导入适用于 SDR sRGB 的本地 `.cube`。[个人 LUT 库](../../app_common/photo_edit/local_luts.py)在用户状态目录的 `LUTs/library.sqlite3` 中保存原始字节和名称，以原文件 SHA-256 生成稳定 ID。在显影子进程中解析并验证成功后写入，重复导入时复用同一项，读取时校验内容。源文件移动、改名以及应用升级后均可复用。
+[内置预设](../../app_common/photo_edit/brand_luts.py)使用文件名作为配方 ID。显影阶段还支持导入适用于 SDR sRGB 的本地 `.cube`。[个人 LUT 库](../../app_common/photo_edit/local_luts.py)在用户状态目录的 `LUTs/library.sqlite3` 中保存原始字节和名称，以原文件 SHA-256 生成稳定 ID。在显影子进程中解析并验证成功后写入，重复导入时复用同一项，读取时校验内容。源文件移动、改名以及应用升级后均可复用。
 
-Camera RAW 和调色页导入 `.cube` 共用 `checked_cube_data()`，检查尺寸声明、输入范围和 RGB 列数，再由原生解析器核对数据。支持独立的 1D 或 3D 表，组合表会明确提示。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
+显影分组和调色步骤导入 `.cube` 共用 `checked_cube_data()`，检查尺寸声明、输入范围和 RGB 列数，再由原生解析器核对数据。支持独立的 1D 或 3D 表，组合表会明确提示。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
 
-Camera RAW 的品牌风格默认选「无」，在机内外观、降噪及细节、基础校色和可选 PP 完成后的 SDR sRGB 上执行三线性插值。[显影进程](../superviewer/sony_look_worker.py)切换品牌时用 `_reuse_look_base()` 核对输入文件版本、来源和显影参数，只复用 LUT 处理前的 RGB16 底图。首次以 0% 预览时只生成底图，调高后再计算完整 LUT。大图由最多四个线程按行分块处理，每个线程独立写入结果。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台合并连续拖动请求，主图保持全分辨率。
+显影阶段的品牌风格默认选「无」，在机内外观、降噪及细节、基础校色和可选 PP 完成后的 SDR sRGB 上执行三线性插值。[显影进程](../superviewer/sony_look_worker.py)切换品牌时用 `_reuse_look_base()` 核对输入文件版本、来源和显影参数，只复用 LUT 处理前的 RGB16 底图。首次以 0% 预览时只生成底图，调高后再计算完整 LUT。大图由最多四个线程按行分块处理，每个线程独立写入结果。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台合并连续拖动请求，主图保持全分辨率。
 
 导出的 XMP 记录品牌预设 ID 和百分比，本地色表另存显示名，内置降噪另存亮度和彩噪强度。命令行 `--sony-look import-lut --cube <文件> --folder <工作目录>` 将个人预设 ID 写入工作目录的 `lut-id.txt`。`SUPERVIEWER_LUT_LIBRARY_DIR` 可指定独立的个人库目录。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。
 
@@ -695,7 +695,7 @@ Camera RAW 的品牌风格默认选「无」，在机内外观、降噪及细节
 
 ### Sony PP 模拟 · 实验性
 
-- 直接选中 HIF / HEIF / HEIC 时，[面板](../superviewer/sony_look_section.py)以 `heif` 和 `as-shot` 表示当前成片，在常规 Camera RAW 调整之前显示「外观与 LUT」。[读取选项](../superviewer/sony_look_task.py)只查本地色表，不查找同名 ARW。请求预览后才在子进程用 [selected_heif_pixels](../superviewer/sony_look_as_shot.py) 按原始位深、容器方向和 SDR 色彩标记生成 RGB16。另从 ARW 选择「按拍摄时」仍需独立检查配对、色彩和画幅。
+- 直接选中 HIF / HEIF / HEIC 时，[面板](../superviewer/sony_look_section.py)以 `heif` 和 `as-shot` 表示当前成片，在调色步骤之前显示「外观、PP 与 LUT」。[读取选项](../superviewer/sony_look_task.py)只查本地色表，不查找同名 ARW。请求预览后才在子进程用 [selected_heif_pixels](../superviewer/sony_look_as_shot.py) 按原始位深、容器方向和 SDR 色彩标记生成 RGB16。另从 ARW 选择「按拍摄时」仍需独立检查配对、色彩和画幅。
 - [PPControls](../superviewer/sony_pp_controls.py) 放在基础色彩与品牌风格之间，独立选择预设、强度、白平衡并编辑菜单参数。[使用与模型说明](../../docs/sony_pp.md)列出测试命令、系数和限制。[参数快照与参考模型](../superviewer/sony_pp.py)生成 33³ 色表，白平衡由[标准 RAW 白点换算](../superviewer/sony_pp_balance.py)单独处理。细节组只存档。
 - [显影进程](../superviewer/sony_look_worker.py)在 `before_pp()` 和 `before_brand()` 两处复用底图。PP 强度变化只重混原照与 PP 端点，再应用品牌风格。白平衡可选独立解码与预测。旧配方缺省和零强度保持原处理路径。[拖动预览](../superviewer/sony_pp_live.py)仅在可见范围临时绘制，[同步四图](../superviewer/sony_pp_compare.py)只读取完整结果，按相同基础校色单独计算仅品牌分支。
 - [手动保存与恢复](../superviewer/sony_look_xmp.py)通过配对 ARW 的 XMP 写入可编辑显影配方。成片使用已烘焙标记保留快照。[调色底图](../superviewer/photo_edit_sources.py)把同一显影配方和实际强度交给后续导出。切图、四图对照和风格悬停不会写入这份配方。
@@ -737,6 +737,10 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中�
 
 ## Camera RAW 与调色
 
+[主窗口](../main.py)保留 Camera RAW 页，使用 `setTabVisible` 隐藏其页签。[调色页](../superviewer/image_info_tab_color_adjust.py)在单一滚动区依次排列导航、降噪与细节、外观与 PP/LUT、直方图和有序调色步骤。顶部导航覆盖同级折叠组。定位曲线和新增组使用完整滚动页坐标。
+
+调色页持有唯一的 `SonyLookSection`，管理显影的照片目标、批量入口、纯降噪成片登记、任务锁和关闭等待。[预览桥接](../superviewer/photo_edit_preview.py)把已选外观与调色串联。显影在途时的调色手势保留上游请求，底图在松手时核对视口、照片与工作目录后更新，自动分析和最终导出等显影结果就绪后可用。覆盖见[调色页布局](../tests/test_sony_look_workflow.py)与[显影、调色和导出](../tests/test_photo_edit_live.py)。
+
 两个 `ImageInfoTabPanel` 子类位于 `image_info_tab_camera_raw.py`、`image_info_tab_color_adjust.py`，
 共用 `image_info_tab_photo_edit.py` 和 `photo_edit_forms.py`。七组 Camera RAW 与十六类调色步骤的
 模型、校验、XMP、LUT、缓存及导出位于 `app_common/photo_edit`；原生算法快照和 PyO3 适配位于
@@ -749,12 +753,12 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中�
   未固定底图时优先采用可验证的降噪成片，保留原图配方。新成片在拖动或播放期间到达会暂存通知。
   `CameraRawInputs` 按视口保留显影结果，`CameraRawInput` 复用 `result_rows` 的 RGB16 底图和已应用的品牌强度。
   降噪完成时即使正在对照原片也可使用底图。视口和在途任务分别用 `SonyLookSection.retain_resources`
-  持有目录，最后一个读取者结束后才可清理。临时路径不写入配方。预览、自动分析和两页底栏导出
+  持有目录，最后一个读取者结束后才可清理。临时路径不写入配方。预览、自动分析和底栏导出
   依次使用同一底图、已启用的 Camera RAW 参数和有序调色步骤。
 - [共享编辑管线](../../app_common/photo_edit/pipeline.py) 的 `_decode_file` 对 RAW 优先提取长边至少 1600 的内嵌 JPEG，
   不可用时回退完整显影，非 RAW 沿用共享解码器。解码像素和曲线前显示像素共用 `ImageCache` 字节上限，
   大图只在逐值可逆时打包为整数，完整底图和临时显影只存内存。磁盘缓存仍仅接收有界代理。
-- `photo_edit_batch.PhotoEditBatch`：调色页底部“应用到全部图片”固定筛选后列表、实际源路径缓存与
+- `photo_edit_batch.PhotoEditBatch`：调色页底部“应用调色到全部图片”固定筛选后列表、实际源路径缓存与
   当前调色步骤，后台逐张载入、复制 LUT、替换当前底图的步骤并等待既有 XMP 保存完成；保留
   Camera RAW、底图选择和其他底图配方。控制器持有 QThread，计时器交接每张，保持会话上限；
   批次涉及照片暂禁编辑和同 stem 文件操作，导航暂停期间不派发新工作。过期 serial、冲突、
@@ -766,7 +770,7 @@ PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中�
   标题“＋”菜单经 `add_step_after()` 添加独立步骤；未配置锚点以禁用步骤保留，一次事务可撤销。
   新组与“定位曲线”共用面板的单次计时器，等待布局完成后按照片、底图、分组与步骤身份拒绝失效定位。
   “定位曲线”只展开并滚动到首个曲线组，不启用或新增步骤。
-- 调色页顶部单个“一键自动调节”按钮调用 `PhotoEditController.auto_adjust()`，复用 `run_operation()` 的
+- 调色页直方图下方的“一键自动调节”按钮调用 `PhotoEditController.auto_adjust()`，复用 `run_operation()` 的
   后台生命周期、源照片快照及 serial 校验。共享 `app_common.photo_edit.auto_adjust` 的
   `prepare_auto_adjustment(mode="all")` 按实际步骤顺序渲染前缀代理，调用 `auto_basic_parameters()`
   重算六类基础调节的首个组，原位保留身份，缺失组按面板次序插入；重复步骤和风格化效果保留。

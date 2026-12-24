@@ -622,10 +622,12 @@ class MainWindow(QMainWindow):
         self._photo_edit = PhotoEditController(self,renderer=render_for_viewer)
         self._file_list.file_operation_guard = self._photo_edit_file_guard
         self.camera_raw_panel = ImageInfoTabPanel_CameraRaw(self._photo_edit,self.image_info_tabs)
-        self.camera_raw_panel.sony_looks.output_recorder = self._denoise.record_denoised_output
-        self.camera_raw_panel.sony_looks.batch_requested.connect(self._batch_camera_raw)
         self.color_adjust_panel = ImageInfoTabPanel_ColorAdjust(self._photo_edit,self.image_info_tabs,files=self._file_list)
+        self.color_adjust_panel.sony_looks.output_recorder = self._denoise.record_denoised_output
+        self.color_adjust_panel.sony_looks.batch_requested.connect(self._batch_camera_raw)
         self.image_info_tabs.add_info_panel(self.camera_raw_panel)
+        # 保留原参数页和既有配方，只在调色页提供显影、外观与调色入口。
+        self.image_info_tabs.setTabVisible(self.image_info_tabs.indexOf(self.camera_raw_panel), False)
         self.image_info_tabs.add_info_panel(self.color_adjust_panel)
         self._photo_edit_preview = PhotoEditPreviewBridge(self,self._photo_edit,self.ab_preview,
                                                         self.camera_raw_panel,self.color_adjust_panel)
@@ -698,7 +700,7 @@ class MainWindow(QMainWindow):
             self._on_directory_selected(path, force_reload=True, preserve_meta_cache=True)
 
     def _batch_camera_raw(self, recipe, directory, cache_gb):
-        section = self.camera_raw_panel.sony_looks
+        section = self.color_adjust_panel.sony_looks
         paths = self._file_list.selected_photo_paths()
         if not paths:
             section._message("请在照片列表中选择要导出的 ARW 或 HEIF")

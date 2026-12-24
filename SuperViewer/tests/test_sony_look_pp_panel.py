@@ -20,11 +20,14 @@ from SuperViewer.tests.test_sony_look_workflow import ready
 def test_pp_selection_and_saved_recipe_keep_source_and_independent_lut(window, tmp_path, monkeypatch):
     s, photo, calls = _open(window, tmp_path, monkeypatch, choose=None)
     p = s.pp
+    assert not p.group.is_expanded()
+    QTest.keyClick(p.group.header_button, Qt.Key.Key_Space)
     assert p.value is None and not p.enabled.isChecked() and not p.advanced.is_expanded()
     s.brand.setCurrentIndex(s.brand.findData("bird_n"))
     s.brand_strength.spin.setValue(57)
     p.choice.setCurrentIndex(p.choice.findData("astia_a"))
     assert p.value == PictureProfile.select("astia_a")
+    assert p.value.label in p.group.title()
     assert not p.wb.isEnabled() and "额外叠加" in p.summary.text()
     assert s.mode.currentData() == "external" and s.look.currentData() == "Standard"
     assert s.brand.currentData() == "bird_n" and s.brand_strength.value() == 57

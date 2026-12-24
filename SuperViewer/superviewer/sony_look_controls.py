@@ -1,4 +1,4 @@
-"""Camera RAW 页内的配方、主体和双层 LUT 控件。折叠或展开只改变显隐。"""
+"""调色页的显影配方、主体和双层 LUT 控件。折叠或展开只改变显隐。"""
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -56,8 +56,9 @@ class LookControls:
         self.personal = {}
         self.favorites = set()
         p = section.recipe_area
-        self.recipe = _combo(p, "处理配方", 10)
+        self.recipe = _combo(p, "显影配方", 10)
         self.save = QPushButton("存为…", p)
+        self.save.setToolTip("保存降噪和外观设置，供其他照片使用。下方调色步骤另行保存。")
         self.recipe_row = _row(p, self.recipe, self.save)
         self.name = QLineEdit(p)
         self.name.setPlaceholderText("输入新配方名称")
@@ -112,8 +113,8 @@ class LookControls:
         self.protection = _row(p, self.highlights, self.keep, wrap=True)
 
         p = section.output_area
-        self.batch = QPushButton("批量应用", p)
-        self.batch.setToolTip("用当前参数和格式导出列表中选中的照片。留空时使用各自原片目录。")
+        self.batch = QPushButton("批量导出", p)
+        self.batch.setToolTip("按当前降噪和外观设置导出选中的照片。输出目录留空时使用各自原片目录。")
         self.compare = QCheckBox("对比", p)
         self.preview_row = _row(p, section.preview_check, self.compare, wrap=True)
 

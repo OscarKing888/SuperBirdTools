@@ -346,12 +346,14 @@ def test_button_uses_complete_filtered_snapshot_keyboard_and_empty_filter(tmp_pa
         assert controller.batch.busy
         assert len(editing) == 1 and editing[0] == [source]
         assert not panel.content.isEnabled() and not camera.content.isEnabled()
+        assert not panel.sony_looks.isEnabled()
         assert not panel.auto_button.isEnabled()
         Files._filtered_files = [hidden]  # Directory/filter changes do not retarget a running batch.
         assert wait_for(lambda: not controller.batch.busy)
         assert RecipeStore().load(visible).current.recipe.steps == expected.steps
         assert not Path(hidden).with_suffix(".xmp").exists()
         assert panel.content.isEnabled() and camera.content.isEnabled()
+        assert panel.sony_looks.isEnabled()
         assert all(not group.is_expanded() for group in panel.groups)
         assert panel.apply_all_button.geometry().top() >= scroll.geometry().bottom()
         assert panel._batch_dialog.bar.value() == 2

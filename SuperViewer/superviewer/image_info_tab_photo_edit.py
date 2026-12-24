@@ -6,17 +6,26 @@ from pathlib import Path
 try:
     from PyQt6.QtCore import Qt, QSignalBlocker, pyqtSignal
     from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
-        QScrollArea,QMenu,QFileDialog,QMessageBox,QApplication)
+        QScrollArea,QMenu,QFileDialog,QMessageBox,QApplication,QSizePolicy)
 except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker, pyqtSignal
     from PyQt5.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
-        QScrollArea,QMenu,QFileDialog,QMessageBox,QApplication)
+        QScrollArea,QMenu,QFileDialog,QMessageBox,QApplication,QSizePolicy)
 
 from app_common.photo_edit.model import Recipe
 from app_common.photo_edit.qt_controls import HistogramView
 from app_common.superviewer_user_options import get_runtime_user_options
 from .image_info_tab_base import ImageInfoTabPanel
 from .photo_edit_controller import source_key
+
+
+def add_action_row(layout, *buttons):
+    """按文字长度分配窄栏空间，允许压缩原生按钮的额外留白。"""
+    row = QHBoxLayout()
+    for button in buttons:
+        button.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Ignored, button.sizePolicy().verticalPolicy())
+        row.addWidget(button, button.fontMetrics().horizontalAdvance(button.text()))
+    layout.addLayout(row)
 
 
 class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
@@ -67,19 +76,16 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         self.create_editor(body)
         scroll.setWidget(self.scroll_page())
         layout.addWidget(scroll,1)
-        actions = QHBoxLayout()
         self.undo_button = QPushButton("撤销",self)
         self.redo_button = QPushButton("重做",self)
         self.reset_button = QPushButton("重置",self)
-        self.export_button = QPushButton("导出…",self)
+        self.export_button = QPushButton("导出调整…",self)
         self.export_button.setToolTip("导出当前底图、Camera RAW 调整和调色的完整效果。")
-        for button in (self.undo_button,self.redo_button,self.reset_button,self.export_button):
-            actions.addWidget(button)
+        add_action_row(layout, self.undo_button, self.redo_button, self.reset_button, self.export_button)
         self.undo_button.clicked.connect(self.controller.undo)
         self.redo_button.clicked.connect(self.controller.redo)
         self.reset_button.clicked.connect(self.reset_editor)
         self.export_button.clicked.connect(self._export)
-        layout.addLayout(actions)
         self.more = QPushButton("参数与恢复",self)
         menu = QMenu(self.more)
         menu.addAction("复制完整配方",self._copy)
@@ -167,8 +173,9 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
                     self.input.setCurrentIndex(self.input.findData("__developed__" if developed else session.state.active))
             error = self.controller.error(self.current_photo_path()) if self.current_photo_path() else ""
             if session:
-                saved = ("等待自动保存…" if session.dirty else
-                         "参数已保存到 XMP" if session.state.revision else "尚无调整；修改后自动保存")
+                saved = (f"{self.tab_title}参数等待自动保存…" if session.dirty else
+                         f"{self.tab_title}参数已保存到 XMP" if session.state.revision else
+                         f"{self.tab_title}参数修改后自动保存")
                 if busy:
                     saved = "正在处理导出或参数操作…"
                 self.status.setText(error or self._operation_message or saved)

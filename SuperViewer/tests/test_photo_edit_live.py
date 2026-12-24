@@ -25,6 +25,16 @@ from SuperViewer.tests.test_sony_look_panel import _open
 pytest.importorskip("app_common.photo_edit._native")
 
 
+def _show_legacy_camera_page(window):
+    # 仅在兼容性测试里恢复旧页，继续验证两种曲线和同一编辑会话。
+    tabs, camera = window.image_info_tabs, window.camera_raw_panel
+    index = tabs.indexOf(camera)
+    assert index >= 0 and not tabs.isTabVisible(index)
+    tabs.setTabVisible(index, True)
+    tabs.setCurrentWidget(camera)
+    return camera
+
+
 def _curve(window):
     panel = window.color_adjust_panel
     window.image_info_tabs.setCurrentWidget(panel)
@@ -56,7 +66,7 @@ def test_curve_histogram_stays_during_drag_and_updates_from_final_preview(window
     Image.new("RGB", (640, 400), (95, 110, 125)).save(photo)
     select(window, photo)
     if camera_raw:
-        panel = window.camera_raw_panel
+        panel = _show_legacy_camera_page(window)
         panel.form.groups["曲线"].set_expanded(True)
         form = panel.form
     else:
@@ -92,7 +102,7 @@ def test_camera_point_curve_previews_before_color_and_keeps_full_image(window, t
     path = tmp_path / "分区与参数曲线.png"
     Image.new("RGB", (1200, 800), (95, 90, 75)).save(path)
     select(window, path)
-    ctl, panel, preview = window._photo_edit, window.camera_raw_panel, window.preview_panel
+    ctl, panel, preview = window._photo_edit, _show_legacy_camera_page(window), window.preview_panel
     recipe = Recipe(steps=[AdjustmentStep("invert")])
     recipe.camera.update(exposure=.25, curveShadows=12)
     if mode == "mixed":
@@ -275,7 +285,7 @@ def test_late_curve_frame_cannot_overwrite_another_view(window, tmp_path, monkey
             slider.setSliderDown(False)
             _wait_until(lambda: panel._full_preview_loaded)
         elif interrupt == "tab":
-            window.image_info_tabs.setCurrentWidget(window.camera_raw_panel)
+            window.image_info_tabs.setCurrentWidget(window.image_info_panel)
         elif interrupt == "side":
             window.ab_preview.activate("a")
         else:
@@ -459,6 +469,68 @@ def test_output_arriving_mid_drag_waits_until_release_and_inherits_the_last_curv
     assert ctl.session().state.inputs["original"].recipe == recipe
 
 
+def test_pending_denoise_pp_and_brand_feed_the_same_curve_and_export(window, tmp_path, monkeypatch):
+    from app_common.photo_edit.brand_luts import apply_brand_lut
+    from SuperViewer.superviewer import sony_look_section as ui, sony_look_worker as worker
+    from SuperViewer.superviewer.sony_pp import cube
+
+    section, source, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    panel, ctl, preview = window.color_adjust_panel, window._photo_edit, window.preview_panel
+    started, release = threading.Event(), threading.Event()
+    pixels = np.full((48, 64, 3), [92, 122, 75], np.uint16) * 257
+    predictions = []
+
+    def denoised(raw, strengths, *args, **kwargs):
+        predictions.append(strengths)
+        started.set()
+        assert release.wait(6)
+        return pixels.copy()
+
+    def render(raw, look, mode, external, folder, cancelled, **options):
+        luma, chroma = options["strengths"]
+        worker.render(raw, look, mode, folder, layers=options["layers"], stage_cache=options["stage_cache"],
+                      luma_strength=luma, chroma_strength=chroma, brand_lut=options["brand_lut"],
+                      keep_brand_base=True, write_proxy=False)
+        return ui.read_look_preview(folder, cancelled, brand_strength=options["brand_strength"])
+
+    weights = tmp_path / "测试模型"
+    weights.touch()
+    monkeypatch.setattr("image_denoise.models.resolve_model_path", lambda: weights)
+    monkeypatch.setattr(worker, "_standard_raw_pixels", denoised)
+    monkeypatch.setattr(ui, "render_look", render)
+    section.mode.setCurrentIndex(section.mode.findData("denoise"))
+    section.look.setCurrentIndex(section.look.findData(NO_LOOK))
+    section.pp.choice.setCurrentIndex(section.pp.choice.findData("astia_a"))
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(started.is_set)
+    try:
+        assert not panel.export_button.isEnabled() and not panel.auto_button.isEnabled()
+        slider = _curve(window).band_editors[1].slider
+        slider.setSliderDown(True)
+        slider.setValue(9)
+        _wait_until(lambda: preview.canvas._curve_frame is not None)
+    finally:
+        release.set()
+    _wait_until(lambda: section._job is None and section.current_result() is not None)
+    assert ctl.curve_preview.dragging and ctl.developed_input(source) is None
+    assert not panel.export_button.isEnabled()
+    slider.setValue(15)
+    slider.setSliderDown(False)
+    _wait_until(lambda: ctl.developed_input(source) is not None and preview._full_preview_loaded)
+    assert section.preview_check.isChecked() and panel.export_button.isEnabled()
+    assert predictions == [section._denoise_strengths()]
+    # 用独立的 RGB16 计算验证顺序，防止快速进入调色时跳过尚未返回的 PP 或品牌 LUT。
+    pp = apply_brand_lut(pixels, cube(section.pp.value.params))
+    styled = apply_brand_lut(pp, "bird_n")
+    rgba = np.array([[[*styled[0, 0], 65535]]], dtype=np.float32) / 65535
+    expected = render_pixels(rgba, ctl.session().state.current.recipe)[0, 0, :3]
+    assert rendered(preview) == round(expected[0] * 255)
+    target = tmp_path / "降噪与外观再调色.tif"
+    assert ctl.export(destination=str(target))
+    _wait_until(lambda: not ctl._operations)
+    np.testing.assert_allclose(tifffile.imread(target)[0, 0], expected * 65535, atol=2)
+
+
 def test_camera_denoise_finishing_mid_drag_keeps_the_current_base_until_release(window, tmp_path, monkeypatch):
     from SuperViewer.superviewer import sony_look_section
     section, source, calls = _open(window, tmp_path, monkeypatch, choose=None)
@@ -585,7 +657,8 @@ def test_applied_look_is_under_color_steps_in_both_directions(window, tmp_path, 
     _wait_until(lambda: preview._full_preview_loaded)
     assert rendered(preview) > 148
     current = ctl.session().state.current.recipe.validated()
-    window.image_info_tabs.setCurrentWidget(window.camera_raw_panel)
+    assert window.image_info_tabs.currentWidget() is window.color_adjust_panel
+    section.lut_group.set_expanded(True)
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     expected = _expected_red(ctl, (96, 72, 52))
     _wait_until(lambda: preview._full_preview_loaded and rendered(preview) == expected)
@@ -595,7 +668,7 @@ def test_applied_look_is_under_color_steps_in_both_directions(window, tmp_path, 
     _wait_until(lambda: preview._full_preview_loaded and rendered(preview) == expected)
     assert ctl.session().state.current.recipe == current
     assert len([c for c in calls if c[0] == "render"]) == 2
-    panel = window.camera_raw_panel
+    panel = window.color_adjust_panel
     panel.input.setCurrentIndex(panel.input.findData("original"))
     _wait_until(lambda: preview._full_preview_loaded)
     assert ctl.developed_input(source) is None

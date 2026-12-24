@@ -137,7 +137,7 @@ def test_hif_panel_shows_lut_pp_without_raw_and_resets_on_switch(window, tmp_pat
     save_recipe("复用外观", raw_recipe)
     window.show()
     window._on_file_selected_from_list(str(photo))
-    panel = window.camera_raw_panel
+    panel = window.color_adjust_panel
     window.image_info_tabs.setCurrentWidget(panel)
     s = panel.sony_looks
     _wait_until(lambda: s.raw == photo and not s._job)
