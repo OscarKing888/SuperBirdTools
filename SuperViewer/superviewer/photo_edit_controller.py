@@ -30,6 +30,12 @@ def source_key(path):
     return os.path.normcase(os.path.abspath(path)) if path else ""
 
 
+def current_output_options():
+    values = get_runtime_user_options()
+    return ImageOutputOptions(**{key: values["photo_edit_" + key] for key in
+                                 ("output_mode", "subdir", "output_directory", "format")})
+
+
 class EditWorker(QThread):
     """Results are consumed only from real finished, retaining this QThread."""
     def __init__(self, function, parent=None):
@@ -290,7 +296,7 @@ class PhotoEditController(QObject):
         if self.curve_preview:
             self.curve_preview.cancel()
         previous = self.developed_input(self.current_source)
-        if previous:
+        if self.camera_inputs:
             self.camera_inputs.clear_active()
         if session.select_input(key) or previous:
             self._changed(session)
@@ -546,7 +552,7 @@ class PhotoEditController(QObject):
         def select(session, entry):
             session.state.inputs.setdefault(entry.key, entry)
             session.select_input(entry.key)
-            if self.developed_input(session.state.source):
+            if self.camera_inputs and source_key(session.state.source) == source_key(self.current_source):
                 self.camera_inputs.clear_active()
         return self.run_operation("denoised",locate,apply=select)
 
@@ -567,9 +573,7 @@ class PhotoEditController(QObject):
 
     def export(self, *, directory=None, destination=None):
         from app_common.photo_edit.export import export_recipe
-        values = get_runtime_user_options()
-        options = ImageOutputOptions(**{key:values["photo_edit_"+key] for key in
-                                       ("output_mode","subdir","output_directory","format")})
+        options = current_output_options()
         if directory:
             from dataclasses import replace
             options = replace(options,output_directory=directory)

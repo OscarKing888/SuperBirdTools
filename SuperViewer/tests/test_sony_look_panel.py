@@ -10,7 +10,7 @@ from PIL import Image
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QImage
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QStyle, QStyleOptionComboBox, QWidget
+from PyQt6.QtWidgets import QApplication, QComboBox, QFileDialog, QStyle, QStyleOptionComboBox, QWidget
 
 from app_common.photo_edit.brand_luts import apply_brand_lut, brand_lut_path
 from app_common.photo_edit.local_luts import local_lut_labels
@@ -61,14 +61,14 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
 
     monkeypatch.setattr(ui, "read_choices", choices)
     monkeypatch.setattr(ui, "render_look", render)
-    monkeypatch.setattr(ui, "export_look", export)
+    monkeypatch.setattr("SuperViewer.superviewer.photo_edit_export.export_look", export)
     for method in ("getSaveFileName", "getOpenFileName", "getExistingDirectory"):
         monkeypatch.setattr(QFileDialog, method, lambda *args: (_ for _ in ()).throw(AssertionError("unexpected picker")))
     window.show()
     window._on_file_selected_from_list(str(photo))
     window.image_info_tabs.setCurrentWidget(window.color_adjust_panel)
     section = window.color_adjust_panel.sony_looks
-    _wait_until(lambda: section.look.count() == 2 and section._job is None)
+    _wait_until(lambda: section.look.count() == 2 and section._job is None and window._photo_edit.session() is not None)
     if choose:
         section.look.setCurrentIndex(section.look.findData(choose))
     return section, photo, calls
@@ -82,9 +82,9 @@ def test_as_shot_off_selects_a_real_table_and_brand_alone_updates_canvas(window,
     preview = window.preview_panel
     _wait_until(lambda: "Astia 100F" in preview._preview_note)
     assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 182
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", "ST", "external", "png", "", "fuji-astia-100f", 100)
+    assert calls[-1] == ("export", "ST", "external", "tiff", str(tmp_path / "edited"), "fuji-astia-100f", 100)
 
 
 def test_embedded_camera_look_is_a_separate_raw_choice(window, tmp_path, monkeypatch):
@@ -98,9 +98,9 @@ def test_embedded_camera_look_is_a_separate_raw_choice(window, tmp_path, monkeyp
     section.brand.setCurrentIndex(section.brand.findData("fuji-astia-100f"))
     section.brand_strength.spin.setValue(35)
     _wait_until(lambda: "35%" in window.preview_panel._preview_note)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", ui.AS_SHOT, "raw", "png", "", "fuji-astia-100f", 35)
+    assert calls[-1] == ("export", ui.AS_SHOT, "raw", "tiff", str(tmp_path / "edited"), "fuji-astia-100f", 35)
     section.mode.setCurrentIndex(section.mode.findData("denoise"))
     assert section.look.findData(ui.AS_SHOT) == -1 and section.look.currentData() == "FL"
 
@@ -123,9 +123,9 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     assert preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == red
     section.preview_check.click()
     section.brand_strength.spin.setValue(35)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", "FL", "external", "png", "", key, 35)
+    assert calls[-1] == ("export", "FL", "external", "tiff", str(tmp_path / "edited"), key, 35)
     assert preview.edit_before() and preview.canvas._source_pixmap.toImage().pixelColor(5, 5).red() == 32
     section.set_target(photo, "B")
     _wait_until(lambda: section.raw is not None)
@@ -170,7 +170,7 @@ def test_narrow_color_panel_fits_portrait_name_at_large_font(window, tmp_path, m
     section.denoise_group.set_expanded(False)
     QApplication.processEvents()
     assert section.extra.switches.rect().contains(section.import_button.geometry())
-    assert section.output_area.rect().contains(section.export_button.geometry())
+    assert not section.isAncestorOf(window.color_adjust_panel.export_button)
 
 
 def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path, monkeypatch):
@@ -197,9 +197,9 @@ def test_import_once_previews_and_exports_at_selected_strength(window, tmp_path,
     expected = ((65 * base.astype(np.uint32) + 35 * full + 50) // 100) >> 8
     pixel = window.preview_panel.canvas._source_pixmap.toImage().pixelColor(5, 5)
     assert pixel.getRgb()[:3] == tuple(expected[0,0])
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
-    assert calls[-1] == ("export", "FL", "external", "png", "", key, 35)
+    assert calls[-1] == ("export", "FL", "external", "tiff", str(tmp_path / "edited"), key, 35)
     (tmp_path / "损坏.cube").write_text("LUT_3D_SIZE 2\n", encoding="utf-8")
     section.import_button.click()
     _wait_until(lambda: section.status.text().startswith("LUT 导入失败"), timeout=12)
@@ -229,7 +229,7 @@ def test_import_finishing_after_switch_respects_last_selection(window, tmp_path,
     section.import_button.click()
     try:
         _wait_until(started.is_set)
-        assert not section.export_button.isEnabled()
+        assert not window.color_adjust_panel.export_button.isEnabled()
         if action == "viewport":
             section.set_target(photo, "B")
         else:
@@ -284,7 +284,7 @@ def test_zero_strength_reuses_base_then_builds_endpoints_once(window, tmp_path, 
     section.brand_strength.spin.setValue(0)
     _wait_until(lambda: " · 0%" in window.preview_panel._preview_note)
     section.brand_strength.spin.setValue(75)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][-2:] == ("land_f", 75)
     assert [amount for amount, _ in used] == [0, 0, 35]
@@ -298,7 +298,7 @@ def test_export_after_input_change_refreshes_the_displayed_brand(window, tmp_pat
     section.brand_strength.spin.setValue(40)
     _wait_until(lambda: shown == [("bird_n", 40)])
     photo.with_suffix(".ARW").write_bytes(b"new raw")
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert shown == [("bird_n", 40), ("bird_n", 40)]
     assert calls[-1][-2:] == ("bird_n", 40)
@@ -316,13 +316,14 @@ def test_default_export_name_uses_a_portable_version_of_the_local_lut_name(tmp_p
 
 def test_png8_uses_the_current_master_and_passes_bit_depth_to_worker(window, tmp_path, monkeypatch):
     section, photo, calls = _open(window, tmp_path, monkeypatch)
-    assert section.format.currentData() == "png"
+    assert section.format.currentData() == "tiff"
+    section.format.setCurrentIndex(section.format.findData("png"))
     section.detail_check.click()
     _wait_until(lambda: section._selection() in section._results and section._job is None)
     renders = len(calls)
     QTest.keyClick(section.format, Qt.Key.Key_Down)
     assert section.format.currentData() == "png8"
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert len(calls) == renders + 1
     assert calls[-1][:4] == ("export", ui.ADAPTIVE_ID, "denoise", "png8")
@@ -372,7 +373,7 @@ def test_drag_updates_canvas_while_down_then_exports_final_strength(window, tmp_
     slider.setValue(80)
     slider.setValue(60)
     slider.setSliderDown(False)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert shown[-1] == 60 and 80 not in shown and "60%" in preview._preview_note
     assert calls[-1][-2:] == ("bird_n", 60)
@@ -440,15 +441,15 @@ def test_inline_apply_before_export_and_change_of_mode(window, tmp_path, monkeyp
     _wait_until(lambda: preview._full_preview_loaded and red() == 148)
     assert section.preview_check.isChecked()
     section.preview_check.click()
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section._job is None)
     assert [c[0] for c in calls[1:]] == ["render", "export"]
     assert preview.edit_before() and red() == 32
     section.mode.setCurrentIndex(section.mode.findData("acr"))
-    assert section.export_button.isEnabled()
+    assert window.color_adjust_panel.export_button.isEnabled()
     section.format.setCurrentIndex(section.format.findData("jpeg"))
-    section.directory.setText(str(tmp_path))
-    section.export_button.click()
+    window.color_adjust_panel.directory.setText(str(tmp_path))
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-2][2:4] == ("FL", "acr")
     assert calls[-1] == ("export", "FL", "acr", "jpeg", str(tmp_path), "", 100)
@@ -493,12 +494,14 @@ def test_cancelled_direct_export_does_not_publish(window, tmp_path, monkeypatch)
         assert release.wait(3)
         return QImage(4, 3, QImage.Format.Format_RGB32), ""
     monkeypatch.setattr(ui, "render_look", slow)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(started.is_set)
     section.denoise_group.set_expanded(False)
     section.lut_group.set_expanded(False)
-    assert section.cancel_button.isVisible()
-    section.cancel_button.click()
+    assert not section.cancel_button.isVisible()
+    assert window.color_adjust_panel.export_button.text() == "取消导出"
+    assert not window.color_adjust_panel.batch_export_button.isEnabled()
+    window.color_adjust_panel.export_button.click()
     release.set()
     _wait_until(lambda: section._job is None)
     assert calls == ["catalogue"] and not section._results
@@ -520,7 +523,7 @@ def test_latest_selection_only_and_original_while_running(window, tmp_path, monk
     section.look.setCurrentIndex(1)
     _wait_until(started.is_set)
     panel = window.color_adjust_panel
-    assert not panel.auto_button.isEnabled() and not panel.export_button.isEnabled()
+    assert not panel.auto_button.isEnabled() and panel.export_button.isEnabled()
     assert section.look.isEnabled() and section.mode.isEnabled()
     section.look.setCurrentIndex(0)
     section.preview_check.click()
@@ -550,7 +553,7 @@ def test_export_during_automatic_render_uses_one_master(window, tmp_path, monkey
         return rendered(*args, **kwargs)
     monkeypatch.setattr(ui, "render_look", slow)
     _wait_until(started.is_set)
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     assert not section.look.isEnabled()
     section.preview_check.click()
     release.set()
@@ -576,7 +579,7 @@ def test_denoise_slider_preview_export_and_viewport_restore(window, tmp_path, mo
     assert section._selection().sharpen == 40
     QTest.keyClick(section.chroma.slider, Qt.Key.Key_Right)
     assert section.chroma.spin.value() == 99
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert [c[0] for c in calls[start:]] == ["render", "export"]
     assert calls[-2][5:7] == ((57, 99), True)
@@ -601,7 +604,7 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
     assert calls[-1][2:] == (ui.NO_LOOK, "denoise", None, (60, 98), False, "")
     assert section.luma.isVisible() and section.chroma.isVisible()
-    assert section.export_button.text() == "导出降噪成片"
+    assert window.color_adjust_panel.export_button.text() == "单张导出"
     section.chroma.slider.setValue(60)
     _wait_until(lambda: section._job is None and section._selection() in section._results)
     assert calls[-1][5:] == ((60, 60), False, "")
@@ -609,7 +612,7 @@ def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkey
     section.chroma.spin.setValue(98)
     assert len(calls) == render_count and section._selection() in section._results
     section.preview_check.click()
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][0:3] == ("export", ui.NO_LOOK, "denoise")
     section.mode.setCurrentIndex(section.mode.findData("raw"))
@@ -643,7 +646,7 @@ def test_detail_preset_switches_main_canvas_and_exports_selected_master(window, 
     assert [c[6] for c in renders] == [True, False]
     section.detail_check.click()
     assert red() == 191 and len([c for c in calls if c[0] == "render"]) == 2
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == style
     section.chroma.slider.setValue(80)
@@ -672,7 +675,7 @@ def test_adaptive_strength_switches_pixels_restores_and_exports_current_master(w
     section.set_target(photo, "")
     _wait_until(lambda: section.raw is not None)
     assert section._selection().sharpen == 0
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == ui.ADAPTIVE_ID
     section.detail_style.setCurrentIndex(section.detail_style.findData(ui.PRESET_ID))
@@ -692,7 +695,7 @@ def test_export_while_switching_detail_does_not_use_previous_master(window, tmp_
     section.detail_check.click()
     _wait_until(started.is_set)
     section.detail_check.click()
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     release.set()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     assert calls[-1][1] == ui.NO_LOOK
@@ -745,14 +748,14 @@ def test_no_look_remains_selectable_without_sony_tables(tmp_path, monkeypatch):
         raise ValueError("缺少机内外观表")
     monkeypatch.setattr(task, "_run", no_tables)
     info = task.read_choices(raw, "", tmp_path, lambda: False)
-    section = ui.SonyLookSection()
+    section = ui.SonyLookSection(export_format=QComboBox())
     try:
         section.photo = raw
         section._load_choices(info)
         assert section._selection().look == ui.NO_LOOK and section.look.currentText() == ui.RAW_BASE_LABEL
         assert "缺少机内外观表" in section.status.text()
         section.brand.setCurrentIndex(section.brand.findData("fuji-astia-100f"))
-        assert section._selection().brand_lut == "fuji-astia-100f" and section.export_button.isEnabled()
+        assert section._selection().brand_lut == "fuji-astia-100f" and section.use_development
         section.mode.setCurrentIndex(section.mode.findData("denoise"))
         assert section._selection().look == ui.NO_LOOK and section.look.count() == 1
         assert section.look.currentText() == "无机内外观"

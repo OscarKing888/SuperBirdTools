@@ -1,24 +1,28 @@
 """调色页按显影、外观和有序调色步骤排列，共用一个滚动区。"""
 from copy import deepcopy
+from dataclasses import replace
 import html
 from pathlib import Path
 
 try:
-    from PyQt6.QtCore import QSignalBlocker, QTimer
-    from PyQt6.QtWidgets import QCheckBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
+    from PyQt6.QtCore import QSignalBlocker, QTimer, pyqtSignal
+    from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
 except ImportError:
-    from PyQt5.QtCore import QSignalBlocker, QTimer
-    from PyQt5.QtWidgets import QCheckBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
+    from PyQt5.QtCore import QSignalBlocker, QTimer, pyqtSignal
+    from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.file_browser._browser_core import _get_cached_actual_path
+from app_common.image_output_paths import validate_output_options
 from app_common.photo_edit.catalog import ADJUSTMENT_TITLES, adjustment_defaults
 from app_common.photo_edit.auto_adjust import auto_step_mode, can_auto_adjust
 from app_common.photo_edit.model import AdjustmentStep
 from .image_info_tab_photo_edit import ImageInfoTabPanel_PhotoEdit, add_action_row
 from .photo_edit_forms import AdjustmentForm
-from .photo_edit_controller import source_key
-from .sony_look_section import SonyLookSection
+from .photo_edit_controller import current_output_options, source_key
+from .photo_edit_export import PhotoExport
+from .sony_look_section import LocalPathEdit, SonyLookSection
+from .sony_look_task import input_path
 
 
 def adjustment_sections(steps):
@@ -117,25 +121,130 @@ class AdjustmentGroup(CollapsibleSection):
 
 class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
     tab_title = "调色"
+    batch_export_requested = pyqtSignal(object, object, int)
 
     def __init__(self, controller, parent=None, *, files=None):
         self._files = files
         self._batch_dialog = None
+        self._output_defaults = None
         super().__init__(controller, parent)
         controller.batch.progress.connect(self._batch_progress)
         controller.batch.item_finished.connect(self._batch_item_finished)
         controller.batch.finished.connect(self._batch_finished)
 
-    def create_ui(self):
-        super().create_ui()
-        self.export_button.setToolTip("导出当前底图和所有已应用的调整，包含降噪、PP/LUT 和调色效果。")
+    def create_footer(self, layout):
         self.reset_button.setToolTip("重置调色步骤，保留当前底图、降噪和外观。")
+        add_action_row(layout, self.undo_button, self.redo_button, self.reset_button)
         self.apply_all_button = QPushButton("应用调色到全部图片", self)
         self.apply_all_button.setToolTip(
             "将当前调色步骤、顺序和启用状态应用到筛选后的全部图片。"
             "保留每张照片的底图、降噪、外观及 Camera RAW 参数。仅写 XMP，不修改原图。")
         self.apply_all_button.clicked.connect(self._apply_all)
-        self.layout().insertWidget(self.layout().count() - 1, self.apply_all_button)
+        add_action_row(layout, self.apply_all_button, self.more)
+        row = QHBoxLayout()
+        self.directory = LocalPathEdit(self)
+        self.directory.setAccessibleName("成片输出目录")
+        self.directory.setClearButtonEnabled(True)
+        self.choose_directory = QToolButton(self)
+        self.choose_directory.setText("…")
+        self.choose_directory.setAccessibleName("选择成片输出目录")
+        self.choose_directory.setToolTip("选择成片输出目录")
+        self.choose_directory.clicked.connect(self._choose_directory)
+        row.addWidget(self.export_format)
+        row.addWidget(self.directory, 1)
+        row.addWidget(self.choose_directory)
+        layout.addLayout(row)
+        self.export_button.setText("单张导出")
+        self.batch_export_button = QPushButton("批量导出", self)
+        self.batch_export_button.setToolTip("将当前降噪、PP/LUT 和调色参数应用到选中照片并逐张导出，保留各自的编辑记录。")
+        self.batch_export_button.clicked.connect(lambda: self._export(batch=True))
+        add_action_row(layout, self.export_button, self.batch_export_button)
+        order = (self.reset_button, self.apply_all_button, self.more, self.export_format, self.directory,
+                 self.choose_directory, self.export_button, self.batch_export_button)
+        for first, following in zip(order, order[1:]):
+            QWidget.setTabOrder(first, following)
+        self.refresh_output_options()
+
+    def refresh_output_options(self):
+        options = current_output_options()
+        if self._output_defaults == options:
+            return
+        if not self._output_defaults or options.format != self._output_defaults.format:
+            self.export_format.setCurrentIndex(self.export_format.findData(options.format))
+        self._output_defaults = options
+        hint = {"source_subdir": "子目录 " + options.subdir, "source_dir": "与原图同目录",
+                "sibling_dir": "平级目录 · " + options.subdir, "fixed": options.output_directory,
+                "ask": "导出时选择目录"}[options.output_mode]
+        self.directory.setPlaceholderText(hint)
+        self.directory.setToolTip(f"可拖入或粘贴输出目录，重名自动编号。留空使用照片编辑设置（{hint}）。")
+
+    def _choose_directory(self):
+        initial = (self.directory.text().strip() or self._output_defaults.output_directory
+                   or str(Path(self.current_photo_path()).parent))
+        path = QFileDialog.getExistingDirectory(self, "选择成片输出目录", initial)
+        if path:
+            self.directory.setText(path)
+
+    def _export_plan(self, session):
+        # 在打开目录选择框之前固定当前视口、显影选择和未自动保存的调色步骤。
+        self.refresh_output_options()
+        state = session.snapshot()
+        section = self.sony_looks
+        active = section.use_development or self.controller.developed_input(state.source) is not None
+        look = section.extra.value() if active else None
+        key = section._selection() if look else None
+        fmt = self.export_format.currentData()
+        options = replace(self._output_defaults, format="png" if fmt == "png8" else fmt)
+        directory = self.directory.text().strip()
+        if directory:
+            options = replace(options, output_mode="fixed", output_directory=str(input_path(directory, Path(state.source))))
+        elif options.output_mode == "ask":
+            directory = QFileDialog.getExistingDirectory(self, "选择成片输出目录",
+                                                          options.output_directory or str(Path(state.source).parent))
+            if not directory or session is not self._session() or (key and key != section._selection()):
+                return None
+            options = replace(options, output_directory=directory)
+        validate_output_options(options)
+        return PhotoExport(state, options, fmt == "png8", look, key.raw if key else None, key.external if key else None)
+
+    def _export(self, *, batch=False):
+        section = self.sony_looks
+        if section.exporting:
+            section._cancel()
+            return
+        session = self._session()
+        if not session or not self.export_button.isEnabled() or (batch and self._files is None):
+            return
+        paths = tuple(self._files.selected_photo_paths()) if batch else ()
+        if batch and not paths:
+            self._operation_message = "请在照片列表中选择要导出的照片。"
+            self._update_state()
+            return
+        try:
+            plan = self._export_plan(session)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._operation_message = str(exc)
+            self._update_state()
+            return
+        if plan is None:
+            return
+        if batch:
+            self.batch_export_requested.emit(paths, plan, section.extra.capacity.currentData())
+            return
+        if plan.look:
+            section.export_final(plan)
+        else:
+            cache = self.controller.cache
+            if not self.controller.run_operation("export", lambda snapshot, stop:
+                                                 plan.publish(snapshot.source, stop, cache=cache), source=plan.state.source):
+                return
+        self._operation_message = "正在生成完整分辨率成片…"
+        self._update_state()
+
+    def _export_message(self, source, message):
+        if self._matches(source):
+            self._operation_message = message
+            self._update_state()
 
     def scroll_page(self):
         page = QWidget(self)
@@ -151,8 +260,15 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
             lambda: self._reveal_group(next(group for group in self.groups if group.kind == "curves")))
         add_action_row(layout, self.expand_all, self.collapse_all, self.locate_curve)
         # 显影可以独立读取原片，在编辑会话载入前也可使用。
-        self.sony_looks = SonyLookSection(page)
+        self.export_format = QComboBox(self)
+        self.export_format.setAccessibleName("成片导出格式")
+        for fmt, label in (("png", "PNG · 16 位"), ("png8", "PNG · 8 位"),
+                           ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
+            self.export_format.addItem(label, fmt)
+        self.sony_looks = SonyLookSection(page, export_format=self.export_format)
         self.sony_looks.preview_pending_changed.connect(self._update_actions)
+        self.sony_looks.export_state_changed.connect(self._update_actions)
+        self.sony_looks.export_message.connect(self._export_message)
         layout.addWidget(self.sony_looks)
         layout.addWidget(self.content)
         return page
@@ -253,14 +369,23 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
     def _update_actions(self):
         session = self._session()
         busy = bool(self.controller._operations.get(source_key(self.current_photo_path())))
-        # 调色步骤可以先改。自动分析和导出必须等上方选中的显影完成，避免读到前一版底图。
-        pending = self.sony_looks.preview_pending()
+        # 自动分析需要现成的底图。单张导出可等待已在处理的显影任务。
+        section = self.sony_looks
+        pending = section.preview_pending()
         live = self.controller.curve_preview
-        ready = bool(session and self.content.isEnabled() and not pending and not (live and live.dragging))
+        editable = bool(session and self.content.isEnabled() and not (live and live.dragging)
+                        and not self.controller._closing and not self.controller._suspended)
+        ready = editable and not pending and not section.exporting
         self.input.setEnabled(ready)
-        self.export_button.setEnabled(ready and not busy)
-        self.auto_button.setEnabled(ready and not busy and not self.controller._suspended
-                                    and not self.controller._closing and can_auto_adjust(session.state.current.recipe))
+        available = editable and not busy and section.can_export()
+        self.export_button.setText("取消导出" if section.exporting else "单张导出")
+        self.export_button.setToolTip("取消本次成片导出" if section.exporting else
+                                      "按降噪、PP/LUT、调色顺序导出当前照片。原片对照不影响成片。")
+        self.export_button.setEnabled(available or (section.exporting and section.cancel_button.isEnabled()))
+        self.batch_export_button.setEnabled(available and self._files is not None)
+        for widget in (self.export_format, self.directory, self.choose_directory):
+            widget.setEnabled(not section.exporting)
+        self.auto_button.setEnabled(ready and not busy and can_auto_adjust(session.state.current.recipe))
         self.auto_button.setText("自动调节中…" if busy else "一键自动调节")
         batch = self.controller.batch
         self.apply_all_button.setText("查看全部应用进度…" if batch.busy else "应用调色到全部图片")

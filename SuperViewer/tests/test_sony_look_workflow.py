@@ -7,7 +7,7 @@ import pytest
 from PyQt6.QtCore import Qt, QPoint
 from PyQt6.QtGui import QIcon
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QScrollArea
+from PyQt6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from app_common.photo_edit.brand_luts import brand_lut_path
 from app_common.photo_edit.local_luts import import_local_lut, local_lut_labels
@@ -43,8 +43,12 @@ def test_color_tab_owns_development_and_navigates_all_groups(window, tmp_path, m
     assert all(a.mapTo(scroll.widget(), QPoint()).y() < b.mapTo(scroll.widget(), QPoint()).y()
                for a, b in zip(ordered, ordered[1:]))
     assert section.lut_group.isAncestorOf(section.pp.group)
-    assert panel.export_button.text() == "导出调整…"
-    assert panel.export_button.geometry().top() > scroll.geometry().bottom()
+    assert panel.export_button.text() == "单张导出" and panel.batch_export_button.text() == "批量导出"
+    assert panel.export_format is section.format
+    for widget in (panel.export_format, panel.directory, panel.choose_directory, panel.export_button, panel.batch_export_button):
+        assert widget.parentWidget() is panel and widget.geometry().top() > scroll.geometry().bottom()
+    assert panel.export_button.y() == panel.batch_export_button.y() > panel.directory.geometry().bottom()
+    assert not any("导出" in w.text() for w in section.findChildren(QPushButton))
     _wait_until(lambda: window._photo_edit.session() is not None)
     panel.locate_curve.setFocus()
     QTest.keyClick(panel.locate_curve, Qt.Key.Key_Tab)
@@ -54,7 +58,7 @@ def test_color_tab_owns_development_and_navigates_all_groups(window, tmp_path, m
         QTest.keyClick(panel.expand_all if expanded else panel.collapse_all, Qt.Key.Key_Space)
         QApplication.processEvents()
         assert all(g.is_expanded() == expanded for g in (section.denoise_group, section.lut_group, *panel.groups))
-        assert section.preview_check.isVisible() and section.export_button.isVisible()
+        assert section.preview_check.isVisible() and panel.export_button.isVisible()
         QTest.keyClick(panel.locate_curve, Qt.Key.Key_Space)
         _wait_until(lambda: not panel._reveal_timer.isActive() and curve.header_button.hasFocus())
         assert 0 <= curve.mapTo(scroll.viewport(), QPoint()).y() < 10
@@ -79,7 +83,7 @@ def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_pat
     assert s.lut_group.title() == "外观、PP 与 LUT"
     denoise = (s.mode, x.recommend, s.luma, s.chroma, s.detail_check, s.sharpen, x.subject, x.capacity)
     looks = (s.look, x.base, s.brand, s.brand_strength, x.more, x.gallery_toggle, x.color, s.import_button)
-    shared = (x.recipe, x.save, s.preview_check, x.compare, s.format, s.directory, s.export_button, x.batch, s.status)
+    shared = (x.recipe, x.save, s.preview_check, x.compare, s.format, window.color_adjust_panel.directory, window.color_adjust_panel.export_button, window.color_adjust_panel.batch_export_button, s.status)
     for first, second in ((False, True), (True, False), (False, False)):
         s.denoise_group.set_expanded(first)
         s.lut_group.set_expanded(second)
@@ -94,10 +98,10 @@ def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_pat
     assert s.lut_group.header_button.hasFocus()
     QTest.keyClick(s.lut_group.header_button, Qt.Key.Key_Tab)
     assert s.preview_check.hasFocus()
-    assert s.preview_check.text() == "预览降噪与外观" and s.export_button.text() == "导出降噪与外观"
-    s.export_button.click()
+    assert s.preview_check.text() == "预览降噪与外观" and window.color_adjust_panel.export_button.text() == "单张导出"
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: s.status.text().startswith("已导出"))
-    assert calls == before + [("export", ADAPTIVE_ID, "denoise", "png", "", "bird_n", 35)]
+    assert calls == before + [("export", ADAPTIVE_ID, "denoise", "tiff", str(tmp_path / "edited"), "bird_n", 35)]
 
 
 def test_missing_pair_keeps_raw_input_and_message_available(window, tmp_path, monkeypatch):
@@ -109,11 +113,27 @@ def test_missing_pair_keeps_raw_input_and_message_available(window, tmp_path, mo
     s._controls()
     assert s.raw_field.isVisible() and s.raw_field.isEnabled() and not s.mode.isVisible()
     assert s.status.isVisible() and s.status.text() == hint
-    assert not any(w.isVisible() for w in (s.extra.recipe, s.lut_group, s.export_button))
+    assert not s.extra.recipe.isVisible() and not s.lut_group.isVisible()
+    assert window.color_adjust_panel.export_button.isVisible()
     s._load_choices(dict(raw=raw, external=photo, looks={"Standard": "ST"}))
     s._controls()
-    assert s.mode.isVisible() and s.extra.recipe.isVisible() and s.export_button.isEnabled()
+    assert s.mode.isVisible() and s.extra.recipe.isVisible() and window.color_adjust_panel.export_button.isEnabled()
     assert s.lut_group.isVisible() and not s.lut_group.is_expanded()
+
+
+def test_export_uses_only_selected_development_and_respects_explicit_base(window, tmp_path, monkeypatch):
+    section, source, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    panel, controller = window.color_adjust_panel, window._photo_edit
+    assert panel._export_plan(controller.session()).look is None
+    section.brand.setCurrentIndex(section.brand.findData("bird_n"))
+    _wait_until(lambda: controller.developed_input(str(source)) is not None)
+    section.preview_check.setChecked(False)
+    assert panel._export_plan(controller.session()).look.brand == "bird_n"
+    panel.input.setCurrentIndex(panel.input.findData("original"))
+    assert controller.developed_input(str(source)) is None
+    assert panel._export_plan(controller.session()).look is None
+    section.brand_strength.spin.setValue(42)
+    assert panel._export_plan(controller.session()).look.strength == 42
 
 
 def test_profile_follows_current_raw_and_camera_look_exclusion(window, tmp_path, monkeypatch):
@@ -186,11 +206,15 @@ def test_preset_save_restoration_custom_chroma_and_selection_batch(window, tmp_p
     sent = []
     monkeypatch.setattr(window._file_list, "selected_photo_paths", lambda: paths)
     monkeypatch.setattr(window._denoise, "start_for_paths", lambda inputs, **kw: sent.append((inputs, kw)))
-    s.directory.setText(str(tmp_path))
+    window.color_adjust_panel.directory.setText(str(tmp_path))
     s.denoise_group.set_expanded(False)
-    assert tools.batch.isVisible()
-    tools.batch.click()
-    assert sent == [(paths, {"recipe": recipe, "directory": str(tmp_path), "cache_gb": 0})]
+    assert window.color_adjust_panel.batch_export_button.isVisible()
+    window.color_adjust_panel.batch_export_button.click()
+    [(selected, kwargs)] = sent
+    assert selected == tuple(paths) and kwargs["cache_gb"] == 0
+    plan = kwargs["recipe"]
+    assert plan.look == recipe and plan.options.output_directory == str(tmp_path) and plan.png_8bit
+    assert plan.state is not window._photo_edit.session().state
     s.set_target(photo, "B")
     _wait_until(lambda: s.raw)
     assert tools.layer_values() == LookLayers()
@@ -327,7 +351,7 @@ def test_snapshot_drag_and_key_release_do_not_affect_underlying_pixels(window, t
     QTest.keyRelease(canvas, Qt.Key.Key_Backslash)
     assert not canvas.look_overlay.held
     QTest.keyPress(canvas, Qt.Key.Key_Backslash)
-    s.directory.setFocus()
+    window.color_adjust_panel.directory.setFocus()
     QApplication.processEvents()
     assert not canvas.look_overlay.held
     canvas.setFocus()

@@ -34,7 +34,7 @@ from .sony_look_compare import LookComparison
 from .sony_look_gallery import LookGallery
 from .sony_look_profile import PROFILE_KEY
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
-from .sony_look_task import EXTERNAL_SUFFIXES, export_look, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
+from .sony_look_task import EXTERNAL_SUFFIXES, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL, default_camera_look
 from .sony_pp_controls import PPControls
 
@@ -116,6 +116,7 @@ class ViewportChoice:
     layers: LookLayers = DEFAULT_LAYERS
     recipe: str = ""
     fmt: str = "png"
+    use_development: bool = False
 
 
 class SonyLookSection(QWidget):
@@ -124,13 +125,16 @@ class SonyLookSection(QWidget):
     denoised_ready = pyqtSignal(str, object)
     target_changing = pyqtSignal(str)
     original_requested = pyqtSignal(str)
-    batch_requested = pyqtSignal(object, str, int)
+    export_state_changed = pyqtSignal()
+    export_message = pyqtSignal(str, str)
     overlay_changed = pyqtSignal(str, object)
     _partial_ready = pyqtSignal(int, object, int, object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, export_format):
         super().__init__(parent)
         self.photo = self.raw = None
+        self.use_development = False
+        self.format = export_format
         self.output_recorder = None
         self._viewport = ""
         self._revision = 0
@@ -153,13 +157,14 @@ class SonyLookSection(QWidget):
         self._as_shot_available = False
         self._action = ""
         self._reported_pending = False
-        self._want_export = self._want_preview = False
+        self._pending_export = None
+        self._want_preview = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(140)
         self._timer.timeout.connect(self._drive)
 
-        # 两组只管理各自的显隐。配方和成片操作放在同一滚动区内，折叠任一组仍能使用。
+        # 两组共用配方与预览。成片格式由页底提供，加载配方时同步更新。
         body = QVBoxLayout(self)
         body.setContentsMargins(0, 0, 0, 0)
         self.recipe_area = QWidget(self)
@@ -209,14 +214,6 @@ class SonyLookSection(QWidget):
         self.raw_field.setPlaceholderText("拖入 ARW 或粘贴路径")
         self.external_field = LocalPathEdit(denoise)
         self.external_field.setPlaceholderText("拖入成片或粘贴路径")
-        self.format = QComboBox(self.output_area)
-        for fmt, label in (("png", "PNG · 16 位"), ("png8", "PNG · 8 位"),
-                           ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
-            self.format.addItem(label, fmt)
-        self.format.setToolTip("PNG 16 位保留母片精度。PNG 8 位与主图的 8 位像素一致，自适应预设会减少暗部取整产生的彩点。")
-        self.directory = LocalPathEdit(self.output_area)
-        self.directory.setPlaceholderText("与原始 ARW 同目录")
-        self.directory.setToolTip("留空时保存到原片目录，也可拖入或粘贴输出目录。重名时自动编号。")
         self.extra = LookControls(self)
         self.pp = PPControls(self)
         self._layout_controls()
@@ -254,7 +251,6 @@ class SonyLookSection(QWidget):
         self.raw_field.textEdited.connect(self._raw_edited)
         self.preview_check.toggled.connect(self._comparison_changed)
         self.cancel_button.clicked.connect(self._cancel)
-        self.export_button.clicked.connect(self._export)
         self.hide()
         self._controls()
 
@@ -304,14 +300,6 @@ class SonyLookSection(QWidget):
 
         output.addRow(extra.preview_row)
         self.comparison = LookComparison(self, output)
-        field(output, "导出格式", self.format)
-        field(output, "输出目录", self.directory)
-        actions = QHBoxLayout()
-        self.export_button = QPushButton("导出外观", self.output_area)
-        self.export_button.setToolTip("仅保存降噪和外观效果。要包含下方的调色步骤，请使用页底的“导出调整…”。")
-        actions.addWidget(self.export_button)
-        actions.addWidget(extra.batch)
-        output.addRow(actions)
 
     @staticmethod
     def _row_visible(field, visible):
@@ -476,28 +464,26 @@ class SonyLookSection(QWidget):
             styled = (self.look.currentData() != NO_LOOK or self.brand.currentData() or self.extra.base.currentData()
                       or self.extra.layer_values().active_pp)
             self.preview_check.setText("预览降噪与外观" if styled else "预览降噪")
-            self.export_button.setText("导出降噪与外观" if styled else "导出降噪成片")
         else:
             self.preview_check.setText("预览外观")
-            self.export_button.setText("导出外观")
         available = not (self._closing or self._suspended)
-        exporting = self._want_export or self._action == "export"
+        exporting = self.exporting
         self.extra.visibility(show_options, available and not exporting and bool(self.raw),
                               self.detail_check.isChecked() and self.detail_style.currentData() == ADAPTIVE_ID)
         self.pp.sync(available and not exporting and bool(self.raw))
         self.look.setEnabled(available and not exporting and bool(self.raw) and not direct)
         for field in (self.mode, self.brand, self.luma, self.chroma, self.detail_check,
                       self.detail_style, self.sharpen,
-                      self.external_field, self.format, self.directory):
+                      self.external_field):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
         self.brand_strength.setEnabled(available and not exporting and bool(self.raw and self.brand.currentData()))
         self.import_button.setEnabled(available and not exporting and bool(self.raw) and self._import_job is None)
         self.import_button.setText("正在导入…" if self._import_job else "导入 .cube…")
         self.preview_check.setEnabled(available and bool(self.raw))
-        self.export_button.setEnabled(available and not exporting and self._import_job is None and self._selection() is not None)
-        self.cancel_button.setVisible(show_options and (self._action in ("render", "blend", "export") or exporting))
+        self.cancel_button.setVisible(show_options and not exporting and self._action in ("render", "blend"))
         self.cancel_button.setEnabled(available and bool(self._job) and not self._job.isInterruptionRequested())
+        self.export_state_changed.emit()
 
     def _message(self, message="", tooltip=""):
         self.status.setText(message)
@@ -574,7 +560,7 @@ class SonyLookSection(QWidget):
         self._message("正在测量暗部噪声和纹理…")
 
         def complete(result):
-            if self._want_export or self._action == "export":
+            if self.exporting:
                 return
             self.extra.mark_custom()
             self.extra.apply(LookRecipe(luma=result["luma"], chroma=result["chroma"], sharpen=result["sharpen"],
@@ -593,6 +579,7 @@ class SonyLookSection(QWidget):
             self._message("已显示局部细节，正在完成全图降噪…")
 
     def _settings_changed(self, *_, from_recipe=False, interactive_pp=False):
+        self.use_development = True
         if not interactive_pp:
             self.pp.live.cancel()
         self._stop_helpers("pp-load")
@@ -624,6 +611,7 @@ class SonyLookSection(QWidget):
         self._schedule()
 
     def _strength_changed(self, _value, committed):
+        self.use_development = True
         self.pp.live.cancel()
         self._stop_helpers("pp-load")
         self.pp.sync(bool(self.raw) and not self._suspended and not self._closing)
@@ -643,14 +631,17 @@ class SonyLookSection(QWidget):
         return self._results.get(self._selection())
 
     def _look_activated(self):
+        self.use_development = True
         # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
         result = self.current_result()
-        if (self.preview_check.isChecked() and not self._want_preview and not self._want_export
+        if (self.preview_check.isChecked() and not self._want_preview and not self._pending_export
                 and (not result or (result.base_only and self.brand_strength.value() > 0))):
             self._want_preview = True
             self._schedule()
 
     def _comparison_changed(self, enabled):
+        if enabled:
+            self.use_development = True
         self.comparison.clear()
         self._want_preview = bool(enabled)
         self._controls()
@@ -685,7 +676,7 @@ class SonyLookSection(QWidget):
                 self._denoise_strengths(), self._last_camera_look, self.detail_check.isChecked(),
                 self._want_preview, self.brand.currentData(), int(self.brand_strength.value()),
                 self.detail_style.currentData(), int(self.sharpen.value()), self.extra.layer_values(False),
-                self.extra.recipe.currentData(), self.format.currentData())
+                self.extra.recipe.currentData(), self.format.currentData(), self.use_development)
         saved = self._viewport_settings.get(viewport)
         self.extra.gallery_toggle.setChecked(False)
         self.comparison.clear(reset=True)
@@ -697,14 +688,14 @@ class SonyLookSection(QWidget):
         if self._job and self._action != "export":
             self._job.stop()
         self._revision += 1
-        self._want_export = False
+        self._pending_export = None
         self._want_preview = bool(self._restoring and self._restoring.pending_preview and self._restoring.preview)
         if photo != self.photo:
             self._clear_results()
         self.photo, self._viewport, self.raw = photo, viewport, None
         self._as_shot_available = False
         self.look.setToolTip("")
-        self.directory.setPlaceholderText("与当前成片同目录" if direct else "与原始 ARW 同目录")
+        self.use_development = bool(self._restoring and self._restoring.use_development)
         self.comparison.choice.setItemText(0, "当前成片 · 未调色" if direct else "原片 · 标准 RAW")
         self.comparison.choice.model().item(self.comparison.choice.findData("pure")).setEnabled(not direct)
         if self._restoring:
@@ -755,6 +746,7 @@ class SonyLookSection(QWidget):
         self._stage_dir = None
 
     def _raw_edited(self):
+        self.use_development = True
         self.pp.close_comparison()
         self.pp.restore(None)
         self.comparison.clear(reset=True)
@@ -782,8 +774,8 @@ class SonyLookSection(QWidget):
             return
         if self._want_preview and self._selection() in self._results:
             self._drive()
-        elif not self._job and (self._needs_catalogue or self._want_preview or self._want_export):
-            if self.isVisible() or self._want_export:
+        elif not self._job and (self._needs_catalogue or self._want_preview or self._pending_export):
+            if self.isVisible() or self._pending_export:
                 self._timer.start()
 
     def showEvent(self, event):
@@ -800,7 +792,7 @@ class SonyLookSection(QWidget):
                             "正在读取机内外观…")
             return
         key = self._selection()
-        if not key or not (self._want_preview or self._want_export):
+        if not key or not (self._want_preview or self._pending_export):
             return
         strength = int(self.brand_strength.value()) if key.brand_lut else 100
         result = self._results.get(key)
@@ -857,20 +849,18 @@ class SonyLookSection(QWidget):
                 self.gallery.refresh()
                 if self.pp.dialog:
                     self.pp.dialog.refresh()
-            if self._want_export and not self._job:
-                self._want_export = False
-                export = partial(export_look, self.raw, label, key.mode, self.format.currentData(),
-                                 self.directory.text().strip(), brand_lut=key.brand_lut, brand_strength=strength)
+            if self._pending_export and not self._job:
+                plan, self._pending_export = self._pending_export, None
                 recorder = self.output_recorder
-                def publish(folder, cancelled):
-                    target = export(folder, cancelled)
-                    if (recorder and key.mode == "denoise" and key.look == NO_LOOK
-                            and not key.brand_lut and not key.layers.base_lut and not key.layers.active_pp
-                            and target.is_file() and target.with_suffix(".xmp").is_file()):
+
+                def publish(_folder, cancelled):
+                    target = plan.publish(plan.state.source, cancelled, workspace=result.workspace,
+                                          raw=key.raw, label=label)
+                    if recorder and plan.pure_denoise and target.is_file() and target.with_suffix(".xmp").is_file():
                         recorder(key.raw, target, notify=True)
                     return target
                 self._start("export", publish, "正在导出…", workspace=result.workspace)
-        elif not self._job and (self.isVisible() or self._want_export):
+        elif not self._job and (self.isVisible() or self._pending_export):
             if self._stage_dir is None:
                 self._stage_dir = tempfile.TemporaryDirectory(prefix="superviewer-sony-stages-")
             self._job_key, self._job_strength = key, strength
@@ -981,7 +971,10 @@ class SonyLookSection(QWidget):
         self.pp.close_comparison()
         self.comparison.clear()
         self._stop_helpers()
-        self._want_export = self._want_preview = False
+        if self._pending_export:
+            self.export_message.emit(str(self.photo), "已取消导出")
+        self._pending_export = None
+        self._want_preview = False
         self._notify_pending()
         self._timer.stop()
         if self._job:
@@ -989,14 +982,25 @@ class SonyLookSection(QWidget):
             self._message("正在取消…")
         self._controls()
 
-    def _export(self):
+    @property
+    def exporting(self):
+        return self._pending_export is not None or self._action == "export"
+
+    def can_export(self):
+        # 没有显影选择时，普通照片和未配对的成片仍能导出当前调色。
+        return (not self.exporting and not self._import_job and not self._needs_catalogue
+                and self._action != "catalogue" and (not self.use_development or self._selection() is not None))
+
+    def export_final(self, plan):
+        # 等待当前选择的完整显影，关掉对照或切换预览都不能用上一份底图替代。
         self.gallery.cancel_hover()
         self._timer.stop()
-        self._want_export = True
+        self._pending_export = plan
         self._controls()
         self._drive()
 
     def _finished(self):
+        exporting = self.exporting
         job, action, key = self._job, self._action, self._job_key
         workspace, stage = self._working_dir, self._working_stage
         base, self._working_base = self._working_base, None
@@ -1033,7 +1037,8 @@ class SonyLookSection(QWidget):
                 if preview_job and self._want_preview:
                     # 失败时撤下上一款 LUT，保留当前选择，修复色表后可原位重试。
                     self.original_requested.emit(str(self.photo))
-                self._want_export = self._want_preview = False
+                self._pending_export = None
+                self._want_preview = False
                 self._message(str(job.error))
                 if self.pp.dialog and self.pp.dialog.isVisible():
                     self.pp.dialog.status.setText(str(job.error))
@@ -1045,6 +1050,8 @@ class SonyLookSection(QWidget):
             name = self.status.fontMetrics().elidedText(
                 job.value.name, getattr(Qt, "TextElideMode", Qt).ElideMiddle, max(80, self.status.width() - 2))
             self._message(f"已导出 {name}", str(job.value))
+        if selected and exporting and self._pending_export is None:
+            self.export_message.emit(str(self.photo), self.status.text())
         # 取消时异常回溯可能持有 RGB16 文件映射，Windows 需要先释放它才能清理工作目录。
         job.error = None
         if not any(item.workspace is workspace for item in self._results.values()):
@@ -1055,7 +1062,7 @@ class SonyLookSection(QWidget):
             self._dispose(stage)
         job.deleteLater()
         self._controls()
-        if self._want_export:
+        if self._pending_export:
             self._drive()
         else:
             self._schedule()
@@ -1064,7 +1071,7 @@ class SonyLookSection(QWidget):
         self.comparison.clear()
         self._want_preview = False
         self._notify_pending()
-        if (self._action in ("render", "blend") and not self._want_export
+        if (self._action in ("render", "blend") and not self._pending_export
                 and self._job_key.mode not in ("denoise", "acr")):
             self._job.stop()
 
@@ -1087,7 +1094,8 @@ class SonyLookSection(QWidget):
             self.comparison.clear()
             self._stop_helpers()
             self._timer.stop()
-            self._want_preview = self._want_export = False
+            self._pending_export = None
+            self._want_preview = False
             if self._job and self._action != "export":
                 self._needs_catalogue |= self._action == "catalogue"
                 self._job.stop()

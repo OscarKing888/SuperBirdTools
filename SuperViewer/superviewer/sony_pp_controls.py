@@ -264,7 +264,7 @@ class PPControls:
             return
 
         def ready(recipe):
-            if s._want_export or s._action == "export":
+            if s.exporting:
                 return
             try:
                 s.extra.apply(recipe)

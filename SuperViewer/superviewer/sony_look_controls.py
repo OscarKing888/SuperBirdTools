@@ -113,8 +113,6 @@ class LookControls:
         self.protection = _row(p, self.highlights, self.keep, wrap=True)
 
         p = section.output_area
-        self.batch = QPushButton("批量导出", p)
-        self.batch.setToolTip("按当前降噪和外观设置导出选中的照片。输出目录留空时使用各自原片目录。")
         self.compare = QCheckBox("对比", p)
         self.preview_row = _row(p, section.preview_check, self.compare, wrap=True)
 
@@ -125,7 +123,6 @@ class LookControls:
         self.delete.clicked.connect(lambda: self.edit_recipe(True))
         self.confirm.clicked.connect(lambda: self.edit_recipe(False))
         self.name.returnPressed.connect(lambda: self.edit_recipe(False))
-        self.batch.clicked.connect(self.batch_request)
         self.more.toggled.connect(section._controls)
         self.capacity.currentIndexChanged.connect(self._cache_changed)
         self.clear.clicked.connect(lambda: section.clear_cache(0))
@@ -329,13 +326,6 @@ class LookControls:
             self.recipe.setCurrentIndex(self.recipe.findData(name))
         self.section._message(("已删除配方 " if delete else "已保存配方 ") + name)
 
-    def batch_request(self):
-        try:
-            self.section.batch_requested.emit(self.value(), self.section.directory.text().strip(),
-                                              self.capacity.currentData())
-        except ValueError as exc:
-            self.section._message(str(exc))
-
     def visibility(self, show, enabled, adaptive):
         s = self.section
         brand = bool(s.brand.currentData())
@@ -360,5 +350,4 @@ class LookControls:
                         self.protection, self.background, self.color, self.light, self.subject, self.mask_row,
                         self.cache_row, self.compare):
             control.setEnabled(enabled)
-        self.batch.setEnabled(enabled and s._selection() is not None and not s._import_job)
         s.gallery.setEnabled(enabled and not s._import_job)

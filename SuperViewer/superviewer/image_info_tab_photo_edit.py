@@ -24,7 +24,9 @@ def add_action_row(layout, *buttons):
     row = QHBoxLayout()
     for button in buttons:
         button.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Ignored, button.sizePolicy().verticalPolicy())
-        row.addWidget(button, button.fontMetrics().horizontalAdvance(button.text()))
+        # 菜单箭头也需要占宽，窄栏大字时避免压住最后一个字。
+        metrics = button.fontMetrics()
+        row.addWidget(button, metrics.horizontalAdvance(button.text()) + (metrics.height() if button.menu() else 0))
     layout.addLayout(row)
 
 
@@ -81,7 +83,6 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         self.reset_button = QPushButton("重置",self)
         self.export_button = QPushButton("导出调整…",self)
         self.export_button.setToolTip("导出当前底图、Camera RAW 调整和调色的完整效果。")
-        add_action_row(layout, self.undo_button, self.redo_button, self.reset_button, self.export_button)
         self.undo_button.clicked.connect(self.controller.undo)
         self.redo_button.clicked.connect(self.controller.redo)
         self.reset_button.clicked.connect(self.reset_editor)
@@ -98,6 +99,10 @@ class ImageInfoTabPanel_PhotoEdit(ImageInfoTabPanel):
         menu.addAction("重试保存",self.controller.retry_save)
         menu.addAction("清理编辑预览缓存",self.controller.clear_cache)
         self.more.setMenu(menu)
+        self.create_footer(layout)
+
+    def create_footer(self, layout):
+        add_action_row(layout, self.undo_button, self.redo_button, self.reset_button, self.export_button)
         layout.addWidget(self.more)
 
     def scroll_page(self):

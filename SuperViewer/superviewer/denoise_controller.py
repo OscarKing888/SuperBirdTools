@@ -15,6 +15,7 @@ from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.types import DenoiseCancelled, DenoiseOptions
 
 from .file_context_menu import file_menu_group
+from .photo_edit_export import PhotoExport
 from .task_state import TaskSlot
 from .sony_look_as_shot import is_heif
 from .sony_look_recipe import LookRecipe
@@ -46,7 +47,7 @@ class DenoiseJob:
     inputs: tuple[str, ...]
     recursive: bool = False
     options: DenoiseOptions | None = None
-    recipe: LookRecipe | None = None
+    recipe: LookRecipe | PhotoExport | None = None
     directory: str = ""
     cache_gb: int = 0
 
@@ -82,7 +83,8 @@ class DenoiseWorker(QThread):
         try:
             if self.job.recipe:
                 from .sony_look_batch import apply_recipes
-                self.status_changed.emit("正在应用 Camera RAW 配方…")
+                self.status_changed.emit("正在导出调色成片…" if isinstance(self.job.recipe, PhotoExport)
+                                         else "正在应用 Camera RAW 配方…")
                 self.results = apply_recipes(self.job.inputs, self.job.recipe, self.job.directory,
                                              self.job.cache_gb, cancelled=self.cancelled,
                                              progress=self.progress_changed.emit, on_result=self.result_ready.emit)
@@ -320,7 +322,8 @@ class DenoiseController(QObject):
                 return False
             sources.append(str(source))
         if recipe:
-            return self.start(DenoiseJob(f"批量应用 Camera RAW 配方 - {len(sources)} 张", tuple(sources),
+            title = "批量导出调色成片" if isinstance(recipe, PhotoExport) else "批量应用 Camera RAW 配方"
+            return self.start(DenoiseJob(f"{title} - {len(sources)} 张", tuple(sources),
                                         recipe=recipe, directory=directory, cache_gb=cache_gb))
         return self.start(DenoiseJob(f"批量降噪 - {len(sources)} 张", tuple(sources)))
 
@@ -355,7 +358,9 @@ class DenoiseController(QObject):
         pool = pool_getter() if callable(pool_getter) else None
         self._worker = worker = DenoiseWorker(replace(job, options=options), self, pool)
         self._dialog = dialog = DenoiseProgressDialog(self._main, job.title)
-        if job.recipe:
+        if isinstance(job.recipe, PhotoExport):
+            dialog.description.setText("按当前降噪、PP/LUT 和调色设置逐张导出成片与同名 XMP。停止后保留已完成的成片。")
+        elif job.recipe:
             dialog.description.setText("按当前 Camera RAW 配方逐张导出成片与同名 XMP，保留原片和已有编辑。")
         self._counts, self._failure = Counter(), ""
         dialog.cancel_requested.connect(lambda w=worker: self._request_stop(w))
@@ -427,7 +432,9 @@ class DenoiseController(QObject):
                 text = "降噪结束，部分照片未能完成。" if self._counts["success"] else "降噪失败，请查看下方原因。"
             else:
                 text = "降噪完成。"
-            if worker.job.recipe:
+            if isinstance(worker.job.recipe, PhotoExport):
+                text = text.replace("降噪", "调色导出")
+            elif worker.job.recipe:
                 text = text.replace("降噪", "配方导出")
             self._dialog.finish(text)
             self._dialog.summary.setText(_summary(self._counts))

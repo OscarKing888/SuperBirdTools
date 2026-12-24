@@ -504,7 +504,7 @@ def test_pending_denoise_pp_and_brand_feed_the_same_curve_and_export(window, tmp
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     _wait_until(started.is_set)
     try:
-        assert not panel.export_button.isEnabled() and not panel.auto_button.isEnabled()
+        assert panel.export_button.isEnabled() and not panel.auto_button.isEnabled()
         slider = _curve(window).band_editors[1].slider
         slider.setSliderDown(True)
         slider.setValue(9)
@@ -513,7 +513,7 @@ def test_pending_denoise_pp_and_brand_feed_the_same_curve_and_export(window, tmp
         release.set()
     _wait_until(lambda: section._job is None and section.current_result() is not None)
     assert ctl.curve_preview.dragging and ctl.developed_input(source) is None
-    assert not panel.export_button.isEnabled()
+    assert not panel.export_button.isEnabled() and not panel.batch_export_button.isEnabled()
     slider.setValue(15)
     slider.setSliderDown(False)
     _wait_until(lambda: ctl.developed_input(source) is not None and preview._full_preview_loaded)
@@ -529,6 +529,122 @@ def test_pending_denoise_pp_and_brand_feed_the_same_curve_and_export(window, tmp
     assert ctl.export(destination=str(target))
     _wait_until(lambda: not ctl._operations)
     np.testing.assert_allclose(tifffile.imread(target)[0, 0], expected * 65535, atol=2)
+
+    _verify_final_exports(window, tmp_path, monkeypatch, source, pp, styled, predictions, denoised)
+
+
+def _verify_final_exports(window, tmp_path, monkeypatch, source, pp, styled, predictions, denoised):
+    # 关闭预览后改强度，单张与批量都要使用新值。批量的第二张须读取自己的底图。
+    from SuperViewer.superviewer import sony_look_batch
+    from SuperViewer.superviewer import sony_look_worker as worker
+
+    panel, ctl, preview = window.color_adjust_panel, window._photo_edit, window.preview_panel
+    section = panel.sony_looks
+
+    other = tmp_path / "另一张.png"
+    Image.new("RGB", (64, 48), (12, 34, 45)).save(other)
+    other.with_suffix(".ARW").write_bytes(b"second raw")
+    original = other.read_bytes()
+    directory = tmp_path / "统一成片"
+    panel.directory.setText(str(directory))
+    section.preview_check.setChecked(False)
+    section.brand_strength.spin.setValue(35)
+    snapshot = ctl.session().snapshot()
+    panel.export_button.click()
+    _wait_until(lambda: not section.exporting, 10)
+    assert preview.edit_before() and len(predictions) == 1
+    [single] = directory.glob("*.tif")
+    assert single.stem == source.stem + "_edited"
+    assert not list(directory.glob("*.png"))
+    np.testing.assert_allclose(tifffile.imread(single)[0, 0],
+        _expected_toned_pixel(pp, styled, snapshot.current.recipe), atol=2)
+
+    def run(action, folder, args, stop):
+        assert action == "render" and not stop()
+        assert worker.main([action, "--folder", str(folder), *map(str, args)]) == 0
+
+    def per_photo(raw, strengths, *args, **kwargs):
+        data = denoised(raw, strengths)
+        if raw.stem == other.stem:
+            data[..., 0] += 6000
+        return data
+
+    monkeypatch.setattr(worker, "_standard_raw_pixels", per_photo)
+    monkeypatch.setattr(sony_look_batch, "_run", run)
+    selected = [str(source), str(tmp_path / "缺少原片.ARW"), str(other), str(source)]
+    monkeypatch.setattr(window._file_list, "selected_photo_paths", lambda: selected)
+    panel.batch_export_button.click()
+    selected.clear()
+    section.brand_strength.spin.setValue(7)
+    ctl.edit(Recipe())
+    _wait_until(lambda: not window._denoise.busy, 15)
+    assert window._denoise._counts == {"success": 2, "failed": 1}
+    assert len(predictions) == 3 and other.read_bytes() == original and not other.with_suffix(".xmp").exists()
+    batch = directory / (single.stem + "_2.tif")
+    second = directory / "另一张_edited.tif"
+    assert len(list(directory.glob("*.tif"))) == len(list(directory.glob("*.xmp"))) == 3
+    np.testing.assert_array_equal(tifffile.imread(single), tifffile.imread(batch))
+    assert not np.array_equal(tifffile.imread(single), tifffile.imread(second))
+    for path, photo in ((single, source), (batch, source), (second, other)):
+        baked = PhotoMetaDataXMP().read_json_field(str(path), BAKED_FIELD)
+        assert baked["source"] == str(photo.resolve()) and baked["recipe"] == snapshot.current.recipe.to_dict()
+        look = baked["input"]["development"]["look_recipe"]
+        assert (look["mode"], look["brand"], look["strength"], look["fmt"]) == ("denoise", "bird_n", 35, "tiff")
+        assert look["layers"]["pp"]["preset"] == "astia_a"
+        assert RecipeStore().load(path).current.recipe.is_identity()
+
+
+def _expected_toned_pixel(pp, styled, recipe):
+    mixed = (pp[0, 0].astype(np.uint32) * 65 + styled[0, 0].astype(np.uint32) * 35 + 50) // 100
+    rgba = np.array([[[*mixed, 65535]]], dtype=np.float32) / 65535
+    return render_pixels(rgba, recipe)[0, 0, :3] * 65535
+
+
+def test_footer_plain_photos_share_png8_settings_and_ask_once_per_batch(window, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+    from app_common.image_output_paths import ImageOutputOptions
+    from SuperViewer.superviewer import image_info_tab_color_adjust as ui
+
+    panel = window.color_adjust_panel
+    assert not panel.export_button.isEnabled() and not panel.batch_export_button.isEnabled()
+    first, other = tmp_path / "甲.jpg", tmp_path / "乙.jpg"
+    for path, red in ((first, 22), (other, 101)):
+        Image.new("RGB", (32, 30), (red, 30, 70)).save(path)
+    select(window, first)
+    assert panel.export_button.isEnabled() and not panel.sony_looks.isVisible()
+    window._photo_edit.edit(Recipe(steps=[AdjustmentStep("invert")]))
+    destination = tmp_path / "批量目录"
+    monkeypatch.setattr(ui, "current_output_options", lambda: ImageOutputOptions(output_mode="ask"))
+    panel.refresh_output_options()
+    panel.export_format.setCurrentIndex(panel.export_format.findData("png8"))
+    paths, requests = [], []
+    monkeypatch.setattr(window._file_list, "selected_photo_paths", lambda: paths)
+
+    def choose(*args):
+        requests.append(args)
+        return "" if len(requests) == 1 else str(destination)
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", choose)
+    panel.batch_export_button.click()
+    assert not requests and "选择要导出的照片" in panel.status.text()
+    paths.extend((str(first), str(other)))
+    panel.batch_export_button.click()
+    assert len(requests) == 1 and not window._denoise.busy and not destination.exists()
+    QTest.keyClick(panel.batch_export_button, Qt.Key.Key_Space)
+    _wait_until(lambda: not window._denoise.busy, 10)
+    assert window._denoise._counts == {"success": 2} and len(requests) == 2
+    for photo in (first, other):
+        output = destination / (photo.stem + "_edited.png")
+        assert output.read_bytes()[24] == 8 and output.with_suffix(".xmp").exists()
+        with Image.open(photo) as original, Image.open(output) as exported:
+            np.testing.assert_allclose(np.asarray(exported), 255 - np.asarray(original), atol=1)
+    panel.directory.setText(str(destination))
+    QTest.keyClick(panel.export_button, Qt.Key.Key_Space)
+    _wait_until(lambda: not window._photo_edit._operations, 10)
+    assert len(requests) == 2
+    with Image.open(destination / "甲_edited.png") as batch, Image.open(destination / "甲_edited_2.png") as single:
+        np.testing.assert_array_equal(np.asarray(batch), np.asarray(single))
+    assert not other.with_suffix(".xmp").exists()
 
 
 def test_camera_denoise_finishing_mid_drag_keeps_the_current_base_until_release(window, tmp_path, monkeypatch):
@@ -580,13 +696,13 @@ def test_export_records_only_unstyled_camera_denoise_for_future_discovery(window
         Image.new("RGB", (64, 48), (85, 72, 52)).save(output)
         _prepare_sidecar(raw, output.with_suffix(".xmp"), 64, 48)
         return output
-    monkeypatch.setattr(sony_look_section, "export_look", export)
+    monkeypatch.setattr("SuperViewer.superviewer.photo_edit_export.export_look", export)
     section.preview_check.setChecked(False)
     section.mode.setCurrentIndex(section.mode.findData("denoise"))
     section.look.setCurrentIndex(section.look.findData(NO_LOOK))
     if branded:
         section.brand.setCurrentIndex(section.brand.findData("bird_n"))
-    section.export_button.click()
+    window.color_adjust_panel.export_button.click()
     _wait_until(lambda: section.status.text().startswith("已导出"))
     with discovery._recent_lock:
         discovery._recent.pop(discovery._key(raw), None)
@@ -610,7 +726,7 @@ def test_camera_raw_master_then_camera_adjustments_then_color_and_16bit_export(
     section.look.setCurrentIndex(section.look.findData(NO_LOOK))
     if not preview_enabled:
         section.brand.setCurrentIndex(section.brand.findData("bird_n"))
-        section.export_button.click()
+        window.color_adjust_panel.export_button.click()
     _wait_until(lambda: not section._job and ctl.developed_input(str(source)) is not None)
     base = ctl.developed_input(str(source))
     assert base.size == (64, 48)

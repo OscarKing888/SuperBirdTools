@@ -624,7 +624,7 @@ class MainWindow(QMainWindow):
         self.camera_raw_panel = ImageInfoTabPanel_CameraRaw(self._photo_edit,self.image_info_tabs)
         self.color_adjust_panel = ImageInfoTabPanel_ColorAdjust(self._photo_edit,self.image_info_tabs,files=self._file_list)
         self.color_adjust_panel.sony_looks.output_recorder = self._denoise.record_denoised_output
-        self.color_adjust_panel.sony_looks.batch_requested.connect(self._batch_camera_raw)
+        self.color_adjust_panel.batch_export_requested.connect(self._batch_color_export)
         self.image_info_tabs.add_info_panel(self.camera_raw_panel)
         # 保留原参数页和既有配方，只在调色页提供显影、外观与调色入口。
         self.image_info_tabs.setTabVisible(self.image_info_tabs.indexOf(self.camera_raw_panel), False)
@@ -699,13 +699,8 @@ class MainWindow(QMainWindow):
         if path:
             self._on_directory_selected(path, force_reload=True, preserve_meta_cache=True)
 
-    def _batch_camera_raw(self, recipe, directory, cache_gb):
-        section = self.color_adjust_panel.sony_looks
-        paths = self._file_list.selected_photo_paths()
-        if not paths:
-            section._message("请在照片列表中选择要导出的 ARW 或 HEIF")
-            return
-        self._denoise.start_for_paths(paths, recipe=recipe, directory=directory, cache_gb=cache_gb)
+    def _batch_color_export(self, paths, plan, cache_gb):
+        self._denoise.start_for_paths(paths, recipe=plan, cache_gb=cache_gb)
 
     def _on_directory_selected(self, path: str, *, force_reload: bool = False,
                                preserve_meta_cache: bool = False):
@@ -1016,6 +1011,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "保存失败", f"无法写入用户选项：\n{exc}")
             return
         apply_runtime_user_options(normalized)
+        self.color_adjust_panel.refresh_output_options()
         self.image_info_panel.refresh_metadata_fields()
         self._sync_perf_probe_action()
         self._file_list.apply_user_options()

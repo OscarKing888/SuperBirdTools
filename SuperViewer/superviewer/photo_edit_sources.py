@@ -49,6 +49,7 @@ class CameraRawInput:
     size: tuple[int, int]
     label: str
     display: object = field(default=None, compare=False, repr=False)
+    output_format: str = ""
 
     @property
     def key(self):
@@ -74,10 +75,10 @@ class CameraRawInput:
             if name in record}
         if "brand_lut" in fields:
             fields["brand_lut_strength"] = self.strength
-        if "look_layers" in fields or fields.get("mode") == "heif":
+        if "look_layers" in fields or fields.get("mode") == "heif" or (self.output_format and "mode" in fields):
             from .sony_look_xmp import development_recipe
-            recipe = development_recipe(fields)
-            if recipe.layers.pp or recipe.mode == "heif":
+            recipe = development_recipe(fields, self.output_format or "png")
+            if self.output_format or recipe.layers.pp or recipe.mode == "heif":
                 fields["look_recipe"] = json.loads(recipe.to_json())
                 fields["pp_wb_note"] = record.get("pp_wb_note", "")
         return {"development": fields}
@@ -108,6 +109,8 @@ class CameraRawInputs:
         self.section.retain_resources(preview, (base.workspace,) if base else ())
 
     def clear_active(self):
+        # 主动切换编辑底图时，导出也要退出显影，包含关闭预览后尚未渲染的选择。
+        self.section.use_development = False
         self.select(self.ab.active_panel(), None)
 
     def current(self, source, consumer=None):
