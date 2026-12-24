@@ -259,6 +259,9 @@ def collect(job, progress, check, on_folder, on_step=None):
                 item.update(status="failed", error=str(exc))
                 progress(percent, f"{prefix}  未通过  {exc}")
                 emit(Step("failed", film, str(exc)))
+                # 整批共用同一张 RAF。机身没有按请求使用 DR100 时，先换模板再采集。
+                if not manual and isinstance(exc, chart.DynamicRangeMismatch):
+                    raise InvalidChart(f"{exc} 请重新连接 {model}，用本机 DR100 原片制卡。") from exc
             finally:
                 save()
 

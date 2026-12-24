@@ -18,7 +18,9 @@ class Body:
 
 XT5 = Body("X-T5", 7728, 5152, 7872, 5196)
 XM5 = Body("X-M5", 6240, 4160, 6336, 4182)
-BODIES = {item.name: item for item in (XT5, XM5)}
+# X-T50 和 X-T5 的画幅相同，但 RAF、USB 识别与回传校验都要匹配完整型号。
+XT50 = Body("X-T50", 7728, 5152, 7872, 5196)
+BODIES = {item.name: item for item in (XT5, XM5, XT50)}
 
 
 class ModelMismatch(ValueError):

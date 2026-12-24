@@ -6,12 +6,14 @@ from pathlib import Path
 
 from . import camera, chart
 from .batch import IncompleteBatch, InvalidChart
-from .models import BODIES, ModelMismatch, lacks_reala
+from .models import BODIES, XT50, ModelMismatch, lacks_reala
 from .workflow import Job, TARGET, is_builtin
 
 
-CONNECT = ("在机身的网络/USB 设置里选择「USB RAW 转换/备份恢复」。"
-           "退出 X RAW STUDIO、照片和图像捕捉，用数据线直连一台相机并开机。")
+CONNECT = ("在机身「网络/USB 设置」中完成两项设置。\n"
+           "1. 将「USB供电/设置」选为「自动」或「电源关闭/通信开启」。\n"
+           "2. 将「连接模式」选为「USB RAW转换/备份恢复」。\n"
+           "退出 X RAW STUDIO、照片和图像捕捉，用数据线直连一台相机，再开机。")
 AUTOMATIC = "自动切换胶片、校验并按选项入库。只清理本次已校验保存的临时 JPEG。"
 STAGES = ("连接机身", "检查色卡", "采集胶片", "查看结果")
 
@@ -80,11 +82,11 @@ class Guide:
 
     def _connection(self):
         p = self.panel
-        heading = "连接 X-T5 或 X-M5"
+        heading = "连接 " + "、".join(BODIES)
         if self.bound:
             heading = f"请重新连接 {self.bound}，已完成的模式会保留"
         text = CONNECT + ("\n连接成功后将自动继续。" if self.armed else
-                          "\n请备足电量和磁盘空间。X-T5 的 REALA ACE 需要 4.00 或以上固件。"
+                          "\n请备足电量和磁盘空间。仅 X-T5 采集 REALA ACE 需要 4.00 或以上固件。"
                           "\n打开向导只检测连接。点击开始后" + AUTOMATIC)
         self._page(1, heading, text, "等待连接…" if self.armed else "开始采集",
                    None if self.armed else self._arm, "使用手动显影向导", self._manual)
@@ -161,9 +163,12 @@ class Guide:
         self.armed = False
         p.section.set_expanded(True)
         p.status.setText("需要一张匹配的 RAF")
-        self._page(2, f"选择 {p._model} 色卡或未压缩原片",
-                   reason + "\n请选择带 capture.json 的 SBT00001.RAF，或这台相机的横向 3:2、L、"
-                   "DR100、14 位未压缩 RAF。向导会在副本中制作色卡，然后自动继续。",
+        tip = (reason + "\n请选择带 capture.json 的 SBT00001.RAF，或这台相机的横向 3:2、L、"
+               "DR100、14 位未压缩 RAF。向导会在副本中制作色卡，然后自动继续。")
+        if p._model == XT50.name:
+            tip += ("\n没有镜头时，可在「按钮/拨盘设置」中开启「无镜头拍摄」，"
+                    "盖好机身盖，选日光白平衡拍一张，再将 RAF 复制到电脑。")
+        self._page(2, f"选择 {p._model} 色卡或未压缩原片", tip,
                    "使用此 RAF 继续", self._begin, "重新检测机身", self.enter,
                    raf=True, jpeg_folder=self.manual, output=True, install=True, resume=True)
 

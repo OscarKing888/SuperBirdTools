@@ -1,4 +1,4 @@
-"""两台机身的 20 种胶片、显影事务和断点恢复。全程使用本地模拟设备。"""
+"""支持机型的 20 种胶片、显影事务和断点恢复。全程使用本地模拟设备。"""
 from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from fuji_lut import __main__ as cli, batch, camera, chart, raf, workflow
-from fuji_lut.models import XT5, XM5
+from fuji_lut.models import XT5, XM5, XT50, lacks_reala
 from SuperViewer.tests.test_fuji_lut import _info, _raf
 
 
@@ -39,6 +39,36 @@ def test_all_modes_and_real_profile_offsets():
             assert fields[2:9] == (7, 7, 2, 0, 100, 0, code)
             assert fields[21:28] == (2, 1, 0, 1, 1, 0, 0)
     assert camera.device_info(_info("FUJIFILM X-T5"))["model"] == "X-T5"
+
+
+def test_xt50_identity_and_full_frame_only():
+    info = camera.device_info(_info("FUJIFILM X-T50"))
+    assert info == {"model": "X-T50", "firmware": "1.02"} and not lacks_reala(info)
+    data = _raf(XT50.name)
+    layout = raf.parse(data)
+    assert layout.body == XT50 and layout.strip(data).shape == (5196, 7872)
+    assert layout.body.size == XT5.size == (7728, 5152)
+    # 成片同尺寸也不能互换机型，5:4 画幅标记不能直接用于制卡。
+    image = Image.new("RGB", (1, 1))
+    image.getexif()[272] = XT5.name
+    with pytest.raises(ValueError, match="机身型号"):
+        chart.return_film(image, XT50.name)
+    raf._records(data)[0][0x115][:] = struct.pack(">HH", 4, 5)
+    with pytest.raises(ValueError, match="3:2"):
+        raf.parse(data)
+
+
+def test_auto_dr_makernote_respects_explicit_development():
+    def note(*values):
+        return (b"FUJIFILM" + struct.pack("<IH", 12, 1 + len(values))
+                + struct.pack("<HHII", 0x1401, 3, 1, 0xB00)
+                + b"".join(struct.pack("<HHII", key, 3, 1, value) for key, value in values) + bytes(4))
+
+    auto = (0x140B, 200)
+    dev = (0x1403, 100)
+    with pytest.raises(chart.DynamicRangeMismatch, match="DR200"):
+        chart.film_tag(note(auto))
+    assert chart.film_tag(note(auto, dev)) == chart.film_tag(note(dev, auto)) == "REALA ACE"
 
 
 def test_xt5_layout_and_lens_bounds():
@@ -131,7 +161,7 @@ def session(tmp_path, monkeypatch):
     def finish(dest, record, film, data, action, *_):
         if action == "batch":
             assert data == bytes([chart.FILMS[film][0]])
-        path = dest / f"X-T5 {film} sRGB 33.cube"
+        path = dest / f"{record['model']} {film} sRGB 33.cube"
         path.write_bytes(data)
         metrics = dict(nodes=35937, p95=1.)
         workflow._json(dest / "report.json", dict(mode=action, chart=record, film=film, metrics=metrics,
@@ -145,6 +175,36 @@ def session(tmp_path, monkeypatch):
 
 def _run(job, stopped=lambda: False):
     return workflow.run(job, lambda *_: None, stopped)
+
+
+def test_xt50_uses_own_chart_and_all_films(session, monkeypatch):
+    device, job = session
+    device.info.update(model=XT50.name, firmware="1.32")
+    with pytest.raises(ValueError, match="机身型号"):
+        _run(job)
+    assert device.uploads == 0
+    job = replace(job, source=workflow.CHARTS / XT50.name / workflow.TARGET, model=XT50.name)
+    monkeypatch.setattr(batch, "load_target", workflow.load_target)
+    folder = _run(job)
+    assert device.renders[0] == 20
+    assert device.renders == device.released == [p[0] for p in chart.FILMS.values()]
+    assert len(list(folder.rglob("X-T50 *.cube"))) == 20
+    assert _run(job) == folder and device.uploads == 1
+
+
+def test_usb_wrong_dynamic_range_stops_and_requests_new_card(session, monkeypatch):
+    device, job = session
+
+    def wrong_dr(*args):
+        raise chart.DynamicRangeMismatch("回传照片为 DR200，请使用 DR100。")
+
+    monkeypatch.setattr(batch, "_finish", wrong_dr)
+    with pytest.raises(batch.InvalidChart, match="DR200.*DR100"):
+        _run(replace(job, install=True))
+    assert device.renders == [20] and device.closed == 1 and not device.released
+    assert not list(job.output.rglob("*.cube"))
+    report = json.loads(next(job.output.rglob("batch.json")).read_text(encoding="utf-8"))
+    assert report["results"]["REALA ACE"]["status"] == "failed"
 
 
 def test_bulk_reuse_repair_and_reinstall(session, monkeypatch):
@@ -238,6 +298,9 @@ def test_cli_batch_defaults_and_flags(monkeypatch, tmp_path):
     assert cli.main(["finish-batch", "--jpeg-dir", str(tmp_path), "--model", "X-M5", "--no-install", "--fresh"]) == 0
     assert jobs[-1].source == workflow.READY and not jobs[-1].install and not jobs[-1].resume
     assert jobs[-1].jpeg == tmp_path
+    for action in ("batch", "capture"):
+        assert cli.main([action, "--model", "X-T50"]) == 0
+        assert jobs[-1].model == "X-T50" and jobs[-1].source == workflow.default_chart("X-T50")
 
 
 def test_only_rejected_profile_is_skipped_and_never_triggered(session, monkeypatch):

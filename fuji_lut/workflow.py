@@ -34,6 +34,7 @@ def is_builtin(source):
     return source is not None and source.resolve().is_relative_to(CHARTS.resolve())
 
 
+# 兼容旧脚本导入的路径常量。新任务按所选机型即时解析个人或内置色卡。
 READY = default_chart(XM5.name)
 XT5_READY = default_chart(XT5.name)
 

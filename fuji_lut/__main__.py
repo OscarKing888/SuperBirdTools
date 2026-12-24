@@ -3,8 +3,8 @@ import argparse
 from pathlib import Path
 import sys
 
-from .models import BODIES, XT5
-from .workflow import DEFAULT, Job, READY, ROOT, XT5_READY, chart, run
+from .models import BODIES, XM5, XT5
+from .workflow import DEFAULT, Job, ROOT, chart, default_chart, run
 
 
 def main(argv=None):
@@ -13,7 +13,7 @@ def main(argv=None):
         from .window import launch
         return launch()
 
-    parser = argparse.ArgumentParser(description="富士 X-T5 / X-M5 硬件 3D LUT 采集")
+    parser = argparse.ArgumentParser(description=f"富士 {' / '.join(BODIES)} 硬件 3D LUT 采集")
     modes = parser.add_subparsers(dest="action", required=True)
     modes.add_parser("probe", help="仅检查 USB RAW 连接")
     for action, help_text in (("batch", "单次 USB 上传，批量采集全部 20 种并加入个人库"),
@@ -42,8 +42,8 @@ def main(argv=None):
     if "raf" in request:
         source = request.pop("raf")
         if source is None:
-            model = request["model"] or (XT5.name if request["action"] in ("batch", "finish-batch") else None)
-            source = XT5_READY if model == XT5.name else READY
+            default = XT5.name if request["action"] in ("batch", "finish-batch") else XM5.name
+            source = default_chart(request["model"] or default)
         request["source"] = source
     try:
         run(Job(**request), lambda n, message: print(f"{n:3d}%  {message}", flush=True))

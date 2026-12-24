@@ -11,8 +11,8 @@ except ImportError:
 
 from app_common.collapsible_section import CollapsibleSection
 from .guide import Guide
-from .models import BODIES, XM5, XT5
-from .workflow import DEFAULT, Job, READY, ROOT, TARGET, XT5_READY, chart, run
+from .models import BODIES, XT5
+from .workflow import DEFAULT, Job, ROOT, TARGET, chart, default_chart, run
 
 # 切换任务只切换视图，路径和胶片选择在当前窗口内保留。
 ACTIONS = {
@@ -77,8 +77,10 @@ class CapturePanel(W.QDialog):
         self.model.setAccessibleName("机身型号")
         self.model.addItems(list(BODIES))
         self._model = self.model.currentText()
-        self._inputs = {name: (str(path) if path.is_file() else "", "", "", "")
-                        for name, path in ((XT5.name, XT5_READY), (XM5.name, READY))}
+        self._inputs = {}
+        for name in BODIES:
+            path = default_chart(name)
+            self._inputs[name] = (str(path) if path.is_file() else "", "", "", "")
         title.addWidget(heading)
         title.addWidget(self.model)
         self.detected = W.QLabel("自动识别机型")

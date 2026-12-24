@@ -43,6 +43,10 @@ MONO_TAGS = {FILMS[film][1]: film for film in MONO}
 COLOR_TAGS = {value: film for film, (_, value) in FILMS.items() if film not in MONO}
 
 
+class DynamicRangeMismatch(ValueError):
+    """机身回传没有按 DR100 显影。"""
+
+
 def targets(seed):
     """前 35937 行按 .cube 红轴最快排列，其余为独立检查色和重复灰阶。"""
     b, g, r = np.indices((SIZE,) * 3).reshape(3, -1)
@@ -71,6 +75,7 @@ def read_cells(pixels, order, radius=3):
 
 def film_tag(note):
     film = saturation = None
+    developed_dr = auto_dr = None
     if not isinstance(note, bytes) or not note.startswith(b"FUJIFILM") or len(note) < 14:
         raise ValueError("缺少富士 MakerNote，请使用机身返回的原始 JPEG。")
     pos, = struct.unpack_from("<I", note, 8)
@@ -83,8 +88,14 @@ def film_tag(note):
                     film = value
                 elif key == 0x1003:
                     saturation = value
-                elif key == 0x1403 and value in (200, 400):
-                    raise ValueError(f"回传照片为 DR{value}，请使用 DR100。")
+                elif key == 0x1403:
+                    developed_dr = value
+                elif key == 0x140B:
+                    auto_dr = value
+    # 自动 DR 模板可能保留拍摄时的数值。回传 JPEG 显式指定的显影值优先。
+    dr = developed_dr if developed_dr in (100, 200, 400) else auto_dr
+    if dr in (200, 400):
+        raise DynamicRangeMismatch(f"回传照片为 DR{dr}，请使用 DR100。")
     if saturation in MONO_TAGS:
         return MONO_TAGS[saturation]
     if film in COLOR_TAGS:

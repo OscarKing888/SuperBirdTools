@@ -1,4 +1,4 @@
-"""X-T5 / X-M5 的 USB RAW 显影会话。整批复用同一上传，不改自定义档位。"""
+"""富士 USB RAW 显影会话。整批复用同一上传，不改自定义档位。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -132,7 +132,7 @@ def device_info(block):
         raise CameraError("无法读取 PTP 设备描述。") from exc
     model = model.upper().removeprefix("FUJIFILM ")
     if model not in BODIES or "FUJI" not in make.upper():
-        raise CameraError(f"仅支持 X-M5 和 X-T5，当前设备为 {make} {model}。")
+        raise CameraError(f"仅支持 {'、'.join(BODIES)}，当前设备为 {make} {model}。")
     missing = ({0x900C, 0x900D} - set(groups[0])) | ({0xD185, 0xD183} - set(groups[2]))
     if missing:
         codes = "、".join(f"0x{code:04X}" for code in sorted(missing))

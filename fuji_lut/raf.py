@@ -1,4 +1,4 @@
-"""只处理 X-T5 / X-M5 未压缩、全幅 3:2 的 14 位 RAF。始终在副本中替换感光数据。"""
+"""只处理支持机型的未压缩、全幅 3:2 的 14 位 RAF。始终在副本中替换感光数据。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -48,7 +48,7 @@ def _tags(tiff):
         (0xF000, 13, 1), (0xF000, 4, 1)))
     out, corrections = {}, []
     for tag, kind, count, value in directory(sub):
-        # 两台机身均以九个节点记录镜头校正曲线。保留节点位置与分母。
+        # 支持的机型均以九个节点记录镜头校正曲线。保留节点位置与分母。
         if tag in (0xF00B, 0xF00F, 0xF010):
             if (kind != 10 or count != (29 if tag == 0xF00F else 19)
                     or value < sub + 2 + 12 * struct.unpack_from("<H", tiff, sub)[0]):
@@ -103,7 +103,7 @@ def parse(data):
         raise ValueError("请选择原始富士 RAF 文件。")
     body = BODIES.get(data[28:60].rstrip(b" \0").decode("ascii", "replace"))
     if body is None:
-        raise ValueError("只接受 X-T5 或 X-M5 的 RAF 模板。")
+        raise ValueError(f"只接受以下机型的 RAF 模板（{'、'.join(BODIES)}）。")
     try:
         meta, base, tiff = _records(data)
         tags, corrections = _tags(tiff)

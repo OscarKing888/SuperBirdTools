@@ -13,14 +13,21 @@ from fuji_lut import camera
 
 
 @pytest.fixture(autouse=True)
-def no_real_usb(monkeypatch):
+def no_real_usb(monkeypatch, tmp_path):
     def absent():
         raise camera.Disconnected("离线测试")
     monkeypatch.setattr(camera, "camera", absent)
+    monkeypatch.setattr(ui, "default_chart", lambda model: tmp_path / model / ui.TARGET)
 
 
-def test_menu_is_independent_and_reusable(window, tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "READY", tmp_path / "unavailable")
+def _card(model="X-T5"):
+    target = ui.default_chart(model)
+    target.parent.mkdir(exist_ok=True)
+    target.touch()
+    return target
+
+
+def test_menu_is_independent_and_reusable(window):
     tabs = window.image_info_tabs
     before = tabs.currentWidget()
     menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "工具")
@@ -36,8 +43,7 @@ def test_menu_is_independent_and_reusable(window, tmp_path, monkeypatch):
     assert tabs.currentWidget() is before
 
 
-def test_small_dark_and_keyboard_preserve_inputs(tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "READY", tmp_path / "unused")
+def test_small_dark_and_keyboard_preserve_inputs():
     panel = ui.CapturePanel()
     panel.show()
     try:
@@ -75,9 +81,7 @@ def test_small_dark_and_keyboard_preserve_inputs(tmp_path, monkeypatch):
         panel.close()
 
 
-def test_wait_for_background_session_before_close(tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "READY", tmp_path / "unused")
-
+def test_wait_for_background_session_before_close(monkeypatch):
     def busy(job, notify, stopped, directory):
         notify(40, "模拟接收")
         while not stopped():
@@ -112,13 +116,8 @@ def test_viewer_waits_for_capture_panel(window, monkeypatch):
 
 
 def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, monkeypatch):
-    xt = tmp_path / "X-T5" / ui.TARGET
-    xm = tmp_path / "X-M5" / ui.TARGET
-    for path in (xt, xm):
-        path.parent.mkdir()
-        path.touch()
-    monkeypatch.setattr(ui, "XT5_READY", xt)
-    monkeypatch.setattr(ui, "READY", xm)
+    xt = _card("X-T5")
+    xm = _card("X-M5")
     jobs = []
 
     def run(job, notify, stopped, directory):
@@ -158,17 +157,16 @@ def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, mon
         panel.close()
 
 
-def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", ["X-M5", "X-T50"])
+def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, monkeypatch, model):
     from fuji_lut.batch import Step
-    target = tmp_path / ui.TARGET
-    target.touch()
-    monkeypatch.setattr(ui, "READY", target)
+    target = _card(model)
     jobs = []
 
     def run(job, notify, stopped, directory, on_step=None):
         jobs.append(job)
         if job.action == "probe":
-            return {"model": "X-M5", "firmware": "1.30"}
+            return {"model": model, "firmware": "1.30"}
         directory(tmp_path)
         on_step(Step("render", "REALA ACE", "自动切换"))
         on_step(Step("summary", "", "已完成 20/20，个人库已确认 20 种"))
@@ -180,14 +178,15 @@ def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, mo
     panel.show()
     try:
         _wait_until(lambda: len(jobs) == 1 and panel.worker is None)
-        assert panel.guided and panel.model.currentText() == "X-M5" and panel.raf.text() == str(target)
+        assert panel.guided and panel.model.currentText() == model and panel.raf.text() == str(target)
+        assert "跳过 REALA ACE" not in panel.hint.text()
         assert not panel.guide.timer.isActive() and "1.30" in panel.detected.text()
         assert panel.start.text() == "开始采集" and panel.install.isChecked()
         assert panel.section.isVisible() and panel.model.isHidden()
         panel.start.click()
         _wait_until(lambda: panel.worker is None)
         assert [j.action for j in jobs] == ["probe", "batch"]
-        assert jobs[1].source == target and jobs[1].model == "X-M5" and jobs[1].install
+        assert jobs[1].source == target and jobs[1].model == model and jobs[1].install
         assert "20/20" in panel.headline.text() and "品牌风格" in panel.hint.text()
         assert panel.progress.value() == 100 and panel.start.text() == "完成"
         panel.start.click()
@@ -197,9 +196,7 @@ def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, mo
 
 
 def test_armed_detection_reconnects_only_matching_body(tmp_path, monkeypatch):
-    xt = tmp_path / ui.TARGET
-    xt.touch()
-    monkeypatch.setattr(ui, "XT5_READY", xt)
+    xt = _card()
     events = iter([camera.Disconnected("未连接"), "X-T5", camera.Disconnected("断开"),
                    "X-M5", "X-T5", tmp_path])
     jobs = []
@@ -233,18 +230,17 @@ def test_armed_detection_reconnects_only_matching_body(tmp_path, monkeypatch):
         panel.close()
 
 
-def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model,firmware", [("X-T5", "3.01"), ("X-T50", "1.32")])
+def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch, model, firmware):
     from fuji_lut.batch import InvalidChart
     new = tmp_path / "新卡" / ui.TARGET
-    old = tmp_path / ui.TARGET
-    old.touch()
-    monkeypatch.setattr(ui, "XT5_READY", old)
+    old = _card(model)
     jobs = []
 
     def run(job, *args, **kwargs):
         jobs.append(job)
         if job.action == "probe":
-            return {"model": "X-T5", "firmware": "3.01"}
+            return {"model": model, "firmware": firmware}
         if job.source == old:
             raise InvalidChart("批次不符")
         return new if job.action == "prepare" else tmp_path
@@ -254,15 +250,17 @@ def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch)
     panel.show()
     try:
         _wait_until(lambda: jobs and panel.worker is None)
-        assert "跳过 REALA ACE" in panel.hint.text()
+        assert ("跳过 REALA ACE" in panel.hint.text()) == (model == "X-T5")
         panel.start.click()
         _wait_until(lambda: panel.worker is None)
         assert "批次不符" in panel.hint.text() and panel.raf.isVisible()
+        if model == "X-T50":
+            assert "无镜头拍摄" in panel.hint.text() and "DR100" in panel.hint.text()
         panel.raf.setText(str(tmp_path / "机身样片.RAF"))
         panel.start.click()
         _wait_until(lambda: panel.worker is None)
         assert [job.action for job in jobs] == ["probe", "batch", "prepare", "batch"]
-        assert jobs[-1].source == new
+        assert jobs[-1].source == new and jobs[-1].model == model
     finally:
         panel.close()
 
@@ -270,9 +268,7 @@ def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch)
 def test_wait_stop_and_manual_guide_keyboard(tmp_path, monkeypatch):
     from fuji_lut.batch import Step
     from threading import Event
-    target = tmp_path / ui.TARGET
-    target.touch()
-    monkeypatch.setattr(ui, "XT5_READY", target)
+    target = _card()
     skipped = Event()
     jobs = []
 
@@ -298,7 +294,7 @@ def test_wait_stop_and_manual_guide_keyboard(tmp_path, monkeypatch):
         assert not panel.guide.timer.isActive() and panel.action.isEnabled()
         panel.alternate.click()
         panel.alternate.click()
-        assert panel.model.isVisible() and panel.jpeg_folder.text() == str(tmp_path)
+        assert panel.model.isVisible() and panel.jpeg_folder.text() == str(target.parent)
         assert not panel.guide.timer.isActive()
         panel.start.click()
         _wait_until(lambda: "ACROS + R" in panel.headline.text())
@@ -339,9 +335,7 @@ def test_wizard_close_cancels_pending_detection_and_late_probe(tmp_path, monkeyp
 
 
 def test_wizard_small_window_collapse_preserves_controls(tmp_path, monkeypatch):
-    xt = tmp_path / ui.TARGET
-    xt.touch()
-    monkeypatch.setattr(ui, "XT5_READY", xt)
+    xt = _card()
     monkeypatch.setattr(ui, "run", lambda *_: {"model": "X-T5", "firmware": "Ver.4.10"})
     panel = ui.CapturePanel()
     panel.show()

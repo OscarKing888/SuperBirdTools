@@ -20,7 +20,7 @@ def _raf(model="X-M5"):
     header = bytearray(4096)
     header[:16] = b"FUJIFILMCCD-RAW "
     body = raf.BODIES[model]
-    header[28:32] = model.encode("ascii")
+    header[28:60] = model.encode("ascii").ljust(32, b"\0")
     cfa = bytes.fromhex("010002010200020101000101000101020101010200010002000101020101020101000101")
     records = {0x110: (13, 6), 0x111: (body.height, body.width), 0x115: (2, 3), 0x131: cfa}
     struct.pack_into(">I", header, 256, len(records))

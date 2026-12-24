@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_real_raf_pairs_and_all_viewer_specs():
     assets = bundled.collect_fuji_charts(ROOT)
-    assert len(assets) == 6
+    assert {"X-M5", "X-T5", "X-T50"} <= BODIES.keys()
+    assert len(assets) == 3 * len(BODIES)
     for model in BODIES:
         rel = f"fuji_lut/charts/{model}"
         assert {Path(src).name for src, dest in assets if dest == rel} == {

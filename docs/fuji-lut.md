@@ -1,23 +1,24 @@
 # 富士 3D LUT 采集
 
-在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别 X-T5 或 X-M5、选卡、切换胶片、校验并将 33³ SDR sRGB 色表逐项加入个人库。无需先选照片，已有调色配方保持原样。
+在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别 X-T50、X-T5 或 X-M5、选卡、切换胶片、校验并将 33³ SDR sRGB 色表逐项加入个人库。无需先选照片，已有调色配方保持原样。
 
 面板已内置采集流程，无需打开终端或执行脚本。要单独使用工具，仍可双击仓库根目录的 `FujiLUT.command`（macOS）或 `FujiLUT.bat`（Windows）。所有入口调用同一套处理程序。
 
-## 租 X-T5 前
+## 租机前准备
 
-- 确认 **X-T5 固件为 4.00 或以上**。富士从这个版本加入 REALA ACE。低版本被识别后，工具会提示缺项，继续处理其余 19 种。工具不会升级固件或写入自定义档位。[X-T5 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/)
-- 带好能传输数据的 USB 线和充足电量的电池。预留几 GB 磁盘空间，保存色卡、全尺寸返回 JPEG、色表和校验记录。
-- SuperViewer 自带 X-T5 和 X-M5 两套色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
+- **X-T50** 自带 REALA ACE 等 20 种模式。只为采集可以租单机身，带机身盖、充满电的 NP-W126S 电池、USB-C 数据线，另备 SD 卡和读卡器，便于临时制卡。记录租借时的设置，结束后恢复。无需转动胶片模拟拨盘，也不需要重拍 Sony 的照片。[X-T50 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t50/specifications/) · [X-T50 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t50/)
+- **仅 X-T5** 采集 REALA ACE 需要 4.00 或以上固件。低版本被识别后，工具会提示缺项，继续处理其余 19 种。工具不会升级固件或写入自定义档位。[X-T5 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/)
+- 预留几 GB 磁盘空间，保存全尺寸 JPEG、色表和校验记录。可提前安装 [FUJIFILM X RAW STUDIO](https://www.fujifilm-x.com/global/support/download/software/x-raw-studio/) 备用。自动采集时请将它完全退出。
+- SuperViewer 自带这三款机身的独立色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
 - 可先选「离线自检」。它通过合成 JPEG 验证采样、色表生成及 SuperViewer RGB16 回读，仅产生 `TEST-ONLY-33.cube`，不写个人库。预制卡、USB 协议和实际成色仍需在租来的机身上验证。
 
 ## 连接后一次采完
 
-1. 退出 X RAW STUDIO、照片、图像捕捉等占用机身的应用。在机身的网络/USB 设置中将连接模式设为「USB RAW 转换/备份恢复」，用数据线直连 Mac，开机。[X-T5 官方步骤](https://fujifilm-dsc.com/en/manual/x-t5/connections/raw/) · [X-M5 官方步骤](https://fujifilm-dsc.com/en-int/manual/x-m5/connections/raw/)
+1. 退出 X RAW STUDIO、照片、图像捕捉等占用机身的应用。在机身「网络/USB 设置」中将「USB供电/设置」设为「自动」或「电源关闭/通信开启」，「连接模式」设为「USB RAW转换/备份恢复」。关机，用数据线直连 Mac，再开机。[X-T50 官方步骤](https://fujifilm-dsc.com/zhs/manual/x-t50/connections/raw/) · [X-T5 官方步骤](https://fujifilm-dsc.com/en/manual/x-t5/connections/raw/) · [X-M5 官方步骤](https://fujifilm-dsc.com/en-int/manual/x-m5/connections/raw/)
 2. 等待自动识别机型和固件，确认色卡、保存位置，保留默认的续采与入库勾选，点「开始采集」。也可以先点开始再插线，向导会等待相机并自动继续。点「停止」会取消等待。只想检测设备时，直接打开面板等待识别即可。
 3. 工具上传一次色卡，优先显影 REALA ACE。逐一检查全尺寸、sRGB、机型、实际胶片模式、灰阶与色块误差。通过后独立保存并加入个人库。仅在批量采集期间，若触发前对象列表为空，完成后仍仅有本次临时 JPEG，且复读内容与已校验并保存的文件完全相同，才会释放该临时对象。不会清空对象列表，不处理机身原有照片。单项采集不清理临时对象。
 4. 还机前在「查看结果」确认 **已完成 20/20，个人库已确认 20 种**。低版本固件缺少 REALA ACE，或机身在触发前明确拒绝某组显影参数时，向导会标为「跳过」并继续。跳过、失败与入库数量分开统计。按「打开任务目录」可查看原始回传与每次执行的 `batch.json`。点「补采缺项」保留成功结果。工具按色卡 SHA-256 分批，复核每份成功报告和色表内容，只补缺失、损坏或失败的模式。已通过的表可重新入库，重复导入相同文件沿用原 ID。要整批重采，请取消勾选「续采」。先前文件保留。
-5. 在 SuperViewer 切换照片以刷新个人库，进入「调色 → 外观、PP 与 LUT → 品牌风格 LUT」，选择如「本地 · X-T5 REALA ACE sRGB 33」。若没有自动入库，可用「导入 .cube…」选择单个文件。首次对比建议用 Sony ARW 标准显影，关闭额外校色与 PP，在 0% 与 100% 强度间切换。
+5. 在 SuperViewer 切换照片以刷新个人库，进入「调色 → 外观、PP 与 LUT → 品牌风格 LUT」，选择如「本地 · X-T50 REALA ACE sRGB 33」。若没有自动入库，可用「导入 .cube…」选择单个文件。首次对比建议用 Sony ARW 标准显影，关闭额外校色与 PP，在 0% 与 100% 强度间切换。
 
 ### 20 种模式
 
@@ -28,13 +29,15 @@
 | Monochrome | 标准、黄滤镜 Ye、红滤镜 R、绿滤镜 G | 4 |
 | 棕褐色 | Sepia | 1 |
 
-滤镜各自独立生成色表。两台机身按相同的模式清单处理，结果以实际机型命名。租 X-T5 得到 X-T5 版本，采集 X-M5 版本需连接 X-M5。[X-M5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-m5/specifications/) · [X-T5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t5/specifications/)
+滤镜各自独立生成色表。三种机型按相同的模式清单处理，结果以实际机型命名。租 X-T50 得到 X-T50 版本，采集其他机型的版本需连接对应机身。[X-M5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-m5/specifications/) · [X-T5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t5/specifications/)
 
 ## 预制卡被拒绝或没有色卡
 
 向导会停在「检查色卡」。可以选已制作的 `SBT00001.RAF`，也可用所借机身自己的 **14 位未压缩、横向正立 3:2、L、无裁切、DR100** RAF 作模板。建议日光白平衡、偏移归零、镜头校正尽量少。可以用已有样本，不用重拍 Sony 场景。压缩和无损压缩 RAF 均不支持。点击「使用此 RAF 继续」，向导会自动制卡并回到采集。重新启动程序后，如使用自制卡请选择同一份文件。
 
-制作时只改副本。生成器替换感光区，在能识别的镜头校正表中将畸变、色差与暗角调为中性。原片保持不变。副本仍带有模板的 EXIF、机身标识和内嵌预览，分享前留意隐私。初始缩略图会显示模板照片，实际 RAW 显影后才会看到密集彩色色块。每次制作都会打乱色块排列以发现拿错批次。公开模板可参考 [raw.pixls.us](https://raw.pixls.us/) 的 X-T5 样本 6124 和 X-M5 样本 7747。
+X-T50 内置色卡使用公开样片的 RAF 头部，已按完整感光区设为 3:2。模板记录自动 DR200。工具要求机身输出 DR100，若回传明确显示 DR200 或 DR400，USB 向导会停下并提示重新制卡。只租机身时可在「按钮/拨盘设置」开启「无镜头拍摄」，盖好机身盖，选日光白平衡和 DR100，将「RAW 录制」设为「未压缩」，按一次快门。用读卡器复制 RAF 到电脑，在向导中选它即可。[无镜头拍摄](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_setup/button-dial_setting/) · [选取未压缩 RAW](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_shooting/image_quality_setting/)
+
+制作时只改副本。生成器替换感光区，在能识别的镜头校正表中将畸变、色差与暗角调为中性。原片保持不变。副本仍带有模板的 EXIF、机身标识和内嵌预览，分享前留意隐私。初始缩略图会显示模板照片，实际 RAW 显影后才会看到密集彩色色块。每次制作都会打乱色块排列以发现拿错批次。公开模板可参考 [raw.pixls.us](https://raw.pixls.us/) 的 X-T50 样本 7805、X-T5 样本 6124 和 X-M5 样本 7747。
 
 ## USB 连接或转换失败
 
@@ -43,7 +46,7 @@
 ### 手动显影向导
 
 1. 如果驱动占用或机身固件不支持直接访问，按「使用手动显影向导」停止 USB 检测，选择机型、色卡和 JPEG 保存目录，点「开始引导」。使用内置色卡时，向导会在本次任务目录建立可写副本，显影目录留空会使用副本所在目录。按「打开色卡目录」即可找到文件。打开富士 [X RAW STUDIO](https://www.fujifilm-x.com/zh-cn/stories/fujifilm-x-raw-studio-features-users-guide/)，连接同型号机身。选择本批次的 `SBT00001.RAF`。
-2. 分别选用所需胶片，使用 L 3:2、JPEG 精细、sRGB、DR100、原片白平衡、曝光补偿 0 和白平衡偏移 0。颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先关闭。高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。保留 EXIF 和 MakerNote。X-T5 成片应为 7728 × 5152，X-M5 为 6240 × 4160。
+2. 分别选用所需胶片，使用 L 3:2、JPEG 精细、sRGB、DR100、原片白平衡、曝光补偿 0 和白平衡偏移 0。颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先关闭。高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。保留 EXIF 和 MakerNote。X-T50 和 X-T5 成片应为 7728 × 5152，X-M5 为 6240 × 4160。
 3. 按向导提示切到对应胶片，把全尺寸 JPEG 存入选定目录即可。向导等待文件写完后，按 EXIF 识别、校验并自动跳到下一种。可以乱序保存，保留每种模式一份，重复时按提示移走多余文件。没有对应模式时点「跳过此模式」。中途停止后可继续。已有一整批 JPEG 时也可以选顶部「批量读取显影 JPEG 文件夹」，一次处理目录里已有的文件。单个模式可选「从显影 JPEG 生成 LUT」。回读可离线进行。
 4. 如校验失败，检查是否选了缩略图、错误批次、错误模式或开启镜头校正。失败的显影不会发布色表。保留窗口日志、任务目录下的 `response.json` 和 `samples.npz`（如已生成）供排查。
 
@@ -63,6 +66,7 @@
 ./.venv/bin/python3 -m pip install -r fuji_lut/requirements.txt
 ./.venv/bin/python3 -m fuji_lut selftest --model X-T5
 ./.venv/bin/python3 -m fuji_lut probe
+./.venv/bin/python3 -m fuji_lut batch --model X-T50
 ./.venv/bin/python3 -m fuji_lut batch --model X-T5
 ./.venv/bin/python3 -m fuji_lut batch --model X-M5 --no-install --fresh
 ./.venv/bin/python3 -m fuji_lut finish-batch --model X-T5 --jpeg-dir "显影目录"

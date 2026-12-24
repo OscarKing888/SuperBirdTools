@@ -699,7 +699,7 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)。[Guide](../../fuji_lut/guide.py) 在 GUI 线程控制步骤、只读检测计时、用户启动与断线恢复。单个 Worker 直接调用与 `python -m fuji_lut` 相同的 [workflow.run](../../fuji_lut/workflow.py)，无需外部启动器。停止或关闭先取消后续动作，再等待后台任务释放设备。向导不访问当前照片、调色控件或编辑配方。
 
-[生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5 或 X-M5 色卡。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、逐项显影 20 种胶片。手动路径支持一次性目录匹配和边显影边监看。两条路径都通过 `Step` 反馈状态，共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项调用 `import_local_lut` 入库，按色卡和结果摘要续采。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
+[生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5、X-M5 或 X-T50 色卡。窗口、命令行与[打包清单](../../fuji_lut/bundled.py)共用机型表。同尺寸的 X-T5 和 X-T50 按完整型号分开，只有 X-T5 根据固件版本跳过 REALA ACE。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、逐项显影 20 种胶片。USB 回传动态范围不符时停止本批并提示换卡。手动路径支持一次性目录匹配和边显影边监看。两条路径都通过 `Step` 反馈状态，共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项调用 `import_local_lut` 入库，按色卡和结果摘要续采。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
 
 ### Sony PP 模拟 · 实验性
 
