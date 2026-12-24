@@ -14,10 +14,12 @@ import numpy as np
 from PIL import Image
 
 from . import camera, chart, raf
+from .models import BODIES, XM5, XT5, check_model, lacks_reala
 
 ROOT = Path.home() / "Pictures" / "SuperViewer" / "FujiLUT"
 TARGET = "SBT00001.RAF"
-READY = ROOT / "X-M5" / TARGET
+READY = ROOT / XM5.name / TARGET
+XT5_READY = ROOT / XT5.name / TARGET
 DEFAULT = "REALA ACE"
 
 
@@ -29,6 +31,8 @@ class Job:
     output: Path = ROOT
     film: str = DEFAULT
     install: bool = False
+    model: str | None = None
+    resume: bool = True
 
 
 def _json(path, record):
@@ -44,12 +48,14 @@ def _read(path, maximum):
     return path.read_bytes()
 
 
-def prepare(source, folder, progress):
+def prepare(source, folder, progress, expected=None):
     template = _read(source, raf.MAX_RAF)
+    model = raf.parse(template).body.name
+    check_model(expected, model)
     seed = secrets.randbits(32)
     data, metrics = raf.build_chart(template, seed, progress)
     progress(47, f"输入校准通过，P95 误差 {metrics['p95']:.2f} 级")
-    record = dict(layout=1, seed=seed, model="X-M5", calibration=metrics,
+    record = dict(layout=1, seed=seed, model=model, calibration=metrics,
                   source_sha256=sha256(template).hexdigest(), chart_sha256=sha256(data).hexdigest())
     with (folder / TARGET).open("xb") as out:
         out.write(data)
@@ -63,25 +69,53 @@ def load_target(source):
     path = source.with_name("capture.json")
     record = json.loads(_read(path, 64 * 1024))
     data = _read(source, raf.MAX_RAF)
-    if (not isinstance(record, dict) or record.get("layout") != 1 or record.get("model") != "X-M5"
+    if (not isinstance(record, dict) or record.get("layout") != 1 or record.get("model") not in BODIES
             or not isinstance(record.get("seed"), int) or not 0 <= record["seed"] < 2 ** 32
             or sha256(data).hexdigest() != record.get("chart_sha256")):
         raise ValueError("色卡校验失败，请使用同一批次的 RAF 和 capture.json。")
-    raf.parse(data)
+    check_model(record["model"], raf.parse(data).body.name)
     return data, record
 
 
-def _demo(seed):
+def _demo(seed, model=XM5.name):
     """离线 JPEG 往返，使用已知的非对称测试色变，以检出红蓝轴颠倒。"""
     rgb, order = chart.targets(seed)
     demo = rgb @ np.array([[.9, .03, .07], [.08, .96, .01], [.02, .01, .92]])
     tiles = np.rint(demo[order].reshape(chart.ROWS, chart.COLS, 3) * 255).astype(np.uint8)
     with BytesIO() as buf:
-        Image.fromarray(tiles).resize((6240, 4160), Image.Resampling.NEAREST).save(
+        Image.fromarray(tiles).resize(BODIES[model].size, Image.Resampling.NEAREST).save(
             buf, format="JPEG", quality=97, subsampling=1)
         buf.seek(0)
         with Image.open(buf) as im:
             return np.asarray(im)
+
+
+def _finish(folder, record, film, response, mode, info, progress, check):
+    check()
+    if not response.startswith(b"\xff\xd8"):
+        raise ValueError("未收到 JPEG，请检查机身显影的文件格式。")
+    model = record["model"]
+    meta = dict(mode=mode, film=film, chart=record, jpeg_sha256=sha256(response).hexdigest())
+    if info:
+        meta["camera"] = info
+    (folder / "returned.jpg").write_bytes(response)
+    _json(folder / "response.json", meta)
+    progress(82, "核对回传 JPEG 的机型、尺寸、sRGB 和实际胶片模式")
+    pixels = chart.read_return(response, film, model)
+    progress(88, "读取色块，校验灰阶与 SuperViewer RGB16 三线性插值")
+    path, stats = chart.measure(pixels, record["seed"], folder, f"{model} {film} sRGB 33", check)
+    meta.update(metrics=stats, cube_sha256=sha256(path.read_bytes()).hexdigest())
+    _json(folder / "report.json", meta)
+    return path, stats
+
+
+def _install(path):
+    from app_common.photo_edit.local_luts import import_local_lut
+    key = import_local_lut(path)
+    receipt = path.with_name("lut-id.txt")
+    if not receipt.exists():
+        receipt.write_text(key, encoding="ascii")
+    return key
 
 
 def run(job, notify, stopped=lambda: False, on_folder=None):
@@ -103,11 +137,16 @@ def run(job, notify, stopped=lambda: False, on_folder=None):
         progress(15, "检查 USB RAW 连接，不传输照片")
         with camera.camera() as (_, info):
             progress(100, f"已识别 {info['model']} · 固件 {info['firmware']} · USB RAW 可用")
-        return None
+            if lacks_reala(info):
+                progress(100, "这台 X-T5 固件低于 4.00，无法采集 REALA ACE，其余 19 种可采集。")
+        return info
+    if action in ("batch", "finish-batch"):
+        from .batch import collect
+        return collect(job, progress, check, on_folder)
     if action not in ("prepare", "capture", "finish", "selftest") or job.film not in chart.FILMS:
         raise ValueError("未知任务或胶片模式。")
     if action != "selftest" and not job.source:
-        raise ValueError("请先选择色卡或 X-M5 未压缩 RAF。")
+        raise ValueError("请先选择色卡或未压缩 RAF。")
     check()
     job.output.mkdir(parents=True, exist_ok=True)
     prefix = datetime.now().strftime("%Y%m%d-%H%M%S-") + action + "-"
@@ -121,10 +160,13 @@ def run(job, notify, stopped=lambda: False, on_folder=None):
         meta = {"mode": "offline-test", "seed": seed}
         name = "TEST-ONLY-33"
         progress(35, "离线自检 · 使用合成 JPEG，不连接相机、不写入个人库")
-        pixels = _demo(seed)
+        pixels = _demo(seed, job.model or XM5.name)
+        path, stats = chart.measure(pixels, seed, folder, name, check)
+        meta.update(metrics=stats, cube_sha256=sha256(path.read_bytes()).hexdigest())
+        _json(folder / "report.json", meta)
     else:
         if action == "prepare" or (action == "capture" and job.source.name != TARGET):
-            data, record = prepare(job.source, folder, progress)
+            data, record = prepare(job.source, folder, progress, job.model)
             progress(48, f"色卡已保存  {folder / TARGET}")
             if action == "prepare":
                 progress(100, "准备完成，可通过 USB 采集或用 X RAW STUDIO 显影。")
@@ -132,37 +174,25 @@ def run(job, notify, stopped=lambda: False, on_folder=None):
         else:
             progress(12, "检查色卡版本、机型与 SHA-256")
             data, record = load_target(job.source)
-        seed = record["seed"]
-        meta = dict(mode=action, film=job.film, chart=record)
-        name = f"X-M5 {job.film} sRGB 33"
+        model = record["model"]
+        check_model(job.model, model)
+        info = None
         if action == "capture":
-            progress(51, "连接 X-M5 · USB RAW 转换")
+            progress(51, f"连接 {model} · USB RAW 转换")
             with camera.camera() as (ptp, info):
-                meta["camera"] = info
+                check_model(model, info["model"])
+                if job.film == DEFAULT and lacks_reala(info):
+                    raise ValueError("X-T5 的 REALA ACE 需要 4.00 或以上固件。")
                 response = camera.convert(ptp, data, job.film, progress)
         else:
             response = _read(job.jpeg, 64 << 20)
         del data
-        check()
-        if not response.startswith(b"\xff\xd8"):
-            raise ValueError("未收到 JPEG，请检查机身显影的文件格式。")
-        (folder / "returned.jpg").write_bytes(response)
-        meta["jpeg_sha256"] = sha256(response).hexdigest()
-        _json(folder / "response.json", meta)
-        progress(82, "核对回传 JPEG 的机型、尺寸、sRGB 和实际胶片模式")
-        pixels = chart.read_return(response, job.film)
-
-    progress(88, "读取色块，校验灰阶与 SuperViewer RGB16 三线性插值")
-    path, stats = chart.measure(pixels, seed, folder, name, check)
-    meta.update(metrics=stats, cube_sha256=sha256(path.read_bytes()).hexdigest())
-    _json(folder / "report.json", meta)
+        path, stats = _finish(folder, record, job.film, response, action, info, progress, check)
     notify(96, f"留出色块最大通道误差（0–255）  中位 {stats['median']:.2f}    P95 {stats['p95']:.2f}")
     notify(98, f"色表已保存  {path}")
     if job.install and not test:
-        from app_common.photo_edit.local_luts import import_local_lut
         check()
-        key = import_local_lut(path)
-        (folder / "lut-id.txt").write_text(key, encoding="ascii")
+        _install(path)
         notify(100, f"已加入 SuperViewer 个人库 · 本地 · {path.stem}")
     else:
         notify(100, "离线自检通过，仅生成 TEST-ONLY 测试表。" if test else "采集完成，可在调色页导入 .cube。")

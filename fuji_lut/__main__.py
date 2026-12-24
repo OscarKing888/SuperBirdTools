@@ -3,7 +3,8 @@ import argparse
 from pathlib import Path
 import sys
 
-from .workflow import DEFAULT, Job, READY, ROOT, chart, run
+from .models import BODIES, XT5
+from .workflow import DEFAULT, Job, READY, ROOT, XT5_READY, chart, run
 
 
 def main(argv=None):
@@ -12,25 +13,38 @@ def main(argv=None):
         from .window import launch
         return launch()
 
-    parser = argparse.ArgumentParser(description="富士 X-M5 硬件 3D LUT 采集")
+    parser = argparse.ArgumentParser(description="富士 X-T5 / X-M5 硬件 3D LUT 采集")
     modes = parser.add_subparsers(dest="action", required=True)
     modes.add_parser("probe", help="仅检查 USB RAW 连接")
-    for action, help_text in (("selftest", "离线测试 SuperViewer 完整色表回读"),
-                              ("prepare", "从未压缩 X-M5 RAF 生成色卡"),
+    for action, help_text in (("batch", "单次 USB 上传，批量采集全部 20 种并加入个人库"),
+                              ("finish-batch", "从显影 JPEG 目录批量生成 LUT 并加入个人库"),
+                              ("selftest", "离线测试 SuperViewer 完整色表回读"),
+                              ("prepare", "从本机型未压缩 RAF 生成色卡"),
                               ("capture", "USB 显影并提取 33³ LUT"),
                               ("finish", "由 X RAW STUDIO 返回的 JPEG 提取 33³ LUT")):
         mode = modes.add_parser(action, help=help_text)
+        mode.add_argument("--model", choices=BODIES, help="目标机型，批量默认 X-T5，单项默认 X-M5，指定 RAF 时自动识别")
         mode.add_argument("--output", type=Path, default=ROOT, help="采集结果父目录")
         if action != "selftest":
-            mode.add_argument("--raf", type=Path, required=action == "prepare", default=READY,
+            mode.add_argument("--raf", type=Path, required=action == "prepare",
                               help="未压缩模板或准备好的色卡，回读必须选本批次色卡")
+        if action in ("batch", "finish-batch"):
+            mode.add_argument("--no-install", dest="install", action="store_false", help="仅保存，不加入个人库")
+            mode.add_argument("--fresh", dest="resume", action="store_false", help="忽略旧结果，重新采集全部模式")
+        if action == "finish-batch":
+            mode.add_argument("--jpeg-dir", dest="jpeg", type=Path, required=True)
         if action in ("capture", "finish"):
             mode.add_argument("--film", choices=chart.FILMS, default=DEFAULT)
             mode.add_argument("--install", action="store_true", help="校验通过后加入个人库")
         if action == "finish":
             mode.add_argument("--jpeg", type=Path, required=True)
     request = vars(parser.parse_args(args))
-    request["source"] = request.pop("raf", None)
+    if "raf" in request:
+        source = request.pop("raf")
+        if source is None:
+            model = request["model"] or (XT5.name if request["action"] in ("batch", "finish-batch") else None)
+            source = XT5_READY if model == XT5.name else READY
+        request["source"] = source
     try:
         run(Job(**request), lambda n, message: print(f"{n:3d}%  {message}", flush=True))
     except (Exception, KeyboardInterrupt) as exc:

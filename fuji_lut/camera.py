@@ -1,4 +1,4 @@
-"""限于 X-M5 的 USB RAW 显影会话，不改自定义档位，不删除机身对象。"""
+"""X-T5 / X-M5 的 USB RAW 显影会话。整批复用同一上传，不改自定义档位。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -6,6 +6,7 @@ import struct
 import time
 
 from .chart import FILMS
+from .models import BODIES
 
 CHUNK = 1024 * 1024
 TIMEOUT = 12000
@@ -57,7 +58,14 @@ class PTP:
             self.pending.extend(part)
 
     def request(self, op, *params, payload=None):
-        self.seq += 1
+        # PyUSB 的断线/超时也是 OSError，不能作为单项文件读写失败继续显影。
+        try:
+            return self._request(op, *params, payload=payload)
+        except OSError as exc:
+            raise CameraError(f"USB 传输中断（0x{op:04X}，{exc}）。{MODE}") from exc
+
+    def _request(self, op, *params, payload):
+        self.seq = 0 if op == 0x1002 else self.seq + 1
         self._write(1, op, struct.pack(f"<{len(params)}I", *params))
         if payload is not None:
             self._write(2, op, payload)
@@ -95,8 +103,9 @@ def device_info(block):
         make, model, firmware = string(), string(), string()
     except (IndexError, struct.error, UnicodeError) as exc:
         raise CameraError("无法读取 PTP 设备描述。") from exc
-    if model.upper() not in ("X-M5", "FUJIFILM X-M5") or "FUJI" not in make.upper():
-        raise CameraError(f"仅支持 X-M5，当前设备为 {make} {model}。")
+    model = model.upper().removeprefix("FUJIFILM ")
+    if model not in BODIES or "FUJI" not in make.upper():
+        raise CameraError(f"仅支持 X-M5 和 X-T5，当前设备为 {make} {model}。")
     missing = ({0x900C, 0x900D} - set(groups[0])) | ({0xD185, 0xD183} - set(groups[2]))
     if missing:
         codes = "、".join(f"0x{code:04X}" for code in sorted(missing))
@@ -149,14 +158,17 @@ def profile(base, film):
         raise CameraError("未收到有效的显影参数。")
     count, = struct.unpack_from("<H", base)
     start = len(base) - 4 * count
+    # 部分机身返回 629 字节并仍报告 29 项。额外末项不应将整张表后移 4 字节。
+    if len(base) == 629 and count == 29:
+        start = 509
     if not (28 <= count <= 128 and 2 <= start <= 1024):
         raise CameraError(f"无法识别机身显影参数（长度 {len(base)}，字段数 {count}）。")
     out = bytearray(base)
-    # DR100，曝光补偿 0，颗粒、色彩增强、柔肤、蓝色增强关，使用原白平衡，
-    # 明暗调、颜色、锐度、降噪和清晰度中性，色彩空间 sRGB。
-    values = {4: 0, 6: 100, 7: 0, 8: FILMS[film][0], 9: 1, 10: 1, 11: 1, 12: 0,
+    # JPEG、L 3:2、FINE、曝光补偿 0、DR100。颗粒、色彩增强、柔肤、蓝色增强、
+    # 镜头优化关。原白平衡，明暗调、颜色、锐度、降噪和清晰度中性，色彩空间 sRGB。
+    values = {2: 7, 3: 7, 4: 2, 5: 0, 6: 100, 7: 0, 8: FILMS[film][0], 9: 1, 10: 1, 11: 1, 12: 0,
               13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0x2000,
-              22: 1, 25: 1, 27: 0}
+              21: 2, 22: 1, 23: 0, 24: 1, 25: 1, 26: 0, 27: 0}
     for index, value in values.items():
         struct.pack_into("<i", out, start + 4 * index, value)
     return bytes(out)
@@ -166,23 +178,33 @@ def _handles(ptp):
     data = ptp.request(0x1007, 0xFFFFFFFF, 0, 0)
     if len(data) < 4 or len(data) != 4 + int.from_bytes(data[:4], "little") * 4:
         raise CameraError("机身回传的对象列表不完整。")
-    return {entry[0] for entry in struct.iter_unpack("<I", data[4:])}
+    handles = {entry[0] for entry in struct.iter_unpack("<I", data[4:])}
+    if 0 in handles or 0xFFFFFFFF in handles or len(handles) * 4 != len(data) - 4:
+        raise CameraError("机身返回了无效或重复的对象编号。")
+    return handles
 
 
-def convert(ptp, raf, film, progress, timeout=60):
-    """只读本次显影新增的唯一对象。无需向卡上写入或清除任何文件。"""
-    progress(55, "通过 USB 发送 X-M5 色块 RAF")
+def upload(ptp, raf, progress):
+    progress(55, "通过 USB 发送色卡 RAF")
     name = "FUP_FILE.dat\0"
     info = (struct.pack("<IHHI40xB", 0, 0xF802, 0, len(raf), len(name))
             + name.encode("utf-16-le") + bytes(3))
     ptp.request(0x900C, 0, 0, 0, payload=info)
     ptp.request(0x900D, payload=raf)
-    base = ptp.request(0x1015, 0xD185)
+    try:
+        return ptp.request(0x1015, 0xD185)
+    except CameraError as exc:
+        raise CameraError(f"{exc} 若预制色卡被拒绝，请用这台机身的未压缩 RAF 重新制卡。") from exc
+
+
+def render(ptp, base, film, progress, timeout=60):
+    """只读取触发后新增的唯一对象。每种胶片都从同一份初始显影参数派生。"""
     updated = profile(base, film)
-    previous = _handles(ptp)
     progress(68, f"请求机身显影 {film} · DR100 · sRGB（参数块 {len(base)} 字节）")
     ptp.request(0x1016, 0xD185, payload=updated)
-    ptp.request(0x1016, 0xD183, payload=bytes(2))
+    previous = _handles(ptp)
+    # 0 返回预览尺寸，1 请求全尺寸成片。
+    ptp.request(0x1016, 0xD183, payload=struct.pack("<H", 1))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         progress(75, "等待机身返回 JPEG")
@@ -190,6 +212,21 @@ def convert(ptp, raf, film, progress, timeout=60):
         if len(current) > 1:
             raise CameraError("出现多个新对象，已停止。请只连接一台相机并重新进入 USB RAW 转换。")
         if current:
-            return ptp.request(0x1009, current.pop())
+            handle = current.pop()
+            return ptp.request(0x1009, handle), handle if not previous else None
         time.sleep(.35)
     raise CameraError("等待机身显影超时。若刚完成一次转换，请重新连接，或用 X RAW STUDIO 手动显影。")
+
+
+def convert(ptp, raf, film, progress, timeout=60):
+    """单张保持只读回传，不执行批量临时对象清理。"""
+    return render(ptp, upload(ptp, raf, progress), film, progress, timeout)[0]
+
+
+def release_chart(ptp, handle, jpeg):
+    """仅在整批模式且该色卡已通过测量、保存后，释放本次转换的临时 JPEG。"""
+    if not handle or handle == 0xFFFFFFFF:
+        return
+    # 有原有对象、对象列表变化或编号被复用时一律保留。绝不清空对象列表。
+    if _handles(ptp) == {handle} and ptp.request(0x1009, handle) == jpeg:
+        ptp.request(0x100B, handle)

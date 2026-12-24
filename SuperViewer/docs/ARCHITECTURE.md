@@ -695,7 +695,7 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ### 富士 3D LUT 采集
 
-「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)，与 `python -m fuji_lut` 共用 [workflow.run](../../fuji_lut/workflow.py)。[生成器](../../fuji_lut/raf.py) 在模板副本上建立 X-M5 色卡。[USB 会话](../../fuji_lut/camera.py) 和手动显影共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，成功后可调用 `import_local_lut` 加入现有个人库。面板只持有自己的任务，退出时先请求中断并等候 USB 释放。它不访问当前照片、调色控件或编辑配方。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
+「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)，与 `python -m fuji_lut` 共用 [workflow.run](../../fuji_lut/workflow.py)。[生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5 或 X-M5 色卡。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、显影 20 种胶片，或按 EXIF 匹配手动显影目录。两条路径共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项通过 `import_local_lut` 入库，按色卡和结果摘要续采。面板只持有自己的任务，退出时先请求中断并等候 USB 释放。它不访问当前照片、调色控件或编辑配方。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
 
 ### Sony PP 模拟 · 实验性
 

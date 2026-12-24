@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .models import BODIES, XM5, check_model
+
 SIZE = 33
 NODES = SIZE ** 3
 ROWS, COLS = 160, 240
@@ -20,7 +22,25 @@ FILMS = {
     "Classic Neg": (17, 0x800),
     "ASTIA": (3, 0x120),
     "Velvia": (2, 0x200),
+    "PRO Neg Hi": (4, 0x501),
+    "PRO Neg Std": (5, 0x500),
+    "Nostalgic Neg": (19, 0xA00),
+    "ETERNA": (16, 0x700),
+    "ETERNA Bleach Bypass": (18, 0x900),
+    # 黑白及棕褐色用 Saturation 判定，不能把 0x501 当成 PRO Neg Hi。
+    "ACROS": (12, 0x500),
+    "ACROS + Ye": (13, 0x502),
+    "ACROS + R": (14, 0x501),
+    "ACROS + G": (15, 0x503),
+    "Monochrome": (6, 0x300),
+    "Monochrome + Ye": (7, 0x302),
+    "Monochrome + R": (8, 0x301),
+    "Monochrome + G": (9, 0x303),
+    "Sepia": (10, 0x310),
 }
+MONO = {film for film, (code, _) in FILMS.items() if 6 <= code <= 10 or 12 <= code <= 15}
+MONO_TAGS = {FILMS[film][1]: film for film in MONO}
+COLOR_TAGS = {value: film for film, (_, value) in FILMS.items() if film not in MONO}
 
 
 def targets(seed):
@@ -50,7 +70,7 @@ def read_cells(pixels, order, radius=3):
 
 
 def film_tag(note):
-    film = None
+    film = saturation = None
     if not isinstance(note, bytes) or not note.startswith(b"FUJIFILM") or len(note) < 14:
         raise ValueError("缺少富士 MakerNote，请使用机身返回的原始 JPEG。")
     pos, = struct.unpack_from("<I", note, 8)
@@ -61,28 +81,39 @@ def film_tag(note):
             if kind == 3 and n == 1:
                 if key == 0x1401:
                     film = value
+                elif key == 0x1003:
+                    saturation = value
                 elif key == 0x1403 and value in (200, 400):
                     raise ValueError(f"回传照片为 DR{value}，请使用 DR100。")
-    if film is not None:
-        return film
-    raise ValueError("无法读取富士 FilmMode，请保留原始照片元数据。")
+    if saturation in MONO_TAGS:
+        return MONO_TAGS[saturation]
+    if film in COLOR_TAGS:
+        return COLOR_TAGS[film]
+    raise ValueError("无法识别富士 FilmMode 和 Saturation，请保留原始照片元数据。")
 
 
-def read_return(data, film):
+def return_film(im, model):
+    body = BODIES[model]
+    main = im.getexif()
+    check_model(model, str(main.get(272, "")).strip(" \0").upper())
+    if im.format != "JPEG" or im.mode not in ("RGB", "L") or im.size != body.size:
+        raise ValueError(f"需要 {model} 全尺寸 {body.width} × {body.height} JPEG，收到 {im.size}。")
+    exif = main.get_ifd(34665)
+    if exif.get(40961) != 1:
+        raise ValueError("回传照片未标记为 sRGB，请将显影色彩空间设为 sRGB。")
+    film = film_tag(exif.get(37500))
+    if im.mode == "L" and (film not in MONO or film == "Sepia"):
+        raise ValueError(f"回传 {film} 应为彩色 JPEG。")
+    return film
+
+
+def read_return(data, film, model=XM5.name):
     """设备声称写入成功并不代表实际应用了胶片模式，必须用输出核对。"""
     with Image.open(BytesIO(data)) as im:
-        if im.format != "JPEG" or im.mode != "RGB" or im.size != (6240, 4160):
-            raise ValueError(f"需要 X-M5 的全尺寸 6240 × 4160 彩色 JPEG，收到 {im.size}。")
-        main = im.getexif()
-        if str(main.get(272, "")).strip(" \0").upper() != "X-M5":
-            raise ValueError("回传照片的机身型号与 X-M5 不符。")
-        exif = main.get_ifd(34665)
-        if exif.get(40961) != 1:
-            raise ValueError("回传照片未标记为 sRGB，请将显影色彩空间设为 sRGB。")
-        tag = film_tag(exif.get(37500))
-        if tag != FILMS[film][1]:
-            raise ValueError(f"回传 FilmMode 为 0x{tag:04X}，与 {film} 不符。")
-        return np.asarray(im)
+        actual = return_film(im, model)
+        if actual != film:
+            raise ValueError(f"回传 FilmMode / Saturation 为 {actual}，与 {film} 不符。")
+        return np.asarray(im if im.mode == "RGB" else im.convert("RGB"))
 
 
 def write_cube(path, rgb):
@@ -108,8 +139,9 @@ def measure(pixels, seed, folder: Path, name, check):
     if np.min(np.ptp(grid, axis=0)) < 110:
         raise ValueError("回传色域或亮度异常，请检查曝光、动态范围和白平衡。")
 
-    draft = folder / "pending.tmp"
     dest = folder / (name + ".cube")
+    # TITLE 也参与个人库的内容去重。即使两台机身返回相同节点，也应能按机型区分。
+    draft = dest.with_suffix(".tmp")
     write_cube(draft, grid / 255)
     data = draft.read_bytes()
     validate_brand_lut(dest.name, data)

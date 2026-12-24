@@ -100,3 +100,49 @@ def test_viewer_waits_for_capture_panel(window, monkeypatch):
     assert not window.close()
     _wait_until(lambda: window._shutdown_finalized)
     assert panel.worker is None
+
+
+def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, monkeypatch):
+    xt = tmp_path / "X-T5" / ui.TARGET
+    xm = tmp_path / "X-M5" / ui.TARGET
+    for path in (xt, xm):
+        path.parent.mkdir()
+        path.touch()
+    monkeypatch.setattr(ui, "XT5_READY", xt)
+    monkeypatch.setattr(ui, "READY", xm)
+    jobs = []
+
+    def run(job, notify, stopped, directory):
+        jobs.append(job)
+        return {"model": "X-M5", "firmware": "1.30"} if job.action == "probe" else tmp_path
+
+    monkeypatch.setattr(ui, "run", run)
+    panel = ui.CapturePanel()
+    panel.show()
+    try:
+        assert panel.model.currentText() == "X-T5" and panel.raf.text() == str(xt)
+        panel.start.click()
+        _wait_until(lambda: panel.worker is None)
+        assert panel.model.currentText() == "X-M5" and panel.raf.text() == str(xm)
+        assert panel.action.currentData() == "batch" and not panel.film.isVisible()
+        assert panel.install.isChecked() and panel.resume.isChecked()
+        assert panel.resume.isVisible() and panel.install.isVisible()
+        panel.start.click()
+        _wait_until(lambda: panel.worker is None)
+        assert jobs[-1].source == xm and jobs[-1].install and jobs[-1].model == "X-M5"
+        panel.raf.setText("备用卡.RAF")
+        panel.model.setCurrentText("X-T5")
+        assert panel.raf.text() == str(xt)
+        panel.action.setCurrentIndex(panel.action.findData("finish-batch"))
+        assert panel.jpeg_folder.isVisible() and not panel.jpeg.isVisible()
+        panel.jpeg_folder.setText(str(tmp_path))
+        panel.resume.setChecked(False)
+        panel.start.click()
+        _wait_until(lambda: panel.worker is None)
+        assert not jobs[-1].resume and jobs[-1].jpeg == tmp_path and jobs[-1].source == xt
+        panel.model.setCurrentText("X-M5")
+        assert panel.raf.text() == "备用卡.RAF" and not panel.jpeg_folder.text()
+        panel.action.setCurrentIndex(panel.action.findData("capture"))
+        assert panel.film.isVisible() and panel.film.count() == 20 and not panel.resume.isVisible()
+    finally:
+        panel.close()

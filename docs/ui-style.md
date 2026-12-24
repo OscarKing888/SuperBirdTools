@@ -30,7 +30,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 
 | 层级 / 用途 | 组件与来源 | 规范 |
 | --- | --- | --- |
-| L1/L2 富士 LUT 采集 | [独立工具](../fuji_lut/window.py)、共享 CollapsibleSection、原生 QFormLayout、QPlainTextEdit 和 QProgressBar | [布局与状态](ui-design/fuji-lut.md)。表单滚动，执行和停止常驻。折叠不打断 USB 任务。 |
+| L1/L2 富士 LUT 采集 | [独立工具](../fuji_lut/window.py)、共享 CollapsibleSection、原生 QFormLayout、QPlainTextEdit 和 QProgressBar | [布局与状态](ui-design/fuji-lut.md)。按机型保留色卡，批量与单项共用滚动表单。执行和停止常驻，折叠不打断 USB 任务。 |
 | L3/L5 Viewer PP 与 L1/L4 四图对照 | [PPControls](../SuperViewer/superviewer/sony_pp_controls.py) 复用 CollapsibleSection、ScalarEditor 和原生表单。[PPComparison](../SuperViewer/superviewer/sony_pp_compare.py) 用非模态 QDialog、QWidget 和 QPainter 共用视野 | [交互与布局](ui-design/viewer-sony-pp.md)。初始关闭，高级参数折叠。对照图只读，缩放、平移和关闭不编辑配方。 |
 | L5 Viewer 文件夹重命名 | `DirectoryFileController`、`ViewerDirectoryBrowser`、原生 `QMenu` / `QInputDialog` | 目录右键“重命名文件夹…”预填原名；取消不修改，非法名称/重名/权限错误提示并允许重试。磁盘根、系统文件操作中或关闭时禁用；执行前保护目录内已知编辑输入。增量更新已加载子树路径，保留选择、展开与滚动，当前目录受影响时沿新路径刷新；照片/XMP 随目录整体移动，report.db 保持只读，无新增保存选项 |
 | L0 外壳 | 现有 `QMainWindow`、应用菜单/状态栏 | 不因分组重排改启动、后台线程和关闭行为 |

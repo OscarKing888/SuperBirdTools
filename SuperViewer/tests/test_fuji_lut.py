@@ -15,13 +15,14 @@ from fuji_lut import camera, chart, raf, workflow
 from fuji_lut.__main__ import main
 
 
-def _raf():
+def _raf(model="X-M5"):
     # 与机身输出的结构相同，所有照片内容均为虚构。只分配感光区一次。
     header = bytearray(4096)
     header[:16] = b"FUJIFILMCCD-RAW "
-    header[28:32] = b"X-M5"
+    body = raf.BODIES[model]
+    header[28:32] = model.encode("ascii")
     cfa = bytes.fromhex("010002010200020101000101000101020101010200010002000101020101020101000101")
-    records = {0x110: (13, 6), 0x111: (4160, 6240), 0x115: (2, 3), 0x131: cfa}
+    records = {0x110: (13, 6), 0x111: (body.height, body.width), 0x115: (2, 3), 0x131: cfa}
     struct.pack_into(">I", header, 256, len(records))
     pos = 260
     for key, pair in records.items():
@@ -30,10 +31,10 @@ def _raf():
         header[pos + 4:pos + 4 + len(value)] = value
         pos += 4 + len(value)
     base = 2048
-    size = 6336 * 4182 * 2
+    size = body.raw_width * body.raw_height * 2
     struct.pack_into(">4I", header, 92, 256, pos - 256, base, size + 2048)
     struct.pack_into("<2sHIHHHII", header, base, b"II", 42, 8, 1, 0xF000, 13, 1, 26)
-    entries = [(1, 1, 6336), (2, 1, 4182), (3, 1, 14), (7, 1, 2048),
+    entries = [(1, 1, body.raw_width), (2, 1, body.raw_height), (3, 1, 14), (7, 1, 2048),
                (8, 1, size), (10, 36, 272), (14, 3, 612)]
     struct.pack_into("<H", header, base + 26, len(entries))
     for i, (tag, count, value) in enumerate(entries):
@@ -88,6 +89,7 @@ def test_manual_measured_cube_import_and_trilinear_rgb16(tmp_path, monkeypatch):
     response = tmp_path / "显影.JPG"
     response.write_bytes(_jpeg(workflow._demo(7)))
     result = workflow.run(workflow.Job("finish", source, response, tmp_path, install=True), lambda *_: None)
+    assert result.read_bytes().startswith(b'TITLE "X-M5 REALA ACE sRGB 33"')
     key, = local_lut_labels()
     assert read_local_lut(key) == result.read_bytes()
     assert "REALA ACE" in result.name and load_brand_lut(key)["size"] == 33
@@ -188,9 +190,9 @@ def test_usb_conversion_ignores_old_handles_and_never_deletes():
                 return b"jpeg"
 
     assert camera.convert(Device(), b"raf", "REALA ACE", lambda *_: None) == b"jpeg"
-    assert [entry[0] for entry in changes] == [0x900C, 0x900D, 0x1015, 0x1007, 0x1016, 0x1016, 0x1007, 0x1009]
+    assert [entry[0] for entry in changes] == [0x900C, 0x900D, 0x1015, 0x1016, 0x1007, 0x1016, 0x1007, 0x1009]
     assert struct.unpack_from("<IHHI", changes[0][2]) == (0, 0xF802, 0, 3)
-    edited = changes[4][2]
+    edited = changes[3][2]
     assert edited[:-128] == original[:-128] and edited[-4:] == original[-4:]
     settings = struct.unpack_from("<32i", edited, len(edited) - 128)
     assert (settings[6], settings[8], settings[22]) == (100, 20, 1)
@@ -203,7 +205,7 @@ def test_cancel_and_failed_usb_return_do_not_publish(tmp_path, monkeypatch):
 
     monkeypatch.setattr(camera, "camera", fake)
     monkeypatch.setattr(camera, "convert", lambda *_: b"bad jpeg")
-    monkeypatch.setattr(workflow, "load_target", lambda _: (b"raf", {"seed": 1}))
+    monkeypatch.setattr(workflow, "load_target", lambda _: (b"raf", {"seed": 1, "model": "X-M5"}))
     monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "library"))
     job = workflow.Job("capture", tmp_path / workflow.TARGET, output=tmp_path, install=True)
     with pytest.raises(ValueError, match="JPEG"):

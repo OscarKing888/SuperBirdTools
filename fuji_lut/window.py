@@ -10,16 +10,21 @@ except ImportError:
     from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_common.collapsible_section import CollapsibleSection
-from .workflow import DEFAULT, Job, READY, ROOT, TARGET, chart, run
+from .models import BODIES, XM5, XT5
+from .workflow import DEFAULT, Job, READY, ROOT, TARGET, XT5_READY, chart, run
 
 # 切换任务只切换视图，路径和胶片选择在当前窗口内保留。
 ACTIONS = {
-    "probe": ("检查机身连接", "用数据线连接一台 X-M5，选择「USB RAW 转换/备份恢复」。"
-              "请先退出 X RAW STUDIO、照片和图像捕捉。此步骤仅读取设备信息。", "检查连接"),
-    "capture": ("USB 采集并生成 LUT", "直接显影预制色卡。也可以选择 X-M5 未压缩原片作为模板。"
+    "probe": ("检查机身连接", "用数据线连接一台相机，选择「USB RAW 转换/备份恢复」。"
+              "请退出 X RAW STUDIO、照片和图像捕捉。检查成功后自动选择机型与批量任务。", "检查连接"),
+    "batch": ("USB 批量采集 · 全部 20 种", "从 REALA ACE 开始，用一张色卡逐项显影。"
+              "每项校验并保存后，仅清理本次转换生成的临时 JPEG。停止后可继续采集。", "开始批量采集"),
+    "capture": ("USB 采集 · 单个模式", "直接显影预制色卡。也可以选择本机型未压缩原片作为模板。"
                 "机身回传 JPEG 后会自动核对胶片模式和色块误差。", "开始采集"),
-    "prepare": ("制作 RAF 色卡", "选择 X-M5 横向 3:2、全尺寸、DR100 的未压缩 RAF。"
+    "prepare": ("制作 RAF 色卡", "选择与机型匹配的横向 3:2、全尺寸、DR100 未压缩 RAF。"
                 "建议使用无镜头或无畸变、无暗角校正的模板。原片保持不变。", "生成色卡"),
+    "finish-batch": ("批量读取显影 JPEG 文件夹", "每个模式放一份由同一色卡显影的全尺寸 sRGB JPEG。"
+                     "按 EXIF 自动配对，缺少或重复的模式会在日志列出。", "批量生成 LUT"),
     "finish": ("从显影 JPEG 生成 LUT", "选择同一批次的色卡和显影结果。"
                "请在 X RAW STUDIO 选择对应胶片、DR100、sRGB、L 3:2 和中性设置，保留 EXIF。", "生成 LUT"),
     "selftest": ("离线自检", "使用合成色块验证 JPEG 回读、色表生成和 SuperViewer 插值。"
@@ -57,11 +62,22 @@ class CapturePanel(W.QDialog):
         outer = W.QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(10)
-        heading = W.QLabel("FUJIFILM X-M5   ·   33³   ·   SDR sRGB")
+        title = W.QHBoxLayout()
+        heading = W.QLabel("FUJIFILM")
         font = heading.font()
         font.setBold(True)
         heading.setFont(font)
-        outer.addWidget(heading)
+        self.model = W.QComboBox()
+        self.model.setAccessibleName("机身型号")
+        self.model.addItems(list(BODIES))
+        self._model = self.model.currentText()
+        self._inputs = {name: (str(path) if path.is_file() else "", "", "", "")
+                        for name, path in ((XT5.name, XT5_READY), (XM5.name, READY))}
+        title.addWidget(heading)
+        title.addWidget(self.model)
+        title.addStretch()
+        title.addWidget(W.QLabel("33³   ·   SDR sRGB"))
+        outer.addLayout(title)
 
         scroll = W.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -85,10 +101,14 @@ class CapturePanel(W.QDialog):
         self.film.addItems(chart.FILMS)
         self.film.setCurrentText(DEFAULT)
         self.form.addRow("胶片模式", self.film)
-        self.raf = self._path("色卡 RAF", "raf", str(READY) if READY.is_file() else "")
+        self.raf = self._path("色卡 RAF", "raf", self._inputs[self._model][0])
         self.template = self._path("未压缩 RAF", "raf")
         self.jpeg = self._path("显影 JPEG", "jpeg")
+        self.jpeg_folder = self._path("显影目录", "folder")
         self.output = self._path("保存位置", "output", str(ROOT))
+        self.resume = W.QCheckBox("续采，跳过这张色卡已通过校验的模式")
+        self.resume.setChecked(True)
+        self.form.addRow(self.resume)
         self.install = W.QCheckBox("校验通过后加入 SuperViewer 个人库")
         self.install.setChecked(True)
         self.form.addRow(self.install)
@@ -129,6 +149,7 @@ class CapturePanel(W.QDialog):
         bar.addWidget(self.start)
         outer.addLayout(bar)
         self.action.currentIndexChanged.connect(self._update_mode)
+        self.model.currentTextChanged.connect(self._switch_body)
         self._update_mode()
 
     def _path(self, label, kind, default=""):
@@ -146,7 +167,7 @@ class CapturePanel(W.QDialog):
 
         def choose():
             path = field.text() or str(ROOT)
-            if kind == "output":
+            if kind in ("output", "folder"):
                 result = W.QFileDialog.getExistingDirectory(self, label, path)
             else:
                 filters = "RAF (*.RAF *.raf)" if kind == "raf" else "JPEG (*.JPG *.jpg *.JPEG *.jpeg)"
@@ -160,23 +181,39 @@ class CapturePanel(W.QDialog):
         self.form.addRow(label, holder)
         return field
 
+    def _switch_body(self, model):
+        fields = self.raf, self.template, self.jpeg, self.jpeg_folder
+        self._inputs[self._model] = tuple(field.text() for field in fields)
+        self._model = model
+        for field, text in zip(fields, self._inputs[model]):
+            field.setText(text)
+        self.folder = Path(self.raf.text()).parent if self.raf.text() else None
+        self.reveal.setEnabled(self.folder is not None)
+        self.reveal.setText("打开色卡目录")
+        self._update_mode()
+
     def _update_mode(self):
         mode = self.action.currentData()
         _, hint, title = ACTIONS[mode]
-        if mode == "probe":
-            hint += "\n\n" + ("已找到预制色卡，连接通过后可直接采集。"
-                              if self.raf.text() else "可先选择「制作 RAF 色卡」或「离线自检」。")
+        batch = mode in ("batch", "finish-batch")
+        if mode in ("probe", "batch") and self._model == XT5.name:
+            hint += " X-T5 的 REALA ACE 需要 4.00 或以上固件。"
+        if mode == "probe" or (batch and not self.raf.text()):
+            hint += "\n\n" + (f"已找到 {self._model} 色卡。" if self.raf.text() else
+                              "请选择已制作的色卡，或先运行「制作 RAF 色卡」。")
         self.hint.setText(hint)
         self.start.setText(title)
         self.section.setVisible(mode != "probe")
         self.layout().setStretch(1, 2 if mode == "probe" else 6)
         measured = mode in ("capture", "finish")
-        for item, visible in ((self.film, measured), (self.raf.parentWidget(), measured),
+        for item, visible in ((self.film, measured), (self.raf.parentWidget(), measured or batch),
                               (self.template.parentWidget(), mode == "prepare"),
+                              (self.jpeg_folder.parentWidget(), mode == "finish-batch"),
                               (self.jpeg.parentWidget(), mode == "finish")):
             self.form.labelForField(item).setVisible(visible)
             item.setVisible(visible)
-        self.install.setVisible(measured)
+        self.install.setVisible(measured or batch)
+        self.resume.setVisible(batch)
 
     def _start(self):
         def path(field):
@@ -185,8 +222,11 @@ class CapturePanel(W.QDialog):
         if self.worker is not None:
             return
         mode = self.action.currentData()
-        job = Job(mode, path(self.template if mode == "prepare" else self.raf), path(self.jpeg),
-                  path(self.output) or ROOT, self.film.currentText(), self.install.isChecked())
+        job = Job(mode, path(self.template if mode == "prepare" else self.raf),
+                  path(self.jpeg_folder if mode == "finish-batch" else self.jpeg),
+                  path(self.output) or ROOT, self.film.currentText(), self.install.isChecked(),
+                  model=self._model, resume=self.resume.isChecked())
+        self.model.setEnabled(False)
         self.action.setEnabled(False)
         self.section.body.setEnabled(False)
         self.start.setEnabled(False)
@@ -223,6 +263,7 @@ class CapturePanel(W.QDialog):
         worker.deleteLater()
         self.stop.setEnabled(False)
         self.start.setEnabled(True)
+        self.model.setEnabled(True)
         self.action.setEnabled(True)
         self.section.body.setEnabled(True)
         if worker.error:
@@ -230,10 +271,11 @@ class CapturePanel(W.QDialog):
             self.log.appendPlainText(worker.error)
         else:
             self.status.setText(ACTIONS[worker.job.action][0] + "完成")
-            if worker.result and worker.result.name == TARGET:
+            if isinstance(worker.result, Path) and worker.result.name == TARGET:
                 self.raf.setText(str(worker.result))
-            if worker.job.action == "probe":
-                self.action.setCurrentIndex(self.action.findData("capture"))
+            if worker.job.action == "probe" and isinstance(worker.result, dict):
+                self.model.setCurrentText(worker.result["model"])
+                self.action.setCurrentIndex(self.action.findData("batch"))
         if self.closing:
             self.closing = False
             self.close()
