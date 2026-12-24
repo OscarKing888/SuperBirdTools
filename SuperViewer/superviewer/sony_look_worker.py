@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from functools import lru_cache, partial
 import hashlib
 import json
@@ -28,6 +29,8 @@ from .sony_look_as_shot import AS_SHOT, AsShotSource
 from .sony_look_layers import LookStages, style_channels
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
+from .sony_pp import PRESETS, PictureProfile, cube
+from .sony_pp_balance import resolve_balance
 
 NO_LOOK = "none"
 RAW_BASE_LABEL = "标准 RAW 显影"
@@ -149,7 +152,14 @@ def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, c
     from app_common.image_pixels import decode_image
 
     # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
-    source = _cached_stage(stage_cache, "srgb-source", {str(raw): inputs[str(raw)]}, lambda: decode_image(raw).rgb)
+    balance = stages.white_balance if stages else None
+    prefix = "pp-wb-" if balance else ""
+    source_key = {str(raw): inputs[str(raw)]}
+    kwargs = {}
+    if balance:
+        kwargs["raw_white_balance"] = balance
+        source_key["balance"] = balance
+    source = _cached_stage(stage_cache, prefix + "srgb-source", source_key, lambda: decode_image(raw, **kwargs).rgb)
     rgb = source
     alpha = stages.subject(source, inputs) if stages else None
     if any(strengths) or (alpha is not None and stages.layers.protect_detail and stages.layers.background):
@@ -165,10 +175,12 @@ def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, c
                         return engine.denoise(source, progress=progress, cancelled=cancelled)[0]
                 return engine.denoise(source)[0]
         signature = [inputs, stage_token()]
+        if balance:
+            signature.append(balance)
         compute = predict
         if stages and stages.cache:
             compute = partial(stages.cache.get, "srgb-nafnet", signature, source.shape, source.dtype, predict)
-        full = _cached_stage(stage_cache, "srgb-nafnet", signature, compute)
+        full = _cached_stage(stage_cache, prefix + "srgb-nafnet", signature, compute)
         if sharpen is None:
             rgb = blend_prediction(source, full, *strengths, cancelled=cancelled)
     else:
@@ -178,8 +190,8 @@ def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, c
                           subject=alpha if stages and stages.layers.protect_detail else None,
                           features=stages.features if stages else (),
                           background=stages.layers.background if stages else 90)
-        if stages and stages.layers.base_lut and stage_cache:
-            return _cached_stage(stage_cache, "adaptive", stages.raw_settings, enhance)
+        if stages and (stages.layers.base_lut or stages.layers.active_pp) and stage_cache:
+            return _cached_stage(stage_cache, prefix + "adaptive", stages.raw_settings, enhance)
         return enhance()
     # 不分配整幅浮点临时图，也不就地覆盖原片或共享的推理缓存。
     from image_denoise.types import check_cancelled
@@ -205,13 +217,17 @@ def _shadow_mismatch(reference, actual):
     return float(density.max()) >= .20
 
 
+def _stage_path(folder, stage, signature):
+    digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    return Path(folder) / f"{stage}-{digest}.npy"
+
+
 def _cached_stage(folder, stage, signature, compute):
     """单张照片每步只留一个完整的中间结果。写完后再发布，避免命中半张图。"""
     if folder is None:
         return compute()
     folder = Path(folder)
-    digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
-    path = folder / f"{stage}-{digest}.npy"
+    path = _stage_path(folder, stage, signature)
     try:
         return np.load(path, mmap_mode="c", allow_pickle=False)
     except (OSError, ValueError, EOFError):
@@ -398,18 +414,21 @@ def cancelled(folder):
     return (folder / "cancel").exists()
 
 
-def _reuse_look_base(folder, signature):
-    """仅复用 LUT 之前的完整 RGB16 底图，禁止在上一种品牌风格上叠加。"""
+def _reuse_look_base(folder, signature, *, before_pp=False):
+    """按签名复用 PP 前或品牌前的 RGB16 底图，禁止在上一种风格上叠加。"""
     if not folder:
         return None
     folder = Path(folder)
     try:
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-        if (not isinstance(record, dict) or record.get("base_signature") != signature
-                or not isinstance(record.get("base_detail"), str)
-                or not isinstance(record.get("base_diagnostics"), dict)):
+        prefix = "pp" if before_pp and isinstance(record, dict) and record.get("pp_signature") else "base"
+        if (not isinstance(record, dict) or record.get(prefix + "_signature") != signature
+                or not isinstance(record.get(prefix + "_detail"), str)
+                or not isinstance(record.get(prefix + "_diagnostics"), dict)):
             return None
-        if record.get("brand_base"):
+        if prefix == "pp":
+            path = folder / "pp-base.npy"
+        elif record.get("brand_base"):
             path = folder / "brand-base.npy"
         elif not record.get("brand_lut") or record.get("brand_lut_strength") == 0:
             path = folder / "pixels.npy"
@@ -418,7 +437,7 @@ def _reuse_look_base(folder, signature):
         pixels = np.load(path, mmap_mode="r", allow_pickle=False)
         if pixels.dtype != np.uint16 or pixels.shape != (record["height"], record["width"], 3):
             return None
-        return pixels, record["base_detail"], record["base_diagnostics"]
+        return pixels, record[prefix + "_detail"], record[prefix + "_diagnostics"]
     except (OSError, ValueError, EOFError, KeyError):
         return None
 
@@ -447,6 +466,40 @@ def _apply_layer(pixels, key, strength, adaptive, stop, *, layers=DEFAULT_LAYERS
     return full
 
 
+def _pp_endpoint(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance):
+    """配方白平衡属于全强度端点。原照端点、蒙版和原有白平衡始终保留。"""
+    layers, folder, stop = stages.layers, stages.directory, stages.stop
+    pixels = original
+    if balance:
+        stages.white_balance = balance
+        stages.pp_original = original
+        stages.raw_settings += (balance,)
+        if profile_inputs:
+            stages.base_table = sony_look_profile.build_profile(
+                raw, sony_look_profile.profile_paths(), white_balance=balance)
+        pixels = _standard_raw_pixels(raw, strengths, folder, initial, sharpen=sharpen, cancelled=stop, stages=stages)
+        if preset_id == PRESET_ID:
+            pixels = apply_detail_preset(pixels, cancelled=stop)
+        if layers.base_lut:
+            endpoint = (folder, "pp-wb-base", [stages.raw_settings, profile_inputs, sony_look_profile.PROFILE_REVISION,
+                                               layers.base_lut])
+            pixels = _apply_layer(pixels, stages.base_table or layers.base_lut, layers.base_strength,
+                                  preset_id in ADAPTIVE_IDS, stop, endpoint=endpoint)
+    return _apply_layer(pixels, cube(layers.pp.params), 100, preset_id in ADAPTIVE_IDS, stop)
+
+
+def _apply_pp(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance, signature):
+    pp = stages.layers.active_pp
+    endpoint = partial(_pp_endpoint, original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance)
+    # 强度变化只混合两个 PP 端点。品牌 LUT 是非线性的，必须在混合后重新采样。
+    key = [signature, pp.version, pp.params.color_key(), balance]
+    full = _cached_stage(stages.directory, "pp-full", key, endpoint)
+    if pp.strength < 100:
+        for rows, band in brand_rows(full, original, pp.strength, cancelled=stages.stop):
+            full[rows] = band
+    return full
+
+
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
            luma_strength=None, chroma_strength=None, detail_preset=False, sharpen=None, brand_lut="",
            brand_strength=100, keep_brand_base=False, reuse_base=None, layers=DEFAULT_LAYERS,
@@ -456,6 +509,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
     (folder / "result.json").unlink(missing_ok=True)
     (folder / "brand-base.npy").unlink(missing_ok=True)
+    (folder / "pp-base.npy").unlink(missing_ok=True)
     (folder / "subject.npy").unlink(missing_ok=True)
     stop = partial(cancelled, folder)
     (folder / "partial.npz").unlink(missing_ok=True)
@@ -530,10 +584,28 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     if profile_inputs:
         settings.extend((profile_inputs, sony_look_profile.PROFILE_REVISION))
     base_endpoint = (stage_cache, "base-lut", [*settings, layers.base_lut])
-    if layers.before_brand() != DEFAULT_LAYERS or layers.needs_mask:
-        settings += [layers.before_brand().to_json(), layers.needs_mask, layers.refine]
-    signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    if layers.before_pp() != DEFAULT_LAYERS or layers.needs_mask:
+        settings += [layers.before_pp().to_json(), layers.needs_mask, layers.refine]
+    pp_signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    pp = layers.active_pp
+    signature = pp_signature
+    if pp:
+        settings.append(layers.before_brand().to_json())
+        signature = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
     cached = _reuse_look_base(reuse_base, signature)
+    keep_pp = bool(pp and (stage_cache is not None or keep_brand_base))
+    zero = (_reuse_look_base(reuse_base, pp_signature, before_pp=True)
+            if keep_pp or cached is None else None)
+    if keep_pp and zero is None:
+        cached = None
+    reuse_pp = bool(pp and cached is not None)
+    if cached is None:
+        cached = zero
+    priority = stages.priority
+    balance, wb_note = resolve_balance(raw, mode, look, pp if not reuse_pp else None)
+    if balance:
+        # 只在第二份预测就绪时显示带配方白平衡的局部图，防止展示错误端点。
+        stages.priority = None
     diagnostics = {}
     detail = ""
     if cached is not None:
@@ -544,7 +616,11 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
                 mask = np.load(Path(reuse_base) / "subject.npy", mmap_mode="r", allow_pickle=False)
                 if mask.shape != pixels.shape[:2] or mask.dtype != np.uint8:
                     raise ValueError
-                stages.mask = BirdMask(mask, diagnostics["subject_count"], diagnostics["subject_note"])
+                # 配方白平衡会在同一张底图上重跑细节增强，沿用原照的焦点与羽毛保护区。
+                focus = diagnostics.get("subject_focus")
+                features = tuple(tuple(point) for point in diagnostics.get("subject_features", ()))
+                stages.mask = BirdMask(mask, diagnostics["subject_count"], diagnostics["subject_note"],
+                                       tuple(focus) if focus else None, features)
             except (OSError, ValueError, EOFError):
                 raise ValueError("主体蒙版已失效，请重新显影") from None
     elif camera:
@@ -594,6 +670,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if layers.needs_mask:
             stages.subject(pixels, initial)
             diagnostics.update(subject_count=stages.mask.count, subject_note=stages.mask.note)
+            if stages.mask.count and layers.protect_detail:
+                diagnostics["subject_focus"] = stages.mask.focus
+                diagnostics["subject_features"] = stages.mask.features
             detail = " · ".join(filter(None, (detail, stages.mask.note)))
         if layers.base_lut:
             pixels = _apply_layer(pixels, stages.base_table or layers.base_lut, layers.base_strength,
@@ -601,6 +680,20 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             diagnostics.update(base_lut=layers.base_lut, base_lut_strength=layers.base_strength,
                                base_lut_name=base_label.removeprefix(LOCAL_LABEL_PREFIX))
             detail = " · ".join(filter(None, (detail, f"基础 {base_label} {layers.base_strength}%")))
+    pp_record = {}
+    if pp:
+        if not reuse_pp:
+            zero = pixels, detail, diagnostics.copy()
+            stages.priority = priority
+            pixels = _apply_pp(pixels, stages, raw, initial, strengths if denoise else (0, 0), sharpen,
+                               preset_id, profile_inputs, balance, pp_signature)
+            diagnostics.update(pp_id=pp.preset, pp_strength=pp.strength, pp_wb_note=wb_note, pp_balance=balance)
+            detail = " · ".join(filter(None, (detail, f"PP 模拟 {pp.label} {pp.strength}%", wb_note)))
+        if keep_pp:
+            # 跨品牌复用时也保留零端点，供临时对照和下一次 PP 改动使用。
+            original, zero_detail, zero_info = zero
+            np.save(folder / "pp-base.npy", np.ascontiguousarray(original), allow_pickle=False)
+            pp_record = dict(pp_signature=pp_signature, pp_detail=zero_detail, pp_diagnostics=zero_info)
     alpha = stages.mask.alpha if stages.mask else None
     if alpha is not None:
         np.save(folder / "subject.npy", alpha, allow_pickle=False)
@@ -635,16 +728,16 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         Image.fromarray((proxy >> 8).astype(np.uint8)).save(folder / "preview.png")
     manifest = dict(inputs={**initial, **profile_inputs, **model_inputs}, source=str(raw), look=look, mode=mode, detail=detail,
                     base_signature=signature, base_detail=base_detail, base_diagnostics=base_diagnostics,
-                    width=width, height=height, **diagnostics)
+                    width=width, height=height, **pp_record, **diagnostics)
     verify_result_inputs(manifest, recheck_acr=True)
     (folder / "result.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
-def output_sidecar(raw, record, width, height):
+def output_sidecar(raw, record, width, height, *, fmt="png"):
     from xml.dom import Node, minidom
     from app_common.exif_io.export_xmp import (export_xmp_geometry, read_export_xmp,
                                                _descriptions, _photo_indices, _properties)
-    from app_common.photo_edit.storage import EDIT_FIELD
+    from app_common.photo_edit.storage import BAKED_FIELD, EDIT_FIELD
     from image_denoise.export import CAMERA_RAW, RENDER_FIELDS
     from image_denoise.preview import source_provenance
     payload = export_xmp_geometry(read_export_xmp(raw), source=raw, size=(width, height))
@@ -679,6 +772,9 @@ def output_sidecar(raw, record, width, height):
     for key in ("look_layers", "base_lut", "base_lut_name", "base_lut_strength", "subject_count", "subject_note"):
         if key in record:
             fields[key] = str(record[key])
+    if "look_layers" in record and LookLayers.read(record["look_layers"]).pp:
+        from .sony_look_xmp import baked_look
+        fields[BAKED_FIELD] = baked_look(raw, record, fmt)
     replaced = RENDER_FIELDS | {EDIT_FIELD, *fields}
     with minidom.parseString(payload) as doc:
         _, descriptions = _descriptions(doc)
@@ -734,7 +830,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
         metadata_writer = copy_output_metadata
     else:
         def prepare(sidecar, width, height):
-            sidecar.write_bytes(output_sidecar(raw, record, width, height))
+            sidecar.write_bytes(output_sidecar(raw, record, width, height, fmt=fmt))
         metadata_writer = partial(copy_output_metadata, strip_edit_settings=True)
     export_pixels(raw, destination, rgb, None, fmt,
                   prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_result_inputs, record, recheck_acr=True),
@@ -745,29 +841,45 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="索尼创意外观离线显影")
     parser.add_argument("action", choices=["catalogue", "render", "export", "import-lut", "recommend"])
     parser.add_argument("--raw", type=Path)
-    parser.add_argument("--look", help="机内表名称，或在 RAW 来源下用 as-shot 保留拍摄时的机内成片")
+    parser.add_argument("--look", help="机内表名称，none 用标准底图，as-shot 保留拍摄时成片。指定 PP 时默认 none")
     parser.add_argument("--cube", type=Path, help="导入个人库的 .cube 文件")
     parser.add_argument("--brand-lut", metavar="ID", help="在显影后的 sRGB 图像上应用内置或本地 LUT 的 ID")
+    parser.add_argument("--pp", choices=["off", *PRESETS], help="在基础色彩与品牌 LUT 之间应用实验性 PP 模拟")
+    parser.add_argument("--pp-strength", type=int, metavar="0..100", help="PP 模拟强度")
+    parser.add_argument("--pp-wb", action="store_true", help="在标准 RAW 上使用配方白平衡近似")
     parser.add_argument("--brand-strength", type=int, metavar="0..100", help="品牌风格 LUT 百分比，显影默认 100，导出默认使用已存强度")
     parser.add_argument("--keep-brand-base", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--reuse-base", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--mode", choices=["raw", "denoise", "external", "acr"], default="raw")
     parser.add_argument("--luma-strength", type=int)
     parser.add_argument("--chroma-strength", type=int)
-    parser.add_argument("--detail-preset", action="store_true", help="使用 60% / 98% 内置降噪与细节增强配方")
+    parser.add_argument("--detail-preset", action="store_true", help="使用 60%% / 98%% 内置降噪与细节增强配方")
     parser.add_argument("--sharpen", type=int, metavar="0..100", help="与 --detail-preset 合用启用自适应锐化，省略沿用经典配方")
     parser.add_argument("--external", type=Path)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
     parser.add_argument("--png-8bit", action="store_true", help="导出与主图相同的 8 位 PNG，默认保留 16 位")
     parser.add_argument("--stage-cache", type=Path, help="复用当前照片外观之前的降噪像素")
-    parser.add_argument("--layers", help="基础色彩、主体保护和风格参数（JSON）")
+    parser.add_argument("--layers", help="基础色彩、PP 模拟、主体保护和风格参数（JSON）")
     parser.add_argument("--cache-gb", type=int, default=0, help="可跨照片复用的模型预测缓存容量，0 为关闭")
     parser.add_argument("--viewport", type=float, nargs=4, help=argparse.SUPPRESS)
     parser.add_argument("--preview-strength", type=int, default=100, help=argparse.SUPPRESS)
     parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
     args = parser.parse_args(argv)
     try:
+        layers = LookLayers.read(args.layers) if args.layers else DEFAULT_LAYERS
+        if args.pp or args.pp_strength is not None or args.pp_wb:
+            if args.action != "render":
+                raise ValueError("PP 参数仅适用于 render")
+            pp = layers.pp
+            if args.pp:
+                pp = None if args.pp == "off" else PictureProfile.select(args.pp)
+            if args.pp_strength is not None or args.pp_wb:
+                if not pp:
+                    raise ValueError("请先指定 PP 预设")
+                pp = replace(pp, strength=args.pp_strength if args.pp_strength is not None else pp.strength,
+                             use_wb=args.pp_wb or pp.use_wb)
+            layers = replace(layers, pp=pp)
         if args.png_8bit and args.action != "export":
             raise ValueError("仅导出 PNG 时可指定 --png-8bit")
         if args.action == "recommend":
@@ -788,6 +900,8 @@ def main(argv=None):
         elif args.action == "export":
             export(args.folder, args.destination, brand_strength=args.brand_strength, png_8bit=args.png_8bit)
         else:
+            if args.look is None and layers.pp and args.mode in ("raw", "denoise"):
+                args.look = NO_LOOK
             render(args.raw, args.look, args.mode, args.folder, args.external,
                    stage_cache=args.stage_cache, write_proxy=not args.no_proxy,
                    luma_strength=args.luma_strength, chroma_strength=args.chroma_strength,
@@ -795,7 +909,7 @@ def main(argv=None):
                    brand_strength=100 if args.brand_strength is None else args.brand_strength,
                    keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base, cache_gb=args.cache_gb,
                    priority=(args.viewport, args.preview_strength) if args.viewport else None,
-                   layers=LookLayers.read(args.layers) if args.layers else DEFAULT_LAYERS)
+                   layers=layers)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

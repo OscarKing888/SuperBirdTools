@@ -204,7 +204,7 @@ class LookControls:
         adaptive = s.detail_check.isChecked() and s.detail_style.currentData() == ADAPTIVE_ID
         detail = self.subject.isChecked() and (not active or adaptive)
         keep = brand and self.keep.isChecked()
-        return LookLayers(base_lut=self.base.currentData() or "",
+        return LookLayers(base_lut=self.base.currentData() or "", pp=s.pp.value,
                           base_strength=int(self.base_strength.value()) if self.base.currentData() or not active else 100,
                           color=int(self.color.value()) if brand else 100,
                           light=int(self.light.value()) if brand else 100,
@@ -213,6 +213,7 @@ class LookControls:
                           refine=self.refine.isChecked() and (not active or detail or keep))
 
     def restore(self, layers=DEFAULT_LAYERS):
+        self.section.pp.restore(layers.pp)
         with _block(self.base, self.subject, self.keep, self.highlights, self.refine):
             self.base.setCurrentIndex(max(0, self.base.findData(layers.base_lut)))
             self.base_strength.set_value(layers.base_strength)

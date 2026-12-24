@@ -74,6 +74,12 @@ class CameraRawInput:
             if name in record}
         if "brand_lut" in fields:
             fields["brand_lut_strength"] = self.strength
+        if "look_layers" in fields:
+            from .sony_look_xmp import development_recipe
+            recipe = development_recipe(fields)
+            if recipe.layers.pp:
+                fields["look_recipe"] = json.loads(recipe.to_json())
+                fields["pp_wb_note"] = record.get("pp_wb_note", "")
         return {"development": fields}
 
     def read_rgba(self, cancelled):

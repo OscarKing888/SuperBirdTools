@@ -158,6 +158,9 @@ class PhotoEditPreviewBridge(QObject):
                            RAW_BASE_LABEL: RAW_BASE_LABEL}.get(label, f"索尼外观 {label}")
         result = self.sony_section.current_result()
         if result is not None:
+            pp = self.sony_section.pp.value
+            if pp and pp.active:
+                description = f"PP 模拟 · {pp.label} {pp.strength}% · {description}"
             self._remember_development(preview, source, result, brand_strength, description)
         session = self.controller.session(source)
         if session and not session.state.current.recipe.is_identity():

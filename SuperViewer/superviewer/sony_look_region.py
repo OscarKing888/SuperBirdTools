@@ -46,8 +46,8 @@ def priority_preview(source, raw, strengths, sharpen, stages, brand, strength, v
             focus = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     rect = region_bounds(source.shape, viewport, focus)
     x1, y1, x2, y2 = rect
-    # 32 像素分区增强 + 两层各 20 像素暗部校正 + 26 像素显示量化。
-    halo = 112
+    # 32 像素分区增强 + 每层 20 像素暗部校正 + 26 像素显示量化。
+    halo = 136 if stages.layers.active_pp else 112
     bounds = max(0, x1 - halo), max(0, y1 - halo), min(w, x2 + halo), min(h, y2 + halo)
     left, top, right, bottom = bounds
     area = np.s_[top:bottom, left:right]
@@ -70,6 +70,13 @@ def priority_preview(source, raw, strengths, sharpen, stages, brand, strength, v
             apply = partial(apply_layer, adaptive=sharpen is not None, stop=stop)
             if layers.base_lut:
                 rgb = apply(rgb, stages.base_table or layers.base_lut, layers.base_strength)
+            if layers.active_pp:
+                from .sony_pp import cube
+                original = stages.pp_original[area] if stages.pp_original is not None else rgb
+                rgb = apply(rgb, cube(layers.pp.params), 100)
+                if layers.pp.strength < 100:
+                    for rows, band in brand_rows(rgb, original, layers.pp.strength, cancelled=stop):
+                        rgb[rows] = band
             if brand and strength:
                 rgb = apply(rgb, brand, strength, layers=layers, alpha=alpha)
             frame = np.empty(rgb.shape, dtype=np.uint8)

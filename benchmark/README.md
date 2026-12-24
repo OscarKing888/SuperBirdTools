@@ -9,6 +9,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `bench_imaging.py` | 逐样本、逐用例记录耗时 P50/P95/max、ExifTool 一次性进程启动次数与耗时、整进程峰值 RSS 增量，输出 JSON 与 Markdown |
+| [`bench_sony_pp.py`](../docs/sony_pp.md) | 对本地 ARW 生成原始显影、仅 LUT、仅 PP、叠加及 REALA ACE A/B 对照，记录冷热耗时，可核对完整 RGB16 TIFF 和 XMP |
 | `bench_photo_edit_live.py` | 在隔离的 SuperViewer 主窗口测量曲线拖动时的画布刷新和松手后的完整渲染 |
 | `env_report.py` | 记录平台、CPU、内存、Python、依赖与原生库版本（libjpeg-turbo/LibRaw/libheif/Qt）、ExifTool 版本、线程相关环境变量 |
 | `DSC*.{jpg,ARW,HIF}` | 用户提供的样本（`*.jpg` 走 Git LFS，需要 `git lfs pull`；否则脚本把它标记为“未覆盖”） |

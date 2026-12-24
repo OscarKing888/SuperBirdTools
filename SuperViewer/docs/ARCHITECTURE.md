@@ -685,13 +685,19 @@ Camera RAW 的「品牌风格 LUT」与调色页的「颜色查找 LUT → 内�
 
 Camera RAW 和调色页导入 `.cube` 共用 `checked_cube_data()`，检查尺寸声明、输入范围和 RGB 列数，再由原生解析器核对数据。支持独立的 1D 或 3D 表，组合表会明确提示。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。
 
-Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后的 SDR sRGB 上执行三线性插值。[显影进程](../superviewer/sony_look_worker.py)切换品牌时用 `_reuse_look_base()` 核对输入文件版本、来源和显影参数，只复用 LUT 处理前的 RGB16 底图。首次以 0% 预览时只生成底图，调高后再计算完整 LUT。大图由最多四个线程按行分块处理，每个线程独立写入结果。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台合并连续拖动请求，主图保持全分辨率。
+Camera RAW 的品牌风格默认选「无」，在机内外观、降噪及细节、基础校色和可选 PP 完成后的 SDR sRGB 上执行三线性插值。[显影进程](../superviewer/sony_look_worker.py)切换品牌时用 `_reuse_look_base()` 核对输入文件版本、来源和显影参数，只复用 LUT 处理前的 RGB16 底图。首次以 0% 预览时只生成底图，调高后再计算完整 LUT。大图由最多四个线程按行分块处理，每个线程独立写入结果。强度滑块与导出共用[按百分比混合的 RGB16 像素](../superviewer/sony_look_strength.py)，0% 取底图，默认 100% 取完整 LUT。后台合并连续拖动请求，主图保持全分辨率。
 
 导出的 XMP 记录品牌预设 ID 和百分比，本地色表另存显示名，内置降噪另存亮度和彩噪强度。命令行 `--sony-look import-lut --cube <文件> --folder <工作目录>` 将个人预设 ID 写入工作目录的 `lut-id.txt`。`SUPERVIEWER_LUT_LIBRARY_DIR` 可指定独立的个人库目录。命令行 `--sony-look render --brand-lut <ID> --brand-strength <0..100>` 走同一条路径。
 
 「自适应 · 60 / 98 / 40」选择无机内外观的 60% 亮度、98% 彩噪降噪。手调任一强度或锐化后转为自定义，保留自适应增强。[自适应](../../image_denoise/adaptive_detail.py) 复用 NAFNet 预测判断结构，在带重叠边界的条带上抑制平坦暗部噪声并锐化亮度，默认锐化 40，设为 0 时仍保留暗部处理。[经典](../../image_denoise/detail_preset.py) 沿用旧版的明暗、色彩管理与全幅照片编辑渲染。取消勾选回到相同强度的纯降噪。三者共用原片与预测，母片缓存区分预设和锐化量。成片的同名 XMP 记录实际强度及已烘焙的配方，移除继承的原片调整指令，原始文件和侧车保持不动。
 
 自适应预设 v2 在模型确认平坦且无明显色边的暗部扩大色差采样范围。[暗部色差处理](../../image_denoise/shadow_chroma.py) 的 `suppress_lut_chroma()` 只处理各层 LUT 新增的暗部色斑，生成完整强度端点时计算一次。滑块继续在两份 RGB16 端点间混合，每层的零强度直接使用该层之前的底图。`adaptive_rgb8_rows()` 在混合后按带联合舍入，保护颜色均值、均匀色块和细边。主图及 PNG 8 位导出复用 `result_rows(display=True)`。PNG 默认 16 位，和 TIFF 一样保留母片精度。旧版预设的已有结果保留原来的量化和 XMP 版本号。
+
+### Sony PP 模拟 · 实验性
+
+- [PPControls](../superviewer/sony_pp_controls.py) 放在基础色彩与品牌风格之间，独立选择预设、强度、白平衡并编辑菜单参数。[使用与模型说明](../../docs/sony_pp.md)列出测试命令、系数和限制。[参数快照与参考模型](../superviewer/sony_pp.py)生成 33³ 色表，白平衡由[标准 RAW 白点换算](../superviewer/sony_pp_balance.py)单独处理。细节组只存档。
+- [显影进程](../superviewer/sony_look_worker.py)在 `before_pp()` 和 `before_brand()` 两处复用底图。PP 强度变化只重混原照与 PP 端点，再应用品牌风格。白平衡可选独立解码与预测。旧配方缺省和零强度保持原处理路径。[拖动预览](../superviewer/sony_pp_live.py)仅在可见范围临时绘制，[同步四图](../superviewer/sony_pp_compare.py)只读取完整结果，按相同基础校色单独计算仅品牌分支。
+- [手动保存与恢复](../superviewer/sony_look_xmp.py)通过配对 ARW 的 XMP 写入可编辑显影配方。成片使用已烘焙标记保留快照。[调色底图](../superviewer/photo_edit_sources.py)把同一显影配方和实际强度交给后续导出。切图、四图对照和风格悬停不会写入这份配方。
 
 ### 拍鸟、校色与批量导出
 
@@ -706,7 +712,7 @@ Camera RAW 默认选「无」，在机内外观、降噪及细节处理完成后
 
 [后台任务](../superviewer/sony_look_task.py) 在独立显影进程读取 ARW 的可用外观，在后台线程把同一份全分辨率结果交给主画布。
 外观目录按原片携带的表构建，拍摄标记单独匹配。启用 Picture Profile 时可能记录为 Off，此时默认选择第一份可用表（优先 ST），并提示拍摄状态。缺少全部可用表时，RAW 来源使用 LibRaw 的标准 sRGB 显影承载品牌 LUT；外部成片沿用配对校验和颜色映射。命令行可通过 `--look none --mode raw` 使用同一底图。
-RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。优先读取同目录同名的 10 位机内 HIF，核对显示画幅、可用的机身／拍摄时间和色彩标记。已核实同一曝光时保留 HIF 自身的尺寸，包括机内 M/S 尺寸。HIF 已按容器方向解码，sRGB 的 0–1023 码值按满量程精确展开至 0–65535；其他支持的 SDR 色域按 ICC 或 NCLX 转入 sRGB。没有同名 HIF 时，核对并使用 ARW 内嵌的全尺寸 8 位机内 JPEG。两种底图独立于创意外观表，均在两层 LUT 之前生成。基础校色和品牌风格均关闭或强度为 0% 时保留这份 16 位底图。复用预览和发布导出时都会核对 HIF 的出现、更换或移除。有同名 HIF 但画幅、拍摄信息或格式不兼容时报告原因。XMP 以 `sony_look_base=as-shot-hif` 和 `sony_look_base_file` 记录 HIF，JPEG 沿用 `as-shot-embedded-jpeg`。
+RAW 来源另提供[按拍摄时](../superviewer/sony_look_as_shot.py)（命令行 `--look as-shot --mode raw`）。优先读取同目录同名的 10 位机内 HIF，核对显示画幅、可用的机身／拍摄时间和色彩标记。已核实同一曝光时保留 HIF 自身的尺寸，包括机内 M/S 尺寸。HIF 已按容器方向解码，sRGB 的 0–1023 码值按满量程精确展开至 0–65535；其他支持的 SDR 色域按 ICC 或 NCLX 转入 sRGB。没有同名 HIF 时，核对并使用 ARW 内嵌的全尺寸 8 位机内 JPEG。两种底图独立于创意外观表，均在基础校色、PP 和品牌风格之前生成。三层均关闭或强度为 0% 时保留这份 16 位底图。复用预览和发布导出时都会核对 HIF 的出现、更换或移除。有同名 HIF 但画幅、拍摄信息或格式不兼容时报告原因。XMP 以 `sony_look_base=as-shot-hif` 和 `sony_look_base_file` 记录 HIF，JPEG 沿用 `as-shot-embedded-jpeg`。
 当前输入最近两份全分辨率成片可立即复用（显示缓冲区合计超过 480 MiB 时保留一份）。缓存按 RAW、外观、来源、内置降噪双强度和配对路径区分，复用前核对输入文件版本。长时间降噪时继续选择外观或调整强度只显示最终选择。
 PNG、TIFF、DNG 入口自动配对同名 ARW，可在「降噪与细节」中编辑输入路径，在两组下方指定输出目录。选好外观即可直接导出，
 复用现有的 16 位 PNG/TIFF、8 位 JPEG 和图像/XMP 成对发布流程。默认同目录，重复导出自动编号。

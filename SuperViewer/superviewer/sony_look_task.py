@@ -201,6 +201,7 @@ def result_is_current(folder):
             return False
         verify_result_inputs(record)
         return ((folder / "pixels.npy").is_file() and (not record.get("brand_base") or (folder / "brand-base.npy").is_file())
+                and (not record.get("pp_signature") or (folder / "pp-base.npy").is_file())
                 and (not record.get("subject_count") or (folder / "subject.npy").is_file()))
     except (KeyError, OSError, ValueError):
         return False
@@ -223,6 +224,8 @@ def export_look(raw, label, mode, fmt, directory, folder, cancelled, *, brand_lu
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
         if record.get("base_lut"):
             suffix += "_base" + str(record["base_lut_strength"])
+        if record.get("pp_id"):
+            suffix += f'_pp_{record["pp_id"]}_{record["pp_strength"]}pct'
         if record.get("subject_count"):
             suffix += "_subject"
     if brand_lut:

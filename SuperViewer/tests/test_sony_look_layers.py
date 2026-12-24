@@ -181,7 +181,9 @@ def test_cached_subject_mask_requires_matching_dimensions(tmp_path, monkeypatch)
     assert len(calls) == 2
 
 
-def test_zoom_region_uses_correct_halo_and_display_quantization(tmp_path):
+@pytest.mark.parametrize("with_pp", [False, True])
+def test_zoom_region_uses_correct_halo_and_display_quantization(tmp_path, with_pp):
+    from SuperViewer.superviewer.sony_pp import PictureProfile, cube
     from image_denoise.subject import BirdMask
     from SuperViewer.superviewer.sony_look_layers import LookStages
 
@@ -191,7 +193,8 @@ def test_zoom_region_uses_correct_halo_and_display_quantization(tmp_path):
     b = np.full_like(a, .13)
     alpha = np.zeros((h, w), dtype="u1")
     alpha[500:1000, 780:1100] = 255
-    layers = LookLayers(protect_detail=True, protect_color=True, background=87, color=88)
+    pp = PictureProfile.select(strength=51) if with_pp else None
+    layers = LookLayers(protect_detail=True, protect_color=True, background=87, color=88, pp=pp)
     points = ((901, 733, 60),)
     stages = LookStages(layers, tmp_path, None, None, mask=BirdMask(alpha, 1, "测试", features=points))
     roi = priority_preview(a, tmp_path / "dummy", (57, 97), 40, stages, "bird_c", 34,
@@ -199,6 +202,8 @@ def test_zoom_region_uses_correct_halo_and_display_quantization(tmp_path):
     left, top, right, bottom = roi.bounds
     roi.ready(b[top:bottom, left:right])
     rgb = adaptive_pixels(a, b, 40, strengths=(57, 97), subject=alpha, background=87, features=points)
+    if with_pp:
+        rgb = worker._apply_layer(rgb, cube(pp.params), pp.strength, True, None)
     out = worker._apply_layer(rgb, "bird_c", 34, True, None, layers=layers, alpha=alpha)
     frame = np.concatenate([pixels for _, pixels in brand_rows(out, None, 100, display=True, adaptive=True)])
     with np.load(tmp_path / "partial.npz") as patch:

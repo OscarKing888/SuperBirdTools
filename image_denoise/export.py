@@ -29,6 +29,7 @@ XMP = "http://ns.adobe.com/xap/1.0/"
 CAMERA_RAW = "http://ns.adobe.com/camera-raw-settings/1.0/"
 # 新成片不能冒用原图的处理记录，也不能在重新打开时再执行一次原片的编辑。
 RENDER_FIELDS = frozenset({
+    "sony_look_recipe", "photo_edit_baked",
     "sony_look_input", "sony_creative_look", "sony_look_base", "sony_look_base_file",
     "denoise_luma_strength", "denoise_chroma_strength", "denoise_detail_preset",
     "denoise_detail_recipe", "denoise_sharpen_amount", "denoise_source_path",

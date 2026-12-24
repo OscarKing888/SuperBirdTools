@@ -183,14 +183,14 @@ def camera_model(path):
         return raw.pages[0].tags.valueof("Model")
 
 
-def build_profile(path, paths):
+def build_profile(path, paths, *, white_balance=None):
     import rawpy
 
     if camera_model(path) != MODEL:
         raise ValueError("本机 Adobe Color 近似当前只支持 A1M2 原片")
     dcp, table = _read_pair(paths)
     with Path(path).open("rb") as stream, rawpy.imread(stream) as photo:
-        gain = np.array(photo.camera_whitebalance, float)[:3]
+        gain = np.array(white_balance if white_balance is not None else photo.camera_whitebalance, float)[:3]
         camera = np.array(photo.rgb_xyz_matrix, float)[:3]
     forward, hue_sat, look = _matrices(dcp, gain)
     return _cube(camera, forward, (hue_sat, look, _look_table(table)))

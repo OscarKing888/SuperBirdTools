@@ -30,6 +30,7 @@ L0 应用外壳：主窗口、菜单、状态栏
 
 | 层级 / 用途 | 组件与来源 | 规范 |
 | --- | --- | --- |
+| L3/L5 Viewer PP 与 L1/L4 四图对照 | [PPControls](../SuperViewer/superviewer/sony_pp_controls.py) 复用 CollapsibleSection、ScalarEditor 和原生表单。[PPComparison](../SuperViewer/superviewer/sony_pp_compare.py) 用非模态 QDialog、QWidget 和 QPainter 共用视野 | [交互与布局](ui-design/viewer-sony-pp.md)。初始关闭，高级参数折叠。对照图只读，缩放、平移和关闭不编辑配方。 |
 | L5 Viewer 文件夹重命名 | `DirectoryFileController`、`ViewerDirectoryBrowser`、原生 `QMenu` / `QInputDialog` | 目录右键“重命名文件夹…”预填原名；取消不修改，非法名称/重名/权限错误提示并允许重试。磁盘根、系统文件操作中或关闭时禁用；执行前保护目录内已知编辑输入。增量更新已加载子树路径，保留选择、展开与滚动，当前目录受影响时沿新路径刷新；照片/XMP 随目录整体移动，report.db 保持只读，无新增保存选项 |
 | L0 外壳 | 现有 `QMainWindow`、应用菜单/状态栏 | 不因分组重排改启动、后台线程和关闭行为 |
 | L0/L2 Viewer 布局切换 | 主工具栏右端两个原生 `QAction`、[`ViewerMainSplitter`](../SuperViewer/superviewer/view_layout.py) 继承 `TriangleToggleSplitter`、已有目录和文件视图 | 两个布局共用三列 128 px 档缩略图和最小宽度的详情栏。「默认布局」以最小宽度展开目录树；「选图模式」收起目录树，腾出的宽度全部给单图预览。窄窗口自动缩小卡片。两个按钮均可重复应用，分隔条仍可拖动，布局随原有配置保存。 |

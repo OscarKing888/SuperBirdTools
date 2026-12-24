@@ -1,4 +1,4 @@
-"""显影后的两层 RGB16 处理。基础色彩先混合，品牌强度最后混合。"""
+"""显影后的 RGB16 处理。基础色彩、PP、品牌风格依次按各自强度混合。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -57,6 +57,8 @@ class LookStages:
     base_table: dict | None = None
     mask_context: tuple = ()
     raw_settings: tuple = ()
+    white_balance: tuple | None = None
+    pp_original: object = None
     _models: tuple | None = None
 
     def mask_models(self):

@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, replace
 import json
 
 from .sony_look_profile import PROFILE_KEY, require_standard
+from .sony_pp import PictureProfile
 
 
 def _percent(value, name):
@@ -23,8 +24,11 @@ class LookLayers:
     protect_detail: bool = False
     background: int = 90
     refine: bool = False
+    pp: PictureProfile | None = None
 
     def __post_init__(self):
+        if self.pp is not None and not isinstance(self.pp, PictureProfile):
+            raise ValueError("PP 模拟参数无效")
         for key, name in (("base_strength", "基础配置强度"), ("color", "色彩强度"),
                           ("light", "明暗强度"), ("background", "背景降噪")):
             _percent(getattr(self, key), name)
@@ -44,13 +48,35 @@ class LookLayers:
         return replace(self, color=100, light=100, highlights=False, protect_color=False,
                        refine=self.refine and self.protect_detail)
 
+    @property
+    def active_pp(self):
+        return self.pp if self.pp and self.pp.active else None
+
+    def before_pp(self):
+        return replace(self.before_brand(), pp=None)
+
+    def to_dict(self):
+        data = asdict(self)
+        if self.pp is None:
+            del data["pp"]  # 不改变旧配方的序列化和底图签名
+        return data
+
     def to_json(self):
-        return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"))
+
+    @classmethod
+    def from_dict(cls, value):
+        if not isinstance(value, dict):
+            raise ValueError("外观配置须为对象")
+        data = value.copy()
+        if data.get("pp") is not None:
+            data["pp"] = PictureProfile.read(data["pp"])
+        return cls(**data)
 
     @classmethod
     def read(cls, text):
         try:
-            return cls(**json.loads(text))
+            return cls.from_dict(json.loads(text))
         except (ValueError, TypeError) as exc:
             raise ValueError(f"无效的外观配置（{exc}）") from exc
 
@@ -96,13 +122,13 @@ class LookRecipe:
             require_standard(self.mode, self.look)
 
     def to_json(self):
-        return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(dict(asdict(self), layers=self.layers.to_dict()), ensure_ascii=False, separators=(",", ":"))
 
     @classmethod
     def read(cls, text):
         try:
             data = json.loads(text)
-            data["layers"] = LookLayers(**data["layers"])
+            data["layers"] = LookLayers.from_dict(data["layers"])
             return cls(**data)
         except (ValueError, TypeError, KeyError) as exc:
             raise ValueError(f"无效的外观配方（{exc}）") from exc

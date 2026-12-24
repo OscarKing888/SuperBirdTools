@@ -46,7 +46,7 @@ def _read_mask(folder, stop):
 def _read_reference(key, folder, stage, kind, stop):
     if kind == "mask":
         return _read_mask(folder, stop)
-    if kind == "base" or kind == "unstyled" and not key.layers.base_lut:
+    if kind == "base" or kind == "unstyled" and not (key.layers.base_lut or key.layers.active_pp):
         return read_look_preview(folder, stop, brand_strength=0 if key.brand_lut else 100)[0]
     if kind == "source":
         key = key._replace(mode="raw", look=NO_LOOK, external=None, strengths=None, detail_preset=False,
@@ -54,7 +54,7 @@ def _read_reference(key, folder, stage, kind, stop):
     elif kind == "pure":
         key = key._replace(look=NO_LOOK, detail_preset=False, sharpen=None, layers=DEFAULT_LAYERS)
     else:
-        key = key._replace(layers=replace(key.layers.before_brand(), base_lut="", base_strength=100))
+        key = key._replace(layers=replace(key.layers.before_pp(), base_lut="", base_strength=100))
     with tempfile.TemporaryDirectory(prefix="superviewer-reference-") as name:
         image, _ = render_look(key.raw, key.look, key.mode, key.external, Path(name), stop, stage_cache=stage,
                                strengths=key.strengths, detail_preset=key.detail_preset,
@@ -116,11 +116,11 @@ class LookComparison:
         self.changed()
         s._message("已固定当前成片，可继续调节参数进行对比")
 
-    def clear(self, *, reset=False):
+    def clear(self, *, reset=False, keep_overlay=False):
         s = self.section
         s._stop_helpers("reference")
         self.held = False
-        if s.photo:
+        if s.photo and not keep_overlay:
             s.overlay_changed.emit(str(s.photo), None)
         if reset:
             self.identity = self.reference = self.snapshot = None
