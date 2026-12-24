@@ -1,4 +1,4 @@
-"""机身实测的未压缩 RAW 布局与 3:2 成片尺寸。"""
+"""由未压缩 RAF 样片确认的 RAW 布局与 3:2 成片尺寸。"""
 from dataclasses import dataclass
 import re
 
@@ -21,9 +21,13 @@ XM5 = Body("X-M5", 6240, 4160, 6336, 4182)
 BODIES = {item.name: item for item in (XT5, XM5)}
 
 
+class ModelMismatch(ValueError):
+    """输入文件或已连接机身与本次选择不匹配。"""
+
+
 def check_model(expected, actual):
     if expected and expected != actual:
-        raise ValueError(f"机身型号不匹配，需要 {expected}，实际为 {actual}。请更换机身或色卡。")
+        raise ModelMismatch(f"机身型号不匹配，需要 {expected}，实际为 {actual}。请更换机身或色卡。")
 
 
 def lacks_reala(info):

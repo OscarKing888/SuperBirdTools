@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import errno
 import struct
 import time
 
@@ -15,6 +16,28 @@ MODE = "请在相机选择 USB RAW 转换/备份恢复，退出 X RAW STUDIO、�
 
 class CameraError(RuntimeError):
     pass
+
+
+class Disconnected(CameraError):
+    """确认没有设备时才能等待重连。超时或响应异常不能盲目重发。"""
+
+
+class ChartRejected(CameraError):
+    """机身没有接受当前 RAF 模板。"""
+
+
+class ProfileRejected(CameraError):
+    """机身拒绝本组显影参数，尚未触发显影。"""
+
+
+class ResponseError(CameraError):
+    def __init__(self, op, code):
+        self.code = code
+        super().__init__(f"PTP 操作 0x{op:04X} 失败，响应 0x{code:04X}。{MODE}")
+
+
+def _removed(exc):
+    return exc.errno == errno.ENODEV or getattr(exc, "backend_error_code", None) == -4
 
 
 class PTP:
@@ -62,6 +85,8 @@ class PTP:
         try:
             return self._request(op, *params, payload=payload)
         except OSError as exc:
+            if _removed(exc):
+                raise Disconnected("相机已断开，请重新连接原机型。") from exc
             raise CameraError(f"USB 传输中断（0x{op:04X}，{exc}）。{MODE}") from exc
 
     def _request(self, op, *params, payload):
@@ -74,8 +99,10 @@ class PTP:
         if kind == 2 and code == op and payload is None:
             result = data
             kind, code, _ = self._read()
-        if kind != 3 or code != 0x2001:
-            raise CameraError(f"PTP 操作 0x{op:04X} 失败，响应 0x{code:04X}。{MODE}")
+        if kind != 3:
+            raise CameraError(f"PTP 操作 0x{op:04X} 收到意外数据，请重新连接。")
+        if code != 0x2001:
+            raise ResponseError(op, code)
         return result
 
 
@@ -123,6 +150,8 @@ def camera():
         raise CameraError("缺少 USB 支持，请在共享环境安装 fuji_lut/requirements.txt。") from exc
     try:
         devices = list(libusb_package.find(find_all=True, idVendor=0x04CB))
+        if not devices:
+            raise Disconnected("未检测到富士机身。请用 USB 数据线直连并打开相机。")
         if len(devices) != 1:
             raise CameraError(f"找到 {len(devices)} 台富士 USB 设备，请只连接一台并用数据线。{MODE}")
         device, = devices
@@ -149,6 +178,8 @@ def camera():
         finally:
             usb.util.dispose_resources(device)
     except (usb.core.USBError, usb.core.NoBackendError, NotImplementedError) as exc:
+        if isinstance(exc, OSError) and _removed(exc):
+            raise Disconnected("相机已断开，请重新连接原机型。") from exc
         raise CameraError(f"无法访问 USB（{exc}）。{MODE}也可改用手动显影。") from exc
 
 
@@ -193,15 +224,23 @@ def upload(ptp, raf, progress):
     ptp.request(0x900D, payload=raf)
     try:
         return ptp.request(0x1015, 0xD185)
-    except CameraError as exc:
-        raise CameraError(f"{exc} 若预制色卡被拒绝，请用这台机身的未压缩 RAF 重新制卡。") from exc
+    except ResponseError as exc:
+        if exc.code == 0x2002:
+            raise ChartRejected(f"{exc} 机身未返回色卡参数，请用这台机身的未压缩 RAF 重新制卡。") from exc
+        raise
 
 
 def render(ptp, base, film, progress, timeout=60):
     """只读取触发后新增的唯一对象。每种胶片都从同一份初始显影参数派生。"""
     updated = profile(base, film)
     progress(68, f"请求机身显影 {film} · DR100 · sRGB（参数块 {len(base)} 字节）")
-    ptp.request(0x1016, 0xD185, payload=updated)
+    try:
+        ptp.request(0x1016, 0xD185, payload=updated)
+    except ResponseError as exc:
+        # 仅跳过明确拒绝参数值的模式。触发后的任何异常都必须先停下。
+        if exc.code == 0x201C:
+            raise ProfileRejected(f"机身拒绝 {film} 的显影参数（0x201C）") from exc
+        raise
     previous = _handles(ptp)
     # 0 返回预览尺寸，1 请求全尺寸成片。
     ptp.request(0x1016, 0xD183, payload=struct.pack("<H", 1))

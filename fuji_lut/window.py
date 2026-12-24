@@ -10,6 +10,7 @@ except ImportError:
     from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_common.collapsible_section import CollapsibleSection
+from .guide import Guide
 from .models import BODIES, XM5, XT5
 from .workflow import DEFAULT, Job, READY, ROOT, TARGET, XT5_READY, chart, run
 
@@ -35,27 +36,32 @@ ACTIONS = {
 class Worker(C.QThread):
     message = C.pyqtSignal(int, str)
     directory = C.pyqtSignal(object)
+    step = C.pyqtSignal(object)
 
     def __init__(self, job, parent):
         super().__init__(parent)
         self.job = job
+        self.guided = parent.guided
         self.result = None
         self.error = ""
+        self.failure = None
+        self.cancelled = False
 
     def run(self):
         try:
-            self.result = run(self.job, self.message.emit, self.isInterruptionRequested, self.directory.emit)
-        except InterruptedError as exc:
-            self.error = str(exc)
+            options = {"on_step": self.step.emit} if self.guided and self.job.action in ("batch", "watch") else {}
+            self.result = run(self.job, self.message.emit, self.isInterruptionRequested, self.directory.emit,
+                              **options)
         except Exception as exc:
-            self.error = f"未完成  {exc or type(exc).__name__}"
+            self.failure = exc.with_traceback(None)
+            self.error = str(exc) if isinstance(exc, InterruptedError) else f"未完成  {exc or type(exc).__name__}"
 
 
 class CapturePanel(W.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("富士 3D LUT 采集")
-        self.resize(700, 620)
+        self.resize(720, 680)
         self.worker = None
         self.closing = False
         self.folder = None
@@ -75,11 +81,16 @@ class CapturePanel(W.QDialog):
                         for name, path in ((XT5.name, XT5_READY), (XM5.name, READY))}
         title.addWidget(heading)
         title.addWidget(self.model)
+        self.detected = W.QLabel("自动识别机型")
+        self.detected.setTextFormat(getattr(C.Qt, "TextFormat", C.Qt).PlainText)
+        self.detected.setWordWrap(True)
+        title.addWidget(self.detected)
         title.addStretch()
-        title.addWidget(W.QLabel("33³   ·   SDR sRGB"))
+        title.addWidget(W.QLabel("33³  ·  sRGB"))
         outer.addLayout(title)
 
         scroll = W.QScrollArea()
+        self.scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(getattr(W.QFrame, "Shape", W.QFrame).NoFrame)
         content = W.QWidget()
@@ -87,12 +98,26 @@ class CapturePanel(W.QDialog):
         stack.setContentsMargins(0, 0, 0, 0)
         self.action = W.QComboBox()
         self.action.setAccessibleName("任务")
+        self.action.addItem("自动采集向导 · 全部 20 种", "wizard")
         for key, (label, _, _) in ACTIONS.items():
             self.action.addItem(label, key)
+        self.steps = W.QLabel()
+        self.steps.setWordWrap(True)
+        self.headline = W.QLabel()
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() + 2)
+        self.headline.setFont(font)
         self.hint = W.QLabel()
-        self.hint.setWordWrap(True)
+        for label in (self.headline, self.hint):
+            label.setTextFormat(getattr(C.Qt, "TextFormat", C.Qt).PlainText)
+            label.setWordWrap(True)
         stack.addWidget(self.action)
+        stack.addWidget(self.steps)
+        stack.addWidget(self.headline)
         stack.addWidget(self.hint)
+        self.alternate = W.QPushButton()
+        self.alternate.setAutoDefault(False)
+        stack.addWidget(self.alternate, 0, getattr(C.Qt, "AlignmentFlag", C.Qt).AlignLeft)
         self.section = CollapsibleSection("文件与选项")
         self.form = W.QFormLayout(self.section.body)
         self.form.setRowWrapPolicy(getattr(W.QFormLayout, "RowWrapPolicy", W.QFormLayout).WrapLongRows)
@@ -118,6 +143,8 @@ class CapturePanel(W.QDialog):
         outer.addWidget(scroll, 3)
 
         self.status = W.QLabel("就绪")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(getattr(C.Qt, "TextFormat", C.Qt).PlainText)
         self.log = W.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(120)
@@ -148,6 +175,8 @@ class CapturePanel(W.QDialog):
         bar.addWidget(self.stop)
         bar.addWidget(self.start)
         outer.addLayout(bar)
+        self.guide = Guide(self, C.QTimer(self))
+        self.alternate.clicked.connect(self.guide.secondary)
         self.action.currentIndexChanged.connect(self._update_mode)
         self.model.currentTextChanged.connect(self._switch_body)
         self._update_mode()
@@ -190,9 +219,37 @@ class CapturePanel(W.QDialog):
         self.folder = Path(self.raf.text()).parent if self.raf.text() else None
         self.reveal.setEnabled(self.folder is not None)
         self.reveal.setText("打开色卡目录")
-        self._update_mode()
+        if self.guided:
+            self.guide.model_changed()
+        else:
+            self._update_mode()
+
+    @property
+    def guided(self):
+        return self.action.currentData() == "wizard"
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.guided and self.worker is None:
+            self.guide.enter()
+
+    def hideEvent(self, event):
+        self.guide.timer.stop()
+        super().hideEvent(event)
 
     def _update_mode(self):
+        self.guide.leave()
+        self.scroll.verticalScrollBar().setValue(0)
+        self.status.setText("就绪")
+        self.start.setEnabled(True)
+        self.progress.setValue(0)
+        self.model.setVisible(not self.guided)
+        for widget in (self.detected, self.steps, self.headline):
+            widget.setVisible(self.guided)
+        self.alternate.hide()
+        if self.guided:
+            self.guide.enter()
+            return
         mode = self.action.currentData()
         _, hint, title = ACTIONS[mode]
         batch = mode in ("batch", "finish-batch")
@@ -203,46 +260,73 @@ class CapturePanel(W.QDialog):
                               "请选择已制作的色卡，或先运行「制作 RAF 色卡」。")
         self.hint.setText(hint)
         self.start.setText(title)
-        self.section.setVisible(mode != "probe")
-        self.layout().setStretch(1, 2 if mode == "probe" else 6)
         measured = mode in ("capture", "finish")
-        for item, visible in ((self.film, measured), (self.raf.parentWidget(), measured or batch),
-                              (self.template.parentWidget(), mode == "prepare"),
-                              (self.jpeg_folder.parentWidget(), mode == "finish-batch"),
-                              (self.jpeg.parentWidget(), mode == "finish")):
+        self._fields(output=mode != "probe", film=measured, raf=measured or batch,
+                     template=mode == "prepare", jpeg_folder=mode == "finish-batch",
+                     jpeg=mode == "finish", install=measured or batch, resume=batch)
+
+    def _fields(self, **fields):
+        visible = any(fields.values())
+        self.section.setVisible(visible)
+        self.layout().setStretch(1, 6 if visible else 3)
+        for name in ("film", "raf", "template", "jpeg_folder", "jpeg", "output"):
+            widget = getattr(self, name)
+            item = widget if name == "film" else widget.parentWidget()
+            visible = fields.get(name, False)
             self.form.labelForField(item).setVisible(visible)
             item.setVisible(visible)
-        self.install.setVisible(measured or batch)
-        self.resume.setVisible(batch)
+        self.install.setVisible(fields.get("install", False))
+        self.resume.setVisible(fields.get("resume", False))
 
-    def _start(self):
+    def _job(self, mode):
         def path(field):
             return Path(field.text().strip()).expanduser() if field.text().strip() else None
 
+        return Job(mode, path(self.template if mode == "prepare" else self.raf),
+                   path(self.jpeg_folder if mode in ("finish-batch", "watch") else self.jpeg),
+                   path(self.output) or ROOT, self.film.currentText(), self.install.isChecked(),
+                   model=self._model, resume=self.resume.isChecked())
+
+    def _start(self):
+        if self.guided:
+            self.guide.primary()
+            return
         if self.worker is not None:
             return
         mode = self.action.currentData()
-        job = Job(mode, path(self.template if mode == "prepare" else self.raf),
-                  path(self.jpeg_folder if mode == "finish-batch" else self.jpeg),
-                  path(self.output) or ROOT, self.film.currentText(), self.install.isChecked(),
-                  model=self._model, resume=self.resume.isChecked())
-        self.model.setEnabled(False)
-        self.action.setEnabled(False)
-        self.section.body.setEnabled(False)
-        self.start.setEnabled(False)
-        self.stop.setEnabled(True)
         self.log.clear()
         self.progress.setValue(0)
         self.status.setText(ACTIONS[mode][0] + "中…")
+        self._submit(self._job(mode))
+
+    def _submit(self, job, *, quiet=False):
+        if self.worker is not None or self.closing:
+            return
+        self.model.setEnabled(False)
+        self.action.setEnabled(False)
+        self.section.body.setEnabled(False)
+        self.alternate.setEnabled(False)
+        if not quiet:
+            self.start.setEnabled(False)
+            self.stop.setEnabled(True)
         self.worker = Worker(job, self)
-        self.worker.message.connect(self._message)
+        if not quiet:
+            self.worker.message.connect(self._message)
+        if self.guided:
+            self.worker.step.connect(self._step)
         self.worker.directory.connect(self._folder)
         self.worker.finished.connect(self._done)
         self.worker.start()
 
+    def _step(self, step):
+        if self.worker is self.sender():
+            self.guide.update(step)
+
     def _message(self, percent, message):
         self.progress.setValue(percent)
         self.log.appendPlainText(message)
+        if self.guided and self.worker is not None and self.worker.job.action == "prepare":
+            self.hint.setText(message)
 
     def _folder(self, folder):
         self.folder = folder
@@ -254,9 +338,13 @@ class CapturePanel(W.QDialog):
 
     def _cancel(self):
         if self.worker is not None:
+            self.worker.cancelled = True
             self.worker.requestInterruption()
             self.stop.setEnabled(False)
+            self.alternate.setEnabled(False)
             self.status.setText("正在停止，等待当前操作结束…")
+        elif self.guided:
+            self.guide.pause()
 
     def _done(self):
         worker, self.worker = self.worker, None
@@ -266,6 +354,17 @@ class CapturePanel(W.QDialog):
         self.model.setEnabled(True)
         self.action.setEnabled(True)
         self.section.body.setEnabled(True)
+        self.alternate.setEnabled(True)
+        if self.closing:
+            self.closing = False
+            self.close()
+            return
+        if self.guided:
+            if worker.cancelled:
+                self.guide.pause()
+            else:
+                self.guide.finished(worker)
+            return
         if worker.error:
             self.status.setText("已停止")
             self.log.appendPlainText(worker.error)
@@ -276,11 +375,9 @@ class CapturePanel(W.QDialog):
             if worker.job.action == "probe" and isinstance(worker.result, dict):
                 self.model.setCurrentText(worker.result["model"])
                 self.action.setCurrentIndex(self.action.findData("batch"))
-        if self.closing:
-            self.closing = False
-            self.close()
 
     def reject(self):
+        self.guide.leave()
         if self.worker is not None:
             self.closing = True
             self._cancel()
@@ -288,6 +385,7 @@ class CapturePanel(W.QDialog):
             super().reject()
 
     def closeEvent(self, event):
+        self.guide.leave()
         if self.worker is not None:
             self.closing = True
             self._cancel()

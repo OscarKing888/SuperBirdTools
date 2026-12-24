@@ -33,6 +33,7 @@ class Job:
     install: bool = False
     model: str | None = None
     resume: bool = True
+    firmware: str = ""
 
 
 def _json(path, record):
@@ -118,7 +119,7 @@ def _install(path):
     return key
 
 
-def run(job, notify, stopped=lambda: False, on_folder=None):
+def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
     last = None
 
     def check():
@@ -140,9 +141,9 @@ def run(job, notify, stopped=lambda: False, on_folder=None):
             if lacks_reala(info):
                 progress(100, "这台 X-T5 固件低于 4.00，无法采集 REALA ACE，其余 19 种可采集。")
         return info
-    if action in ("batch", "finish-batch"):
+    if action in ("batch", "finish-batch", "watch"):
         from .batch import collect
-        return collect(job, progress, check, on_folder)
+        return collect(job, progress, check, on_folder, on_step)
     if action not in ("prepare", "capture", "finish", "selftest") or job.film not in chart.FILMS:
         raise ValueError("未知任务或胶片模式。")
     if action != "selftest" and not job.source:

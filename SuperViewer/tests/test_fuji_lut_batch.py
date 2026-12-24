@@ -190,8 +190,10 @@ def test_firmware_and_model_guard(session):
         _run(job)
     assert not device.uploads
     device.info.update(model=XT5.name, firmware="Ver.3.01")
-    with pytest.raises(ValueError, match="REALA ACE"):
-        _run(job)
+    folder = _run(job)
+    reports = [json.loads(file.read_text(encoding="utf-8")) for file in folder.rglob("batch.json")]
+    old = next(report for report in reports if report["results"])
+    assert old["results"]["REALA ACE"]["status"] == "skipped"
     assert len(device.renders) == 19 and 20 not in device.renders
     device.info["firmware"] = "4.00"
     _run(job)
@@ -236,3 +238,113 @@ def test_cli_batch_defaults_and_flags(monkeypatch, tmp_path):
     assert cli.main(["finish-batch", "--jpeg-dir", str(tmp_path), "--model", "X-M5", "--no-install", "--fresh"]) == 0
     assert jobs[-1].source == workflow.READY and not jobs[-1].install and not jobs[-1].resume
     assert jobs[-1].jpeg == tmp_path
+
+
+def test_only_rejected_profile_is_skipped_and_never_triggered(session, monkeypatch):
+    device, job = session
+    send = device.request
+
+    def reject(op, *args, payload=None):
+        if op == 0x1016 and args == (0xD185,) and struct.unpack_from("<i", payload, 541)[0] == 14:
+            raise camera.ResponseError(op, 0x201C)
+        return send(op, *args, payload=payload)
+
+    monkeypatch.setattr(device, "request", reject)
+    updates = []
+    folder = workflow.run(job, lambda *_: None, on_step=updates.append)
+    assert [u.film for u in updates if u.status == "skipped"] == ["ACROS + R"]
+    assert len(device.renders) == 19 and 14 not in device.renders
+    assert "19/20" in updates[-1].message and "跳过 1" in updates[-1].message
+    assert len(list(folder.rglob("*.cube"))) == 19
+    monkeypatch.setattr(device, "request", send)
+    _run(job)
+    assert len(device.renders) == 20 and device.renders[-1] == 14
+
+
+def test_timeout_after_trigger_never_retries_or_skips(session, monkeypatch):
+    device, job = session
+    send = device.request
+
+    def fail(op, *args, payload=None):
+        if op == 0x1016 and args == (0xD183,):
+            raise camera.ResponseError(op, 0x201C)
+        return send(op, *args, payload=payload)
+
+    monkeypatch.setattr(device, "request", fail)
+    with pytest.raises(camera.CameraError, match="201C"):
+        _run(job)
+    assert device.code == 20 and not device.released and device.closed == 1
+
+
+def test_watch_matches_new_files_skips_and_recovers_without_usb(session, tmp_path, monkeypatch):
+    device, job = session
+    job = replace(job, action="watch", jpeg=tmp_path)
+    monkeypatch.setitem(chart.BODIES, XT5.name, replace(XT5, width=12, height=8))
+
+    def write(film, name):
+        exif = Image.Exif()
+        exif[272] = XT5.name
+        exif[34665] = {40961: 1, 37500: _note(chart.FILMS[film][1], 0)}
+        Image.new("RGB", (12, 8)).save(tmp_path / name, exif=exif)
+
+    write("PROVIA", "a.jpg")
+    write("PROVIA", "b.jpg")
+    steps = []
+
+    def step(update):
+        steps.append(update)
+        if update.status != "waiting":
+            return
+        if update.film == "REALA ACE":
+            write(update.film, "新建.jpg")
+        elif update.film == "PROVIA":
+            assert "2 份" in update.message
+            (tmp_path / "b.jpg").unlink()
+        else:
+            update.skip.set()
+
+    folder = workflow.run(job, lambda *_: None, on_step=step)
+    assert len({id(s.skip) for s in steps if s.skip}) == 20
+    assert [s.film for s in steps if s.status == "ok"] == ["REALA ACE", "PROVIA"]
+    assert "2/20" in steps[-1].message and "跳过 18" in steps[-1].message
+    assert len(list(folder.rglob("*.cube"))) == 2 and not device.uploads
+    _run(replace(job, action="batch"))
+    assert len(device.renders) == 18 and 1 not in device.renders and 20 not in device.renders
+
+
+def test_watch_cannot_run_without_observer_and_stops_cleanly(session, tmp_path):
+    device, job = session
+    watching = replace(job, action="watch", jpeg=tmp_path)
+    with pytest.raises(ValueError, match="向导"):
+        _run(watching)
+    steps = []
+    with pytest.raises(InterruptedError):
+        workflow.run(watching, lambda *_: None, lambda: bool(steps), on_step=steps.append)
+    assert not list(tmp_path.rglob("*.cube")) and not device.closed
+
+
+def test_removed_usb_is_distinct_from_timeout_and_profile_read_rejection():
+    import errno
+
+    class Endpoint:
+        code = errno.ENODEV
+
+        def write(self, data, timeout):
+            raise OSError(self.code, "测试")
+
+    endpoint = Endpoint()
+    ptp = camera.PTP(None, endpoint)
+    with pytest.raises(camera.Disconnected):
+        ptp.request(0x1001)
+    endpoint.code = errno.ETIMEDOUT
+    with pytest.raises(camera.CameraError) as result:
+        ptp.request(0x1001)
+    assert not isinstance(result.value, camera.Disconnected)
+
+    class Reject:
+        def request(self, op, *args, payload=None):
+            if op == 0x1015:
+                raise camera.ResponseError(op, 0x2002)
+
+    with pytest.raises(camera.ChartRejected):
+        camera.upload(Reject(), b"raf", lambda *_: None)
