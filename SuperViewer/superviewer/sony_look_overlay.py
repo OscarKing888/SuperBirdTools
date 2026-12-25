@@ -80,14 +80,21 @@ class LookOverlay(QObject):
     def paint(self, painter, rect, content):
         painter.save()
         try:
-            painter.setClipRect(rect.intersected(QRectF(content)))
+            visible = rect.intersected(QRectF(content))
+            painter.setClipRect(visible)
             if "partial" in self.layer:
                 image, (x, y, r, b), (w, h) = self.layer["partial"]
                 sx, sy = rect.width() / w, rect.height() / h
                 target = QRectF(rect.x() + sx*x, rect.y() + sy*y, sx*(r-x), sy*(b-y))
+                # 降噪裁片与上一帧的亮度可能不同。每次重绘都检查覆盖范围，避免平移或缩放后露出接缝。
+                denoise = self.layer.get("denoise")
+                eps = 1e-6  # 只容忍坐标换算的浮点误差，不扩大实际绘制范围。
+                if denoise and not target.adjusted(-eps, -eps, eps, eps).contains(visible):
+                    return
                 painter.drawImage(target, image)
-                painter.setPen(QPen(QColor(255, 255, 255, 170), 1))
-                painter.drawRect(target)
+                if not denoise:
+                    painter.setPen(QPen(QColor(255, 255, 255, 170), 1))
+                    painter.drawRect(target)
             elif "hover" in self.layer:
                 painter.drawImage(rect, self.layer["hover"])
             elif "mask" in self.layer:

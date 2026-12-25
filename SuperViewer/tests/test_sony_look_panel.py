@@ -604,6 +604,49 @@ def test_denoise_slider_preview_export_and_viewport_restore(window, tmp_path, mo
     assert section.chroma.slider.value() == section.chroma.spin.value() == 99
 
 
+def test_denoise_patch_never_leaves_a_rectangle_around_focus(window, tmp_path, monkeypatch):
+    section, _, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    canvas = window.preview_panel.canvas
+    render = ui.render_look
+    release = threading.Event()
+    callbacks = []
+
+    def slow(*args, partial_ready, **kwargs):
+        callbacks.append(partial_ready)
+        assert release.wait(10)
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(ui, "render_look", slow)
+    section.mode.setCurrentIndex(section.mode.findData("denoise"))
+    section.look.setCurrentIndex(section.look.findData(ui.NO_LOOK))
+    try:
+        _wait_until(lambda: callbacks)
+        canvas.fit_to_window()
+        canvas.set_show_focus_box(True)
+        canvas.set_focus_box((.46, .45, .54, .55))
+        before = canvas.grab().toImage()
+        original = canvas.render_source_pixmap_with_overlays().toImage()
+        # 模拟机内预览与标准 RAW 显影亮度不同，局部裁片位于对焦点附近。
+        patch = QImage(1536, 1120, QImage.Format.Format_RGB888)
+        patch.fill(QColor(17, 17, 17))
+        callbacks[0]((patch, (832, 640, 2368, 1760), (3200, 2400)))
+        assert canvas.grab().toImage() == before
+        assert "已显示局部" not in section.status.text()
+
+        # 放大后仍能提前查看细节；平移使裁片边缘露出时，应整幅退回上一帧。
+        canvas.apply_viewport_state((8., (.5, .5)))
+        zoomed = canvas.grab().toImage()
+        assert zoomed.pixelColor(zoomed.rect().center()) == patch.pixelColor(0, 0)
+        assert canvas.render_source_pixmap_with_overlays().toImage() == original
+        canvas.apply_viewport_state((8., (.74, .5)))
+        panned = canvas.grab().toImage()
+        assert panned.pixelColor(panned.width() // 4, panned.height() // 2) == original.pixelColor(0, 0)
+    finally:
+        release.set()
+    _wait_until(lambda: "内置降噪" in window.preview_panel._preview_note)
+    assert canvas.look_overlay is None
+
+
 def test_denoise_only_controls_preview_export_and_cache(window, tmp_path, monkeypatch):
     section, _, calls = _open(window, tmp_path, monkeypatch)
     previous_look = section.look.currentData()

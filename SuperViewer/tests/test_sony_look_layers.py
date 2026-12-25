@@ -181,6 +181,13 @@ def test_cached_subject_mask_requires_matching_dimensions(tmp_path, monkeypatch)
     assert len(calls) == 2
 
 
+def test_denoise_region_covers_fractional_viewport_and_keeps_focus_limit():
+    shape = (3000, 4000, 3)
+    viewport = (.2511, .3011, .4511, .5011)
+    assert region_bounds(shape, viewport) == (1004, 903, 1805, 1504)
+    assert region_bounds(shape, (0, 0, 1, 1), (.75, .4)) == (2232, 640, 3768, 1760)
+
+
 @pytest.mark.parametrize("with_pp", [False, True])
 def test_zoom_region_uses_correct_halo_and_display_quantization(tmp_path, with_pp):
     from SuperViewer.superviewer.sony_pp import PictureProfile, cube

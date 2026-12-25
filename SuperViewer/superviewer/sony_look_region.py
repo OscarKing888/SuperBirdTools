@@ -17,7 +17,7 @@ _LOG = logging.getLogger(__name__)
 
 
 def region_bounds(shape, viewport, focus=None):
-    """视口范围以朝向校正后的图像为单位。适应窗口时显示鸟体、焦点或中心细节。"""
+    """视口范围以朝向校正后的图像为单位。适应窗口时优先计算鸟体、焦点或中心细节。"""
     h, w = shape[:2]
     if len(viewport) != 4 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in viewport):
         raise ValueError("无效的可见区域")
@@ -28,7 +28,9 @@ def region_bounds(shape, viewport, focus=None):
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     if dx > .95 and dy > .95 and focus:
         cx, cy = focus
-    width, height = min(1536, max(1, round(w * dx))), min(1120, max(1, round(h * dy)))
+    # 视口边缘可能落在像素内部，向外取整才能覆盖放大后的整个可见区域。
+    width = min(1536, math.ceil(w * x2) - math.floor(w * x1))
+    height = min(1120, math.ceil(h * y2) - math.floor(h * y1))
     left, top = min(w - width, max(0, round(w * cx - width / 2))), min(h - height, max(0, round(h * cy - height / 2)))
     return left, top, left + width, top + height
 

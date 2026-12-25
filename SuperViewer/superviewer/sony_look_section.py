@@ -590,8 +590,7 @@ class SonyLookSection(QWidget):
                 and self._job_key == key == self._selection() and self._revision == revision
                 and (not key.brand_lut or strength == self.brand_strength.value())):
             self.lut_live.cancel()
-            self.overlay_changed.emit(str(self.photo), {"partial": patch})
-            self._message("已显示局部细节，正在完成全图降噪…")
+            self.overlay_changed.emit(str(self.photo), {"partial": patch, "denoise": True})
 
     def _begin_edit(self):
         self.use_development = True
