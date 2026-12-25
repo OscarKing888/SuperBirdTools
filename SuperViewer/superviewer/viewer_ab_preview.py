@@ -51,18 +51,16 @@ class ViewerViewportPanel(QWidget):
         self.filename.setMinimumWidth(0)
         self.filename.setSizePolicy(_POLICY.Ignored, _POLICY.Preferred)
         row.addWidget(self.filename, 1)
+        self._edit_caption = ""
         self.raw_toggle = ToggleToolButton(parent=self.toolbar)
         self.source_button = self.raw_toggle  # 保留旧工具栏引用，来源状态由 PreviewPanel 拥有。
         self.raw_toggle.setText("默认预览")
         self.raw_toggle.setCheckable(True)
         self.raw_toggle.setChecked(preview.show_raw())
         self.raw_toggle.setAccessibleName(f"{name} 预览来源")
-        self.raw_toggle.setToolTip(
-            "点击切换：默认预览 → 显示 RAW → 显示降噪（非 RAW 照片跳过 RAW）。\n"
-            "默认优先相机内嵌预览；降噪显示已生成的成片，缺失时显示原图并提示。\n"
-            "仅影响本侧视口；连续按键期间保持缩略图，松键后加载所选来源。")
         self.raw_toggle.clicked.connect(self._cycle_preview_source)
         self.source_menu = PreviewSourceMenu(self.raw_toggle,extra_modes=(("edited","编辑效果"),))
+        self.source_menu.mode_actions["denoised"].setText("显示降噪 · 磁盘成片")
         self.source_menu.mode_selected.connect(preview.set_preview_source_mode)
         self.source_menu.aboutToShow.connect(self._update_available)
         row.addWidget(self.raw_toggle)
@@ -149,6 +147,23 @@ class ViewerViewportPanel(QWidget):
     def _sync_scale(self, value):
         sync_preview_scale_preset_combo(self.scale, value)
 
+    def set_edit_caption(self, caption):
+        """更新本侧编辑效果的来源说明，不切换模式或加载照片。"""
+        if caption != self._edit_caption:
+            self._edit_caption = caption
+            self._source_labels()
+
+    def _source_labels(self):
+        edited = "编辑效果" + (f" · {self._edit_caption}" if self._edit_caption else "")
+        self.source_menu.mode_actions["edited"].setText(edited)
+        label = self.raw_toggle.text()
+        if self.preview.preview_source_mode() == "edited":
+            label = "调整前 · 原图" if self.preview.edit_before() else edited
+        self.raw_toggle.setAccessibleName(f"{self.name} 预览来源：{label}")
+        self.raw_toggle.setToolTip(
+            f"{label}。点击循环切换，箭头菜单直接选择。\n"
+            "显示降噪读取已导出的降噪成片。调色中的内置降噪、PP 和 LUT 在编辑效果中预览。")
+
     def _update_available(self, *_args):
         path = self.preview.source_identity_path()
         self.raw_toggle.setVisible(bool(path) and not is_video(path))
@@ -162,8 +177,7 @@ class ViewerViewportPanel(QWidget):
             self.raw_toggle.setText("默认预览")
         effective = "default" if mode == "raw" and Path(path).suffix.lower() not in RAW_EXTENSIONS else mode
         iconize(self.raw_toggle, "result" if effective=="edited" else effective, self.raw_toggle.text())
-        self.raw_toggle.setAccessibleName(f"{self.name} 预览来源：{self.raw_toggle.text()}")
-        self.raw_toggle.setToolTip(self.raw_toggle.text() + "：点击循环切换，箭头菜单直接选择；仅影响本侧视口。")
+        self._source_labels()
         self.raw_toggle.setChecked(mode in {"denoised", "edited"} or (mode == "raw" and Path(path).suffix.lower() in RAW_EXTENSIONS))
         available = (self.preview.current_display_scale_percent() is not None
                      and not is_video(self.preview.current_path() or ""))

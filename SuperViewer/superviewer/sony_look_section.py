@@ -11,12 +11,12 @@ from typing import NamedTuple
 try:
     from PyQt6.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt6.QtGui import QImage
-    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QLineEdit,
                                   QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker, QTimer, pyqtSignal
     from PyQt5.QtGui import QImage
-    from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QLineEdit,
                                   QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from app_common.collapsible_section import CollapsibleSection
@@ -27,18 +27,21 @@ from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields, strength_editor
 from .photo_edit_controller import EditWorker
-from .photo_edit_forms import add_brand_luts, form_layout
+from .photo_edit_forms import add_brand_luts, add_heading, form_layout
 from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY, is_heif
 from .sony_look_controls import LookControls
 from .sony_look_compare import LookComparison
+from .sony_look_feedback import LookFeedback
 from .sony_look_gallery import LookGallery
+from .sony_look_live import LiveLUT
+from .sony_style_catalog import effect_labels
 from .sony_look_profile import PROFILE_KEY
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
 from .sony_look_task import EXTERNAL_SUFFIXES, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL, default_camera_look
 from .sony_pp_controls import PPControls
 
-MODES = {"raw": "RAW 原片", "denoise": "SuperViewer 内置降噪",
+MODES = {"raw": "关闭 · RAW 原片", "denoise": "内置降噪",
          "external": "外部降噪成片", "acr": "Adobe ACR 降噪"}
 
 
@@ -117,6 +120,7 @@ class ViewportChoice:
     recipe: str = ""
     fmt: str = "png"
     use_development: bool = False
+    resume_on_edit: bool = False
 
 
 class SonyLookSection(QWidget):
@@ -134,6 +138,7 @@ class SonyLookSection(QWidget):
         super().__init__(parent)
         self.photo = self.raw = None
         self.use_development = False
+        self._resume_on_edit = False
         self.format = export_format
         self.output_recorder = None
         self._viewport = ""
@@ -147,7 +152,7 @@ class SonyLookSection(QWidget):
         self._retired = set()
         self.viewport_provider = None
         self._partial_ready.connect(self._show_partial)
-        self.brand_labels = dict(BRAND_LUTS)
+        self.brand_labels = {**BRAND_LUTS, **effect_labels()}
         self._job_strength = 100
         self._stage_dir = self._working_stage = None
         self._results = OrderedDict()
@@ -156,7 +161,7 @@ class SonyLookSection(QWidget):
         self._last_camera_look = None
         self._as_shot_available = False
         self._action = ""
-        self._reported_pending = False
+        self._reported_pending = None
         self._pending_export = None
         self._want_preview = False
         self._timer = QTimer(self)
@@ -164,34 +169,36 @@ class SonyLookSection(QWidget):
         self._timer.setInterval(140)
         self._timer.timeout.connect(self._drive)
 
-        # 两组共用配方与预览。成片格式由页底提供，加载配方时同步更新。
+        # 分组只负责显隐。显影配方、固定预览区和底部导出共用本页状态。
         body = QVBoxLayout(self)
         body.setContentsMargins(0, 0, 0, 0)
         self.recipe_area = QWidget(self)
-        self.denoise_group = CollapsibleSection("降噪与细节", self)
-        self.lut_group = CollapsibleSection("外观、PP 与 LUT", self)
+        self.denoise_group = CollapsibleSection("底图与降噪", self)
+        self.lut_group = CollapsibleSection("风格与 LUT", self)
         self.output_area = QWidget(self)
-        for widget in (self.recipe_area, self.denoise_group, self.lut_group, self.output_area):
-            body.addWidget(widget)
 
         denoise, looks = self.denoise_group.body, self.lut_group.body
         self.mode = QComboBox(denoise)
         for key, label in MODES.items():
             self.mode.addItem(label, key)
-        self.look = QComboBox(looks)
+        self.look = QComboBox(denoise)
         self.brand = QComboBox(looks)
         for selector in (self.mode, self.look, self.brand):
             selector.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
             selector.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, selector.sizePolicy().verticalPolicy())
         self.brand.addItem("无", "")
         add_brand_luts(self.brand)
-        self.brand.setToolTip("在已显影的 sRGB 图像上应用风格。勾选「浏览风格」可按分类预览富士 X100VI 等色表。")
+        if effect_labels():
+            add_heading(self.brand, "内置滤镜")
+            for key, label in effect_labels().items():
+                self.brand.addItem(label, key)
+        self.brand.setToolTip("品牌风格、富士胶片、内置滤镜和个人 LUT 共用一个选择。勾选「浏览风格」可预览当前照片。")
         self.brand_strength = strength_editor(looks, "LUT 强度", 100)
         self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
         self.luma, self.chroma = denoise_strength_fields(denoise, get_runtime_user_options())
         self.detail_check = QCheckBox("细节增强", denoise)
         self.detail_check.setAccessibleName("细节增强")
-        self.detail_check.setToolTip("从 RAW 开始时使用 60% / 98%。自适应模式可以独立调节，取消勾选可对比同强度纯降噪。")
+        self.detail_check.setToolTip("从 RAW 勾选时自动开启内置降噪，亮度 60% / 彩噪 98%。自适应模式可以独立调节，取消勾选可对比同强度纯降噪。")
         self.detail_style = QComboBox(denoise)
         self.detail_style.setAccessibleName("细节增强方式")
         self.detail_style.addItem("自适应 · 保持明暗", ADAPTIVE_ID)
@@ -205,7 +212,7 @@ class SonyLookSection(QWidget):
         self.sharpen.setToolTip("锐化 0 只关闭锐化，仍会抑制暗部平坦区的噪声。取消勾选细节增强预设可查看纯降噪。")
         self.preview_check = QCheckBox("预览外观", self.output_area)
         self.preview_check.setChecked(True)
-        self.preview_check.setToolTip("预览两组设置的合成效果。取消勾选可对照原片，导出仍使用当前设置。")
+        self.preview_check.setToolTip("预览底图、降噪、PP 和风格的合成效果。取消勾选可对照原片，导出仍使用当前设置。")
         self.import_button = QPushButton("导入 .cube…", looks)
         self.import_button.setAccessibleName("导入本地品牌风格 LUT")
         self.import_button.setToolTip("选择适用于显影后 sRGB 图像的 .cube 文件，保存到个人 LUT 库。")
@@ -215,20 +222,16 @@ class SonyLookSection(QWidget):
         self.external_field.setPlaceholderText("拖入成片或粘贴路径")
         self.extra = LookControls(self)
         self.pp = PPControls(self)
+        self.extra.xmp.toggled.connect(self.pp.xmp_row.setVisible)
         self._layout_controls()
+        self.lut_live = LiveLUT(self)
         self._adobe = self.mode.model().item(self.mode.findData("acr"))
         self._adobe.setEnabled(False)
-
-        self.status = QLabel(self)
-        self.status.setWordWrap(True)
-        self.status.setMinimumWidth(0)
-        self.status.setTextFormat(getattr(Qt, "TextFormat", Qt).PlainText)
-        self.status.setTextInteractionFlags(getattr(Qt, "TextInteractionFlag", Qt).TextSelectableByMouse)
-        progress = QHBoxLayout()
-        progress.addWidget(self.status, 1)
-        self.cancel_button = QPushButton("取消", self)
-        progress.addWidget(self.cancel_button)
-        body.addLayout(progress)
+        self.feedback = LookFeedback(self)
+        self.status, self.cancel_button = self.feedback.status, self.feedback.cancel
+        self.groups = (self.denoise_group, self.pp.group, self.lut_group)
+        for widget in (self.feedback, self.recipe_area, *self.groups):
+            body.addWidget(widget)
         stops = list(_tab_stops(body))
         for current, following in zip(stops, stops[1:]):
             QWidget.setTabOrder(current, following)
@@ -269,11 +272,14 @@ class SonyLookSection(QWidget):
 
         recipe.addRow("显影配方", extra.recipe_row)
         recipe.addRow(extra.editor)
+        recipe.addRow(self.pp.xmp_row)
 
         field(denoise, "配对原片", self.raw_field)
-        field(denoise, "像素来源", self.mode)
+        field(denoise, "降噪方式", self.mode)
+        self.mode.setToolTip("关闭使用 RAW 原片。内置降噪在本次显影中计算，外部成片与 ACR 使用已有文件。")
         field(denoise, "降噪成片", self.external_field)
-        denoise.addRow(extra.recommend)
+        field(denoise, "机内外观", self.look)
+        denoise.addRow(extra.tools)
         denoise.addRow(self.luma.accessibleName(), self.luma)
         denoise.addRow(self.chroma.accessibleName(), self.chroma)
         denoise.addRow(self.detail_check, self.detail_style)
@@ -283,20 +289,20 @@ class SonyLookSection(QWidget):
         denoise.addRow(extra.mask_row)
         denoise.addRow("磁盘缓存", extra.cache_row)
 
-        field(looks, "机内外观", self.look)
-        looks.addRow("基础色彩配置", extra.base)
-        looks.addRow("配置强度", extra.base_strength)
-        looks.addRow(self.pp.group)
-        field(looks, "品牌风格 LUT", self.brand)
-        looks.addRow("LUT 强度", self.brand_strength)
+        field(looks, "风格", self.brand)
+        looks.addRow("强度", self.brand_strength)
         looks.addRow(extra.switches)
         self.gallery = LookGallery(self)
         looks.addRow(self.gallery)
-        looks.addRow(extra.import_base)
         looks.addRow("色彩强度", extra.color)
         looks.addRow("明暗强度", extra.light)
         looks.addRow(extra.protection)
+        looks.addRow("基础校色", extra.base)
+        looks.addRow("校色强度", extra.base_strength)
+        looks.addRow(extra.import_base)
+        looks.addRow(extra.layer_button)
 
+        extra.preview_row.layout().addWidget(self.pp.compare)
         output.addRow(extra.preview_row)
         self.comparison = LookComparison(self, output)
 
@@ -438,8 +444,11 @@ class SonyLookSection(QWidget):
                     self.look.setItemData(0, AS_SHOT_POLICY, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
 
     def _mode_changed(self):
+        previous = self.look.currentData()
         self._update_source_looks()
-        if self.extra.base.currentData() == PROFILE_KEY and self.mode.currentData() in ("raw", "denoise"):
+        # 标准显影和降噪之间切换，避免隐式套回上一个机内外观。
+        if ((previous == NO_LOOK and self.look.findData(NO_LOOK) >= 0)
+                or self.extra.base.currentData() == PROFILE_KEY and self.mode.currentData() in ("raw", "denoise")):
             with QSignalBlocker(self.look):
                 self.look.setCurrentIndex(self.look.findData(NO_LOOK))
         self._settings_changed()
@@ -450,8 +459,11 @@ class SonyLookSection(QWidget):
         show_options = not paired or self.raw is not None
         self.recipe_area.setVisible(show_options)
         self.denoise_group.setVisible(not direct)
+        self.pp.group.setVisible(show_options)
         self.lut_group.setVisible(show_options)
+        self.feedback.setVisible(self.photo is not None)
         self.output_area.setVisible(show_options)
+        self._row_visible(self.look, show_options and not direct)
         self._row_visible(self.raw_field, paired)
         self._row_visible(self.mode, show_options)
         self._row_visible(self.external_field, show_options and self.mode.currentData() == "external" and not paired)
@@ -466,7 +478,7 @@ class SonyLookSection(QWidget):
                       or self.extra.layer_values().active_pp)
             self.preview_check.setText("预览降噪与外观" if styled else "预览降噪")
         else:
-            self.preview_check.setText("预览外观")
+            self.preview_check.setText("预览效果")
         available = not (self._closing or self._suspended)
         exporting = self.exporting
         self.extra.visibility(show_options, available and not exporting and bool(self.raw),
@@ -488,11 +500,12 @@ class SonyLookSection(QWidget):
 
     def _message(self, message="", tooltip=""):
         self.status.setText(message)
-        self.status.setToolTip(tooltip or message)
+        self.status.setToolTip(tooltip if tooltip and message in tooltip else "\n".join(filter(None, (message, tooltip))))
         self.status.setVisible(bool(message))
 
     def _stop_helpers(self, kind=None):
         if not kind:
+            self.lut_live.cancel()
             self.pp.live.timer.stop()
         for job, (task, _, _) in self._helpers.items():
             if not kind or task == kind:
@@ -576,17 +589,27 @@ class SonyLookSection(QWidget):
         if (not self._closing and not self._suspended and self._want_preview and self._action == "render"
                 and self._job_key == key == self._selection() and self._revision == revision
                 and (not key.brand_lut or strength == self.brand_strength.value())):
+            self.lut_live.cancel()
             self.overlay_changed.emit(str(self.photo), {"partial": patch})
             self._message("已显示局部细节，正在完成全图降噪…")
 
-    def _settings_changed(self, *_, from_recipe=False, interactive_pp=False):
+    def _begin_edit(self):
         self.use_development = True
+        # 手动切到其它来源只影响当前查看。明确关闭面板预览时仍允许对照原片调参。
+        if self._resume_on_edit:
+            with QSignalBlocker(self.preview_check):
+                self.preview_check.setChecked(True)
+            self._resume_on_edit = False
+
+    def _settings_changed(self, *_, from_recipe=False, interactive_pp=False):
+        self._begin_edit()
         if not interactive_pp:
             self.pp.live.cancel()
         self._stop_helpers("pp-load")
         if self.pp.dialog:
             self.pp.dialog.pending()
         self.gallery.cancel_hover()
+        self.gallery.sync_selection()
         self.comparison.clear(keep_overlay=interactive_pp and self.pp.live.showing)
         self._stop_helpers("recommend")
         if not from_recipe:
@@ -607,12 +630,33 @@ class SonyLookSection(QWidget):
         if ((self._action == "render" and (not key or key.mode != self._job_key.mode or key.external != self._job_key.external))
                 or (self._action == "blend" and key != self._job_key)):
             self._job.stop()
-        self._message()
+        self._message(self._pending_label() if self._want_preview else "")
         self._controls()
         self._schedule()
 
+    def source_label(self):
+        mode = self.mode.currentData()
+        if mode == "raw":
+            return AS_SHOT_LABEL if self.look.currentData() == AS_SHOT else "RAW 显影"
+        return self.mode.currentText()
+
+    def _pending_label(self):
+        parts = []
+        if self.mode.currentData() == "denoise":
+            luma, chroma = self._denoise_strengths()
+            parts.append(f"亮度 {luma}% · 彩噪 {chroma}%")
+        if self.look.currentData() not in (None, NO_LOOK, AS_SHOT):
+            parts.append(self.look.currentText())
+        if self.extra.base.currentData():
+            parts.append(self.extra.base.currentText())
+        if self.pp.value and self.pp.value.active:
+            parts.append(f"PP {self.pp.value.label}")
+        if self.brand.currentData():
+            parts.append(f"{self.brand.currentText()} {int(self.brand_strength.value())}%")
+        return " · ".join(filter(None, parts)) or self.source_label()
+
     def _strength_changed(self, _value, committed):
-        self.use_development = True
+        self._begin_edit()
         self.pp.live.cancel()
         self._stop_helpers("pp-load")
         self.pp.sync(bool(self.raw) and not self._suspended and not self._closing)
@@ -624,23 +668,28 @@ class SonyLookSection(QWidget):
         self.extra.mark_custom()
         if self.brand.currentData() and self.preview_check.isChecked():
             self._want_preview = True
+            self._message(self._pending_label())
             # 拖动中保持第一个计时点，已有混合任务完成后直接读取最新百分比。
             if not self._job and (committed or not self._timer.isActive()):
                 self._schedule()
+            else:
+                self.lut_live.request()
 
     def current_result(self):
         return self._results.get(self._selection())
 
     def _look_activated(self):
-        self.use_development = True
+        resume = self._resume_on_edit
+        self._begin_edit()
         # 再次选中拍摄时的外观也能显影，包括先前出错后的重试。
         result = self.current_result()
         if (self.preview_check.isChecked() and not self._want_preview and not self._pending_export
-                and (not result or (result.base_only and self.brand_strength.value() > 0))):
+                and (resume or not result or (result.base_only and self.brand_strength.value() > 0))):
             self._want_preview = True
             self._schedule()
 
     def _comparison_changed(self, enabled):
+        self._resume_on_edit = False
         if enabled:
             self.use_development = True
         self.comparison.clear()
@@ -653,6 +702,7 @@ class SonyLookSection(QWidget):
 
     def sync_comparison(self, enabled):
         """工具栏的调整前／后与组内复选框共用视口状态。"""
+        self._resume_on_edit = False
         if self.preview_check.isChecked() != enabled:
             self.comparison.clear()
             with QSignalBlocker(self.preview_check):
@@ -677,11 +727,13 @@ class SonyLookSection(QWidget):
                 self._denoise_strengths(), self._last_camera_look, self.detail_check.isChecked(),
                 self._want_preview, self.brand.currentData(), int(self.brand_strength.value()),
                 self.detail_style.currentData(), int(self.sharpen.value()), self.extra.layer_values(False),
-                self.extra.recipe.currentData(), self.format.currentData(), self.use_development)
+                self.extra.recipe.currentData(), self.format.currentData(), self.use_development, self._resume_on_edit)
         saved = self._viewport_settings.get(viewport)
         self.extra.gallery_toggle.setChecked(False)
         self.comparison.clear(reset=True)
         self._restoring = saved if saved and saved.photo == photo else None
+        self._resume_on_edit = bool(self._restoring and self._restoring.resume_on_edit)
+        self.feedback.stop()
         self._timer.stop()
         self._stop_helpers()
         self.extra.editor.hide()
@@ -770,6 +822,7 @@ class SonyLookSection(QWidget):
 
     def _schedule(self):
         self._notify_pending()
+        self.lut_live.request()
         self._timer.stop()
         if self._suspended or self._closing or not self.photo:
             return
@@ -841,11 +894,21 @@ class SonyLookSection(QWidget):
                     title += f" {strength}%"
             if self._want_preview:
                 self._want_preview = False
+                if self._action in ("render", "blend"):
+                    # 切回已有全图时，旧任务只供缓存，不再显示它的进度或取消按钮。
+                    self.feedback.stop()
+                self.lut_live.cancel()
                 self.pp.live.cancel()
                 self.applied.emit(str(self.photo), key.brand_lut or label, result.image, strength)
                 self._notify_pending()
                 if self._action != "export":
-                    self._message(f"{title} · {result.image.width()} × {result.image.height()}", result.detail)
+                    display = title
+                    if key.brand_lut:
+                        display = f"{self.brand_labels[key.brand_lut]} {strength}%"
+                        if key.layers.active_pp:
+                            display = f"PP {key.layers.pp.label} → {display}"
+                    self._message(f"{display} · {result.image.width()} × {result.image.height()}",
+                                  result.detail or title)
                 self.comparison.changed()
                 self.gallery.refresh()
                 if self.pp.dialog:
@@ -964,11 +1027,13 @@ class SonyLookSection(QWidget):
         self._job_revision = self._revision
         self._job = EditWorker(partial(function, Path(self._working_dir.name)), self)
         self._job.finished.connect(self._finished)
-        self._message(message)
+        self.feedback.start(action)
+        self._message(self._pending_label() if action in ("render", "blend") else message, message)
         self._controls()
         self._job.start()
 
     def _cancel(self):
+        self.feedback.stop()
         self.pp.close_comparison()
         self.comparison.clear()
         self._stop_helpers()
@@ -1001,6 +1066,7 @@ class SonyLookSection(QWidget):
         self._drive()
 
     def _finished(self):
+        self.feedback.stop()
         exporting = self.exporting
         job, action, key = self._job, self._action, self._job_key
         workspace, stage = self._working_dir, self._working_stage
@@ -1069,6 +1135,8 @@ class SonyLookSection(QWidget):
             self._schedule()
 
     def cancel_pending_preview(self):
+        self._resume_on_edit = True
+        self.lut_live.cancel()
         self.comparison.clear()
         self._want_preview = False
         self._notify_pending()
@@ -1081,7 +1149,7 @@ class SonyLookSection(QWidget):
 
     def _notify_pending(self):
         # 合并定时器、显影和混合都属于同一次底图更新。缺少配对原片时仍可做普通调色。
-        pending = self.preview_pending()
+        pending = self.mode.currentData() if self.preview_pending() else None
         if pending != self._reported_pending:
             self._reported_pending = pending
             self.preview_pending_changed.emit()
@@ -1091,6 +1159,7 @@ class SonyLookSection(QWidget):
             return
         self._suspended = bool(value)
         if value:
+            self.feedback.stop()
             self.pp.close_comparison()
             self.comparison.clear()
             self._stop_helpers()
@@ -1106,6 +1175,7 @@ class SonyLookSection(QWidget):
 
     def request_shutdown(self):
         self._closing = True
+        self.feedback.stop()
         self.pp.close_comparison()
         self.comparison.clear(reset=True)
         self._stop_helpers()

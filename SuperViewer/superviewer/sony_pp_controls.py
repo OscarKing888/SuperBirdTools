@@ -54,7 +54,7 @@ class PPControls:
         self.section = section
         self.live = LivePP(section)
         self.value = self.dialog = None
-        self.group = CollapsibleSection("Sony PP 模拟 · 实验性", section.lut_group.body, expanded=False)
+        self.group = CollapsibleSection("Sony PP 模拟 · 实验性", section, expanded=False)
         body = self.group.body
         form = form_layout(body)
         self.enabled = QCheckBox("启用", body)
@@ -89,7 +89,9 @@ class PPControls:
         self.load.setToolTip("恢复当前 ARW 或 HEIF 同名 XMP 中手动保存的配方。")
         self.import_xmp = QPushButton("从 XMP 导入…", body)
         self.import_xmp.setToolTip("从原片或已导出成片的 XMP 读取显影配方，应用于当前照片。")
-        form.addRow(_row(body, self.compare, self.save, self.load, self.import_xmp, wrap=True))
+        # 四图对照与 XMP 操作属于整个显影配方，关闭 PP 时也可使用。
+        self.xmp_row = _row(section.recipe_area, self.save, self.load, self.import_xmp, wrap=True)
+        self.xmp_row.hide()
         self.choice.currentIndexChanged.connect(self._choose)
         self.enabled.toggled.connect(self._toggle)
         self.reset.clicked.connect(self._reset)
@@ -165,7 +167,8 @@ class PPControls:
         self.wb.setEnabled(active and standard)
         self.advanced.setEnabled(active)
         self.reset.setEnabled(active)
-        self.compare.setEnabled(s._selection() is not None and s.preview_check.isChecked())
+        self.compare.setEnabled(enabled and s._selection() is not None and s.preview_check.isChecked())
+        self.xmp_row.setEnabled(enabled)
         self.save.setEnabled(s._selection() is not None and not any(
             kind == "pp-save" for kind, _, _ in s._helpers.values()))
         lines = []

@@ -5,11 +5,11 @@ import html
 from pathlib import Path
 
 try:
-    from PyQt6.QtCore import QSignalBlocker, QTimer, pyqtSignal
-    from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
+    from PyQt6.QtCore import QSignalBlocker, QTimer, Qt, pyqtSignal
+    from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea, QSizePolicy
 except ImportError:
-    from PyQt5.QtCore import QSignalBlocker, QTimer, pyqtSignal
-    from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea
+    from PyQt5.QtCore import QSignalBlocker, QTimer, Qt, pyqtSignal
+    from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QToolButton, QMenu, QHBoxLayout, QVBoxLayout, QWidget, QFileDialog, QScrollArea, QSizePolicy
 
 from app_common.collapsible_section import CollapsibleSection
 from app_common.file_browser._browser_core import _get_cached_actual_path
@@ -247,6 +247,19 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
             self._update_state()
 
     def scroll_page(self):
+        # 文件和底图来源共用一行。等待新底图时保留源选择，避免把旧来源误认为这次显影。
+        heading = QHBoxLayout()
+        self.target.setWordWrap(False)
+        self.target.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Ignored,
+                                  self.target.sizePolicy().verticalPolicy())
+        self.input.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
+        self.input.setMinimumContentsLength(9)
+        self.pending_source = QLabel(self)
+        self.pending_source.hide()
+        heading.addWidget(self.target, 4)
+        heading.addWidget(self.input, 5)
+        heading.addWidget(self.pending_source, 5)
+        self.layout().insertLayout(0, heading)
         page = QWidget(self)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -266,11 +279,15 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
                            ("tiff", "TIFF · 16 位"), ("jpeg", "JPEG · 8 位")):
             self.export_format.addItem(label, fmt)
         self.sony_looks = SonyLookSection(page, export_format=self.export_format)
+        # 反馈区位于外层布局。滚动到曲线、折叠分组时，进度与取消仍在原位。
+        self.layout().addWidget(self.sony_looks.feedback)
+        self.sony_looks.extra.layer_button.clicked.connect(self._add_lookup)
         self.sony_looks.preview_pending_changed.connect(self._update_actions)
         self.sony_looks.export_state_changed.connect(self._update_actions)
         self.sony_looks.export_message.connect(self._export_message)
         layout.addWidget(self.sony_looks)
         layout.addWidget(self.content)
+        QWidget.setTabOrder(self.locate_curve, self.sony_looks.extra.recipe)
         return page
 
     def refresh_ui(self):
@@ -357,12 +374,33 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         body.addStretch(1)
 
     def set_groups_expanded(self, expanded):
-        for group in (self.sony_looks.denoise_group, self.sony_looks.lut_group, *self.groups):
+        for group in (*self.sony_looks.groups, *self.groups):
             group.set_expanded(expanded)
+
+    def _fit_header(self):
+        name = Path(self.current_photo_path()).name if self.current_photo_path() else "选择照片"
+        title = (self._target_name + " · " if self._target_name else "") + name
+        self.target.setText(self.target.fontMetrics().elidedText(
+            title, getattr(Qt, "TextElideMode", Qt).ElideMiddle, max(1, self.target.width())))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "target"):
+            self._fit_header()
 
     def _update_state(self):
         super()._update_state()
-        self.sony_looks.setEnabled(not self.controller._file_busy and not self.controller.batch.locks(self.current_photo_path()))
+        self._fit_header()
+        # 完整处理信息在下方状态和工具提示中保留，底图下拉只显示来源。
+        with QSignalBlocker(self.input):
+            index = self.input.findData("__developed__")
+            if index >= 0:
+                full = self.input.itemText(index)
+                self.input.setItemData(index, full, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
+                self.input.setItemText(index, " · ".join(full.split(" · ")[:2]))
+        available = not self.controller._file_busy and not self.controller.batch.locks(self.current_photo_path())
+        self.sony_looks.setEnabled(available)
+        self.sony_looks.feedback.setEnabled(available)
         self.locate_curve.setEnabled(self.content.isEnabled())
         self._update_actions()
 
@@ -372,6 +410,21 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
         # 自动分析需要现成的底图。单张导出可等待已在处理的显影任务。
         section = self.sony_looks
         pending = section.preview_pending()
+        # 有显影入口的照片只保留一个主风格选择器。旧配方与新增的有序 LUT 层仍在原位置。
+        integrated = bool(section.raw and section.photo)
+        self.input.setVisible(not pending)
+        self.pending_source.setVisible(pending)
+        if pending:
+            self.pending_source.setText("正在更新 · " + section.source_label())
+        self.status.setVisible(bool(self.status.text()) and not (
+            integrated and (self.status.text() == "调色参数修改后自动保存"
+                            or self.status.text() == section.status.text())))
+
+        extra = [group for group in self.groups if group.kind == "colorLookup"]
+        for group in extra:
+            group.setVisible(not integrated or bool(group.step_id))
+        section.extra.layer_button.setText("管理附加 LUT…" if any(g.step_id for g in extra) else "添加 LUT 调色步骤…")
+        section.extra.layer_button.setEnabled(bool(session and self.content.isEnabled() and not section.exporting))
         live = self.controller.curve_preview
         editable = bool(session and self.content.isEnabled() and not (live and live.dragging)
                         and not self.controller._closing and not self.controller._suspended)
@@ -452,6 +505,16 @@ class ImageInfoTabPanel_ColorAdjust(ImageInfoTabPanel_PhotoEdit):
                 self.groups_layout.insertWidget(index, group)
                 group.show()
         self.groups = groups
+
+    def _add_lookup(self):
+        group = next(item for item in self.groups if item.kind == "colorLookup")
+        if group.step_id is None:
+            self.set_step_enabled(group, True)
+            if group.step_id is None:
+                self._operation_message = "无法添加 LUT，请检查调色步骤数量或等待编辑操作完成。"
+                self._update_state()
+                return
+        self._reveal_group(group)
 
     def _recipe_step(self, group):
         session = self._session()

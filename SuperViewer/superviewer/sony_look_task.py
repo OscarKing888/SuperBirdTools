@@ -152,7 +152,7 @@ def _raw_choices(photo, raw_hint, folder, cancelled):
 def render_look(raw, look, mode, external, folder, cancelled, *, stage_cache=None, strengths=None,
                 detail_preset=False, sharpen=None, brand_lut="", brand_strength=100, reuse_base=None,
                 layers=DEFAULT_LAYERS, cache_gb=0, viewport=None, partial_ready=None):
-    args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy"]
+    args = ["--raw", raw, "--look", look, "--mode", mode, "--no-proxy", "--progress"]
     if layers != DEFAULT_LAYERS:
         args.extend(["--layers", layers.to_json()])
     if cache_gb:

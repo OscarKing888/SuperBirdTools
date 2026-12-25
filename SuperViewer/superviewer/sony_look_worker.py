@@ -27,7 +27,9 @@ from .sony_capture_info import LOOK_LABELS
 from . import sony_look_profile
 from .sony_look_as_shot import AS_SHOT, AsShotSource, is_heif, selected_heif_pixels
 from .sony_look_layers import LookStages, style_channels
+from .sony_look_progress import NO_PROGRESS, RenderProgress
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
+from .sony_style_catalog import effect_cube, effect_labels
 from .sony_look_strength import brand_rows, result_rows, validate_brand_strength
 from .sony_pp import PRESETS, PictureProfile, cube
 from .sony_pp_balance import resolve_balance
@@ -105,18 +107,35 @@ def catalogue_choices(raw):
     return info
 
 
-def _denoise_linear(linear, predict=None):
+def _predict(source, report, stop, *, priority=None, balance=False):
+    from image_denoise.engine import DenoiseEngine
+
+    report("加载降噪模型")
+    callback = None
+    if report.path is not None:
+        callback = partial(report.tiles, label="PP 白平衡降噪" if balance else "内置降噪")
+    if priority is not None:
+        # 引擎按类型识别局部优先任务，不能用普通回调包住 PriorityRegion。
+        priority.progress = callback
+        callback = priority
+    with DenoiseEngine() as engine:
+        if callback is None:
+            return engine.denoise(source)[0]
+        prediction = engine.denoise(source, progress=callback, cancelled=stop)[0]
+        report("合并降噪结果")
+        return prediction
+
+
+def _denoise_linear(linear, predict=None, *, report=NO_PROGRESS, stop=None):
     """对外观之前的线性 RGB 降噪；只接受模型的局部噪声修正。"""
     import cv2
-    from image_denoise.engine import DenoiseEngine
 
     # 用可逆 gamma 编码适配 NAFNet 的显示 RGB 输入；维持传感器黑位与曝光。
     scale = 65535.
     codes = np.arange(65536, dtype=np.float32) / scale
     encoded = np.sqrt(codes)[linear]
     if predict is None:
-        with DenoiseEngine() as engine:
-            prediction, _, _ = engine.denoise(encoded)
+        prediction = _predict(encoded, report, stop)
     else:
         prediction = predict(encoded)
     # SIDD 模型偶尔会把整块深暗区域染色。仅向线性输入传回高频残差；
@@ -148,7 +167,8 @@ def _mix_linear_strengths(linear, full, strengths):
     return linear
 
 
-def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, cancelled=None, stages=None):
+def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, cancelled=None, stages=None,
+                         report=NO_PROGRESS):
     from app_common.image_pixels import decode_image
 
     # 普通 RAW 显影与全强度推理分别缓存。改变数字只重新混合，切换外观不会污染这里的颜色。
@@ -159,33 +179,36 @@ def _standard_raw_pixels(raw, strengths, stage_cache, inputs, *, sharpen=None, c
     if balance:
         kwargs["raw_white_balance"] = balance
         source_key["balance"] = balance
+    report("按 PP 白平衡显影" if balance else "标准 RAW 显影")
     source = _cached_stage(stage_cache, prefix + "srgb-source", source_key, lambda: decode_image(raw, **kwargs).rgb)
     rgb = source
+    if stages and stages.layers.needs_mask and stages.mask is None:
+        report("识别主体")
     alpha = stages.subject(source, inputs) if stages else None
     if any(strengths) or (alpha is not None and stages.layers.protect_detail and stages.layers.background):
-        from image_denoise.engine import DenoiseEngine
         from image_denoise.cuda_profile import stage_token
 
         def predict():
-            with DenoiseEngine() as engine:
-                if stages and stages.priority:
-                    from .sony_look_region import priority_preview
-                    progress = priority_preview(source, raw, strengths, sharpen, stages, *stages.priority, _apply_layer)
-                    if progress:
-                        return engine.denoise(source, progress=progress, cancelled=cancelled)[0]
-                return engine.denoise(source)[0]
+            priority = None
+            if stages and stages.priority:
+                from .sony_look_region import priority_preview
+                priority = priority_preview(source, raw, strengths, sharpen, stages, *stages.priority, _apply_layer)
+            return _predict(source, report, cancelled, priority=priority, balance=balance)
         signature = [inputs, stage_token()]
         if balance:
             signature.append(balance)
         compute = predict
         if stages and stages.cache:
             compute = partial(stages.cache.get, "srgb-nafnet", signature, source.shape, source.dtype, predict)
+        report("检查降噪缓存")
         full = _cached_stage(stage_cache, prefix + "srgb-nafnet", signature, compute)
         if sharpen is None:
+            report("混合降噪强度")
             rgb = blend_prediction(source, full, *strengths, cancelled=cancelled)
     else:
         full = source
     if sharpen is not None and (sharpen or full is not source):
+        report("自适应细节增强")
         enhance = partial(adaptive_pixels, source, full, sharpen, strengths=strengths, cancelled=cancelled,
                           subject=alpha if stages and stages.layers.protect_detail else None,
                           features=stages.features if stages else (),
@@ -259,7 +282,7 @@ def _metal_supported():
 
 def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=None,
                   stage_inputs=None, diagnostics=None, denoise_predict=None, strengths=(100, 100),
-                  prediction_cache=None):
+                  prediction_cache=None, report=NO_PROGRESS, stop=None):
     import sony_arw_decoder as sony
     import sony_render
     import develop_settings
@@ -310,7 +333,7 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
                 def predict_full():
                     # 双 100% 沿用原地校正。其余档位只在缺少缓存时复制待混合的线性输入。
                     source = linear if strengths == (100, 100) else linear.copy()
-                    return _denoise_linear(source, denoise_predict)
+                    return _denoise_linear(source, denoise_predict, report=report, stop=stop)
                 if denoise_predict is not None:
                     # 校准每种批次均完整推理。
                     full = predict_full()
@@ -325,8 +348,11 @@ def native_pixels(raw, look, info, denoise=False, *, mosaic=None, stage_cache=No
                     if prediction_cache:
                         compute = partial(prediction_cache.get, "nafnet", signature, linear.shape,
                                           linear.dtype, predict_full)
+                    report("检查降噪缓存")
                     full = _cached_stage(stage_cache, "nafnet", signature, compute)
+                report("混合降噪强度")
                 linear = _mix_linear_strengths(linear, full, strengths)
+                report("应用机内外观")
             # 独立阴影复核可能回读输入；GPU 不能用输出覆盖这份线性像素。
             options["reuse_input"] = False
             image = super().render(linear, **options)
@@ -443,7 +469,7 @@ def _reuse_look_base(folder, signature, *, before_pp=False):
 
 
 def _lut_name(key, kind):
-    label = BRAND_LUTS.get(key) or local_lut_labels().get(key)
+    label = BRAND_LUTS.get(key) or effect_labels().get(key) or local_lut_labels().get(key)
     if not label:
         raise ValueError(f"未知{kind} LUT：{key}")
     return label
@@ -454,7 +480,8 @@ def _apply_layer(pixels, key, strength, adaptive, stop, *, layers=DEFAULT_LAYERS
         return pixels
 
     def apply_full():
-        full = apply_brand_lut(pixels, key, cancelled=stop)
+        table = effect_cube(key) if isinstance(key, str) and key.startswith("effect-") else key
+        full = apply_brand_lut(pixels, table, cancelled=stop)
         return suppress_lut_chroma(full, pixels, cancelled=stop) if adaptive else full
 
     # 缓存 100% 的纯色表端点，强度、明暗和主体原色保护都在其后混合。
@@ -466,7 +493,7 @@ def _apply_layer(pixels, key, strength, adaptive, stop, *, layers=DEFAULT_LAYERS
     return full
 
 
-def _pp_endpoint(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance):
+def _pp_endpoint(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance, report):
     """配方白平衡属于全强度端点。原照端点、蒙版和原有白平衡始终保留。"""
     layers, folder, stop = stages.layers, stages.directory, stages.stop
     pixels = original
@@ -477,7 +504,8 @@ def _pp_endpoint(original, stages, raw, initial, strengths, sharpen, preset_id, 
         if profile_inputs:
             stages.base_table = sony_look_profile.build_profile(
                 raw, sony_look_profile.profile_paths(), white_balance=balance)
-        pixels = _standard_raw_pixels(raw, strengths, folder, initial, sharpen=sharpen, cancelled=stop, stages=stages)
+        pixels = _standard_raw_pixels(raw, strengths, folder, initial, sharpen=sharpen, cancelled=stop,
+                                      stages=stages, report=report)
         if preset_id == PRESET_ID:
             pixels = apply_detail_preset(pixels, cancelled=stop)
         if layers.base_lut:
@@ -485,12 +513,14 @@ def _pp_endpoint(original, stages, raw, initial, strengths, sharpen, preset_id, 
                                                layers.base_lut])
             pixels = _apply_layer(pixels, stages.base_table or layers.base_lut, layers.base_strength,
                                   preset_id in ADAPTIVE_IDS, stop, endpoint=endpoint)
+    report("应用 PP 模拟")
     return _apply_layer(pixels, cube(layers.pp.params), 100, preset_id in ADAPTIVE_IDS, stop)
 
 
-def _apply_pp(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance, signature):
+def _apply_pp(original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance, signature, report):
     pp = stages.layers.active_pp
-    endpoint = partial(_pp_endpoint, original, stages, raw, initial, strengths, sharpen, preset_id, profile_inputs, balance)
+    endpoint = partial(_pp_endpoint, original, stages, raw, initial, strengths, sharpen, preset_id,
+                       profile_inputs, balance, report)
     # 强度变化只混合两个 PP 端点。品牌 LUT 是非线性的，必须在混合后重新采样。
     key = [signature, pp.version, pp.params.color_key(), balance]
     full = _cached_stage(stages.directory, "pp-full", key, endpoint)
@@ -503,9 +533,10 @@ def _apply_pp(original, stages, raw, initial, strengths, sharpen, preset_id, pro
 def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_proxy=True,
            luma_strength=None, chroma_strength=None, detail_preset=False, sharpen=None, brand_lut="",
            brand_strength=100, keep_brand_base=False, reuse_base=None, layers=DEFAULT_LAYERS,
-           cache_gb=0, priority=None):
+           cache_gb=0, priority=None, report=NO_PROGRESS):
     raw = Path(raw).resolve()
     folder = Path(folder)
+    report("准备显影")
     # 失效先于写像素，工作进程失败或被取消时不能重新发布上一次的预览。
     (folder / "result.json").unlink(missing_ok=True)
     (folder / "brand-base.npy").unlink(missing_ok=True)
@@ -612,6 +643,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
     diagnostics = {}
     detail = ""
     if cached is not None:
+        report("复用显影缓存")
         pixels, detail, diagnostics = cached
         if diagnostics.get("subject_count"):
             from image_denoise.subject import BirdMask
@@ -627,9 +659,11 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             except (OSError, ValueError, EOFError):
                 raise ValueError("主体蒙版已失效，请重新显影") from None
     elif mode == "heif":
+        report("读取 HEIF 成片")
         pixels, detail = selected_heif_pixels(raw)
         diagnostics["as_shot_hif"] = str(raw)
     elif camera:
+        report("读取机内成片")
         pixels = camera.pixels()
         detail = camera.label
         if camera.hif:
@@ -640,8 +674,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if profile_inputs:
             stages.base_table = sony_look_profile.build_profile(raw, sony_look_profile.profile_paths())
         pixels = _standard_raw_pixels(raw, strengths if denoise else (0, 0), stage_cache, initial,
-                                      sharpen=sharpen, cancelled=stop, stages=stages)
+                                      sharpen=sharpen, cancelled=stop, stages=stages, report=report)
     elif mode == "acr":
+        report("读取 ACR 降噪结果")
         info = catalogue(raw)
         from .sony_look_adobe import denoised_mosaic, read_cache
         cache = read_cache(raw, paths[1:])
@@ -655,11 +690,14 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             raise ValueError(f"ACR 与同张 RAW 目标显影的平均 RGB 差 {error:.2%}，超过 5%")
         detail = f"{cache.label()}，与同张 RAW 目标显影的平均 RGB 差 {error:.2%}"
     else:
+        report("读取 RAW 与机内外观")
         pixels = native_pixels(raw, look, catalogue(raw), denoise=denoise, strengths=strengths,
                                stage_cache=stage_cache, stage_inputs=initial, diagnostics=diagnostics,
+                               report=report, stop=stop,
                                **({"prediction_cache": stages.cache} if stages.cache else {}))
     if cached is None and mode == "external":
         from .sony_look_transfer import apply_paired_look
+        report("匹配外部降噪成片")
         pixels, detail = apply_paired_look(external, pixels, raw)
     if cached is None and mode == "denoise":
         detail = f"亮度降噪 {strengths[0]}%，彩噪降噪 {strengths[1]}%"
@@ -667,6 +705,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if detail_preset:
             diagnostics["denoise_detail_preset"] = preset_id
             if sharpen is None:
+                report("经典细节增强")
                 pixels = apply_detail_preset(pixels, cancelled=partial(cancelled, folder))
                 detail += "，经典细节增强（锐化 90，调整明暗）"
             else:
@@ -674,6 +713,8 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
                 detail += f"，暗部平坦区降噪，自适应锐化 {sharpen}"
     if cached is None:
         if layers.needs_mask:
+            if stages.mask is None:
+                report("识别主体")
             stages.subject(pixels, initial)
             diagnostics.update(subject_count=stages.mask.count, subject_note=stages.mask.note)
             if stages.mask.count and layers.protect_detail:
@@ -681,6 +722,7 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
                 diagnostics["subject_features"] = stages.mask.features
             detail = " · ".join(filter(None, (detail, stages.mask.note)))
         if layers.base_lut:
+            report("应用基础色彩")
             pixels = _apply_layer(pixels, stages.base_table or layers.base_lut, layers.base_strength,
                                   preset_id in ADAPTIVE_IDS, stop, endpoint=base_endpoint)
             diagnostics.update(base_lut=layers.base_lut, base_lut_strength=layers.base_strength,
@@ -691,8 +733,9 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
         if not reuse_pp:
             zero = pixels, detail, diagnostics.copy()
             stages.priority = priority
+            report("应用 PP 模拟")
             pixels = _apply_pp(pixels, stages, raw, initial, strengths if denoise else (0, 0), sharpen,
-                               preset_id, profile_inputs, balance, pp_signature)
+                               preset_id, profile_inputs, balance, pp_signature, report)
             diagnostics.update(pp_id=pp.preset, pp_strength=pp.strength, pp_wb_note=wb_note, pp_balance=balance)
             detail = " · ".join(filter(None, (detail, f"PP 模拟 {pp.label} {pp.strength}%", wb_note)))
         if keep_pp:
@@ -712,15 +755,17 @@ def render(raw, look, mode, folder, external=None, *, stage_cache=None, write_pr
             np.save(folder / "brand-base.npy", np.ascontiguousarray(pixels), allow_pickle=False)
             diagnostics["brand_base"] = True
         if brand_strength:
+            report("应用风格 LUT")
             pixels = _apply_layer(pixels, brand_lut, brand_strength, preset_id in ADAPTIVE_IDS, stop,
                                   layers=layers, alpha=alpha, endpoint=(stage_cache, "brand-lut", [signature, brand_lut]))
         diagnostics["brand_lut"] = brand_lut
         diagnostics["brand_lut_strength"] = brand_strength
-        if brand_lut not in BRAND_LUTS:
+        if brand_lut not in BRAND_LUTS and brand_lut not in effect_labels():
             diagnostics["brand_lut_name"] = brand_label.removeprefix(LOCAL_LABEL_PREFIX)
         detail = " · ".join(filter(None, (detail, brand_label)))
     if cancelled(folder):
         raise InterruptedError("已取消显影")
+    report("生成全分辨率图像")
     # 竖拍旋转得到负步长视图；连续写盘避免 NumPy 对跨行像素逐个 fwrite。
     pixels = np.ascontiguousarray(pixels)
     np.save(folder / "pixels.npy", pixels, allow_pickle=False)
@@ -873,6 +918,7 @@ def main(argv=None):
     parser.add_argument("--viewport", type=float, nargs=4, help=argparse.SUPPRESS)
     parser.add_argument("--preview-strength", type=int, default=100, help=argparse.SUPPRESS)
     parser.add_argument("--no-proxy", action="store_true", help="主画布从完整成片读取时跳过缩略 PNG")
+    parser.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         layers = LookLayers.read(args.layers) if args.layers else DEFAULT_LAYERS
@@ -919,7 +965,7 @@ def main(argv=None):
                    brand_strength=100 if args.brand_strength is None else args.brand_strength,
                    keep_brand_base=args.keep_brand_base, reuse_base=args.reuse_base, cache_gb=args.cache_gb,
                    priority=(args.viewport, args.preview_strength) if args.viewport else None,
-                   layers=layers)
+                   layers=layers, report=RenderProgress(args.folder) if args.progress else NO_PROGRESS)
     except Exception as exc:
         message = str(exc) or type(exc).__name__
         (args.folder / "error.txt").write_text(message, encoding="utf-8")

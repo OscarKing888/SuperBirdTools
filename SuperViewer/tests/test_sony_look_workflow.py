@@ -37,12 +37,14 @@ def test_color_tab_owns_development_and_navigates_all_groups(window, tmp_path, m
     assert len(window.camera_raw_panel.form.groups) == 7
     scroll = panel.findChild(QScrollArea)
     curve = next(group for group in panel.groups if group.kind == "curves")
-    ordered = (panel.locate_curve, section.denoise_group, section.lut_group,
-               section.output_area, panel.histogram, panel.auto_button, curve)
+    ordered = (panel.locate_curve, section.denoise_group, section.pp.group,
+               section.lut_group, panel.histogram, panel.auto_button, curve)
     assert all(scroll.widget().isAncestorOf(widget) for widget in ordered)
     assert all(a.mapTo(scroll.widget(), QPoint()).y() < b.mapTo(scroll.widget(), QPoint()).y()
                for a, b in zip(ordered, ordered[1:]))
-    assert section.lut_group.isAncestorOf(section.pp.group)
+    assert section.pp.group.parentWidget() is section and not section.pp.group.is_expanded()
+    assert not scroll.widget().isAncestorOf(section.feedback)
+    assert section.feedback.mapTo(panel, QPoint()).y() < scroll.y()
     assert panel.export_button.text() == "单张导出" and panel.batch_export_button.text() == "批量导出"
     assert panel.export_format is section.format
     for widget in (panel.export_format, panel.directory, panel.choose_directory, panel.export_button, panel.batch_export_button):
@@ -57,7 +59,7 @@ def test_color_tab_owns_development_and_navigates_all_groups(window, tmp_path, m
     for expanded in (False, True, False):
         QTest.keyClick(panel.expand_all if expanded else panel.collapse_all, Qt.Key.Key_Space)
         QApplication.processEvents()
-        assert all(g.is_expanded() == expanded for g in (section.denoise_group, section.lut_group, *panel.groups))
+        assert all(g.is_expanded() == expanded for g in (*section.groups, *panel.groups))
         assert section.preview_check.isVisible() and panel.export_button.isVisible()
         QTest.keyClick(panel.locate_curve, Qt.Key.Key_Space)
         _wait_until(lambda: not panel._reveal_timer.isActive() and curve.header_button.hasFocus())
@@ -76,13 +78,15 @@ def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_pat
     _wait_until(lambda: ready(s) and "35%" in window.preview_panel._preview_note)
     before = list(calls)
     recipe = x.value()
+    assert not x.cache_row.isVisible() and x.cache_toggle.isVisible()
+    x.cache_toggle.click()
     assert x.cache_row.isVisible() and not x.more.isChecked()
     x.more.click()
     assert x.cache_row.isVisible() and x.color.isVisible()
-    assert s.denoise_group.title() == "降噪与细节"
-    assert s.lut_group.title() == "外观、PP 与 LUT"
-    denoise = (s.mode, x.recommend, s.luma, s.chroma, s.detail_check, s.sharpen, x.subject, x.capacity)
-    looks = (s.look, x.base, s.brand, s.brand_strength, x.more, x.gallery_toggle, x.color, s.import_button)
+    assert s.denoise_group.title() == "底图与降噪"
+    assert s.lut_group.title() == "风格与 LUT"
+    denoise = (s.mode, s.look, x.recommend, s.luma, s.chroma, s.detail_check, s.sharpen, x.subject, x.capacity)
+    looks = (x.base, s.brand, s.brand_strength, x.more, x.gallery_toggle, x.color, s.import_button)
     shared = (x.recipe, x.save, s.preview_check, x.compare, s.format, window.color_adjust_panel.directory, window.color_adjust_panel.export_button, window.color_adjust_panel.batch_export_button, s.status)
     for first, second in ((False, True), (True, False), (False, False)):
         s.denoise_group.set_expanded(first)
@@ -95,9 +99,12 @@ def test_denoise_and_lut_fold_independently_without_reprocessing(window, tmp_pat
     assert calls == before
     s.denoise_group.header_button.setFocus()
     QTest.keyClick(s.denoise_group.header_button, Qt.Key.Key_Tab)
+    assert s.pp.group.header_button.hasFocus()
+    QTest.keyClick(s.pp.group.header_button, Qt.Key.Key_Tab)
     assert s.lut_group.header_button.hasFocus()
-    QTest.keyClick(s.lut_group.header_button, Qt.Key.Key_Tab)
-    assert s.preview_check.hasFocus()
+    s.preview_check.setFocus()
+    QTest.keyClick(s.preview_check, Qt.Key.Key_Tab)
+    assert x.compare.hasFocus()
     assert s.preview_check.text() == "预览降噪与外观" and window.color_adjust_panel.export_button.text() == "单张导出"
     window.color_adjust_panel.export_button.click()
     _wait_until(lambda: s.status.text().startswith("已导出"))
@@ -358,7 +365,7 @@ def test_gallery_hover_does_not_select_and_personal_lut_confirm_delete(window, t
     assert local_lut_labels()
     g.remove.click()
     assert s.brand.currentData() == "" and key not in local_lut_labels() and source.exists()
-    assert s.brand.itemData(s.brand.count() - 1) == "x100vi-sepia"
+    assert s.brand.itemData(s.brand.count() - 1) == next(reversed(s.brand_labels))
     assert library.preferences()[1] == set()
 
 

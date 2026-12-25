@@ -23,18 +23,22 @@ from .rarity_badge import ColorButton
 X100VI_CATEGORY = "富士 X100VI 胶片模拟"
 
 
+def add_heading(combo, title):
+    """分组标题不参与选择和配方保存。"""
+    combo.addItem(title)
+    heading = combo.model().item(combo.count() - 1)
+    heading.setEnabled(False)
+    heading.setSelectable(False)
+    font = heading.font()
+    font.setBold(True)
+    heading.setFont(font)
+
+
 def add_brand_luts(combo):
-    """两个调色入口共用分组顺序。标题只作提示，不占用「无」的空字符串 ID。"""
     first_x100vi = next(iter(X100VI_LUTS))
     for key, label in BRAND_LUTS.items():
         if key == first_x100vi:
-            combo.addItem(X100VI_CATEGORY)
-            heading = combo.model().item(combo.count() - 1)
-            heading.setEnabled(False)
-            heading.setSelectable(False)
-            font = heading.font()
-            font.setBold(True)
-            heading.setFont(font)
+            add_heading(combo, X100VI_CATEGORY)
         combo.addItem(label, key)
         tip = (f"{X100VI_CATEGORY} · {X100VI_LUTS[key]}\n基于 RAWmakase 真机测量的 DR100 风格，适用于 SDR sRGB。"
                if key in X100VI_LUTS else "相机或胶片风格模拟，适用于显影后的 SDR sRGB 图像。")

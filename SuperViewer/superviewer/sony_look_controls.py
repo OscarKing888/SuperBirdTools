@@ -59,7 +59,10 @@ class LookControls:
         self.recipe = _combo(p, "显影配方", 10)
         self.save = QPushButton("存为…", p)
         self.save.setToolTip("保存降噪和外观设置，供其他照片使用。下方调色步骤另行保存。")
-        self.recipe_row = _row(p, self.recipe, self.save)
+        self.xmp = QPushButton("XMP", p)
+        self.xmp.setCheckable(True)
+        self.xmp.setToolTip("显影配方的保存、恢复与导入，包含降噪、PP 和风格。")
+        self.recipe_row = _row(p, self.recipe, self.save, self.xmp)
         self.name = QLineEdit(p)
         self.name.setPlaceholderText("输入新配方名称")
         self.name.setAccessibleName("配方名称")
@@ -70,7 +73,10 @@ class LookControls:
         self._confirming = None
 
         p = section.denoise_group.body
-        self.recommend = QPushButton("按照片推荐", p)
+        self.recommend = QPushButton("推荐降噪", p)
+        self.cache_toggle = QCheckBox("磁盘缓存设置", p)
+        self.cache_toggle.toggled.connect(section._controls)
+        self.tools = _row(p, self.recommend, self.cache_toggle, wrap=True)
         self.recommend.setToolTip("在后台测量 ISO、暗部噪声和局部纹理，点击后应用推荐参数。")
         self.subject = QCheckBox("智能主体保护", p)
         self.subject.setToolTip("保护鸟体纹理，按局部反差调整锐化。未检出鸟时沿用全图设置。")
@@ -102,9 +108,11 @@ class LookControls:
         self.base_strength = strength_editor(p, "配置强度", 100)
         self.import_base = QPushButton("导入基础校色 .cube…", p)
         self.import_base.clicked.connect(lambda: section._choose_lut(base=True))
-        self.more = QCheckBox("高级选项", p)
+        self.more = QCheckBox("混合与校色", p)
         self.gallery_toggle = QCheckBox("浏览风格", p)
-        self.switches = _row(p, self.more, self.gallery_toggle, section.import_button, wrap=True)
+        self.switches = _row(p, self.gallery_toggle, section.import_button, self.more, wrap=True)
+        self.layer_button = QPushButton("附加 LUT 调色步骤…", p)
+        self.layer_button.setToolTip("在下方有序调色步骤中再叠加一层 LUT，可独立关闭、移动和撤销。")
         self.color = strength_editor(p, "色彩强度", 100)
         self.light = strength_editor(p, "明暗强度", 100)
         self.highlights = QCheckBox("保护高光", p)
@@ -336,7 +344,10 @@ class LookControls:
         more = self.more.isChecked()
         if not show:
             self.editor.hide()
-        self.recommend.setVisible(show)
+        self.tools.setVisible(show)
+        self.cache_toggle.setVisible(s.mode.currentData() == "denoise")
+        s._row_visible(self.base, show and (more or bool(self.base.currentData())))
+        self.layer_button.setVisible(show and more)
         self.subject.setVisible(adaptive and show)
         s._row_visible(self.background, show and adaptive and self.subject.isChecked())
         s._row_visible(self.mask_row, show and masks)
@@ -345,8 +356,8 @@ class LookControls:
         self.import_base.setEnabled(enabled and not s._import_job)
         for field in (self.protection, self.color, self.light):
             s._row_visible(field, show and more and brand)
-        s._row_visible(self.cache_row, show and s.mode.currentData() == "denoise")
-        for control in (self.recipe_row, self.editor, self.recommend, self.base, self.base_strength, self.switches,
+        s._row_visible(self.cache_row, show and self.cache_toggle.isChecked() and s.mode.currentData() == "denoise")
+        for control in (self.recipe_row, self.editor, self.tools, self.layer_button, self.base, self.base_strength, self.switches,
                         self.protection, self.background, self.color, self.light, self.subject, self.mask_row,
                         self.cache_row, self.compare):
             control.setEnabled(enabled)

@@ -134,7 +134,7 @@ class LookGallery(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.category = _combo(self, "风格分类", 16)
-        self.category.addItems(["全部风格", "收藏", X100VI_CATEGORY, "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
+        self.category.addItems(["全部风格", "收藏", X100VI_CATEGORY, "内置滤镜", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
@@ -194,6 +194,19 @@ class LookGallery(QWidget):
         self.manage.setVisible(key.startswith("local-"))
         self.name.setText(s.brand_labels.get(key, "").removeprefix(LOCAL_LABEL_PREFIX))
 
+    def sync_selection(self):
+        # 切换下拉框或恢复配方时立即同步缩略图和收藏目标，不必等待全图完成。
+        if self.isHidden():
+            return
+        key = self.s.brand.currentData() or ""
+        if key != self._key:
+            self._selected(key)
+        item = self._items.get(key)
+        if item is not None:
+            self.strip.setCurrentItem(item)
+        else:
+            self.strip.setCurrentRow(-1)
+
     def refresh(self):
         self._viewport_timer.stop()
         self._icon_request = None
@@ -209,6 +222,8 @@ class LookGallery(QWidget):
             # 分类按内置 ID 判断，个人 LUT 改成相同名称也不会混入实测组。
             if label == X100VI_CATEGORY:
                 match = key in X100VI_LUTS
+            elif label == "内置滤镜":
+                match = key.startswith("effect-")
             elif label == "收藏":
                 match = key in s.extra.favorites
             else:
@@ -219,10 +234,8 @@ class LookGallery(QWidget):
             item.setToolTip(name)
             item.setData(_ROLE, key)
             available[key] = item
-        current = s.brand.currentData() or ""
-        self._selected(current)
-        if current in available:
-            self.strip.setCurrentItem(available[current])
+        self._selected(s.brand.currentData() or "")
+        self.sync_selection()
         if not available:
             item = QListWidgetItem("暂无收藏" if label == "收藏" else "此分类暂无风格", self.strip)
             item.setFlags(getattr(Qt, "ItemFlag", Qt).NoItemFlags)
