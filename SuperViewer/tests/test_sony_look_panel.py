@@ -43,7 +43,7 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
         pixels = np.full((48, 64, 3), [red, 72, 52], np.uint16) * 257
         if brand_lut and brand_strength:
             np.save(folder / "brand-base.npy", pixels)
-            if brand_lut.startswith("local-"):
+            if brand_lut.startswith(("local-", "x100vi-")):
                 pixels = apply_brand_lut(pixels, brand_lut)
             else:
                 red_values = {"bird_n": 96, "land_f": 173, "fuji-pro400h": 194, "fuji-astia-100f": 182}
@@ -109,11 +109,16 @@ def test_embedded_camera_look_is_a_separate_raw_choice(window, tmp_path, monkeyp
     ("land_f", "富士 Velvia", 173),
     ("fuji-pro400h", "富士 Pro 400H", 194),
     ("fuji-astia-100f", "富士 Astia 100F", 182),
+    ("x100vi-reala-ace", "X100VI · REALA ACE", 226),
 ])
 def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_path, monkeypatch, key, label, red):
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
-    assert [section.brand.itemData(i) for i in range(section.brand.count())] == ["", *ui.BRAND_LUTS]
+    combo = section.brand
+    heading = combo.findText("富士 X100VI 胶片模拟")
+    assert heading == combo.findData("x100vi-reala-ace") - 1 and heading > 0
+    assert not combo.model().item(heading).isEnabled() and combo.itemData(heading) is None
+    assert [combo.itemData(i) for i in range(combo.count()) if i != heading] == ["", *ui.BRAND_LUTS]
     assert not section.brand_strength.isEnabled() and section.brand_strength.value() == 100
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     _wait_until(lambda: "尼康 Standard" in preview._preview_note)

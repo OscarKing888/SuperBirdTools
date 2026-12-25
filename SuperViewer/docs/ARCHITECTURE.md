@@ -681,6 +681,8 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 人像收录 LUT Archive 作者 shisongsong 独立设计的富士 Pro 400H、Astia 100F 胶片风格，两份原始文件与 MIT 许可随包提供。[文件来源与校验值](../../app_common/photo_edit/lut_archive/SOURCES.md)
 
+「富士 X100VI 胶片模拟」收录 20 张从 RAWmakase 的 X100VI DR100 测量数据转换的 33³ SDR sRGB 色表。[来源和转换说明](../../app_common/photo_edit/fuji_x100vi/SOURCES.md) · [MIT 许可](../../app_common/photo_edit/fuji_x100vi/LICENSE-RAWmakase.txt)。[下拉分组](../superviewer/photo_edit_forms.py)和[浏览风格](../superviewer/sony_look_gallery.py)共用 `X100VI_LUTS` 中的稳定 ID。试用时可从「无机内外观」开始，关闭 PP 和额外校色，选择 `x100vi-reala-ace`。采集工具与个人库均无需初始化。缩略图由后台逐项生成，主线程按请求身份、照片版本和当前配方过滤迟到结果。[品牌 LUT 模块](../../app_common/photo_edit/brand_luts.py)按内置 ID 缓存渲染参数，个人库和动态色表不使用该缓存。
+
 [内置预设](../../app_common/photo_edit/brand_luts.py)使用文件名作为配方 ID。显影阶段还支持导入适用于 SDR sRGB 的本地 `.cube`。[个人 LUT 库](../../app_common/photo_edit/local_luts.py)在用户状态目录的 `LUTs/library.sqlite3` 中保存原始字节和名称，以原文件 SHA-256 生成稳定 ID。在显影子进程中解析并验证成功后写入，重复导入时复用同一项，读取时校验内容。源文件移动、改名以及应用升级后均可复用。
 
 显影分组和调色步骤导入 `.cube` 共用 `checked_cube_data()`，检查尺寸声明、输入范围和 RGB 列数，再由原生解析器核对数据。支持独立的 1D 或 3D 表，组合表会明确提示。调色页在已启用的颜色查找步骤位置执行色表，可直接处理独立 PNG、TIFF 等输入。

@@ -13,11 +13,32 @@ except ImportError:
     from PyQt5.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QHBoxLayout, QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox
 
 from app_common.collapsible_section import CollapsibleSection
-from app_common.photo_edit.brand_luts import BRAND_LUTS
+from app_common.photo_edit.brand_luts import BRAND_LUTS, X100VI_LUTS
 from app_common.photo_edit.catalog import (CAMERA_GROUPS,COLOR_BANDS,HUE_BANDS,GRADE_WHEELS,VIGNETTE_STYLES,
     camera_defaults,normalize_camera,adjustment_defaults,normalize_adjustment)
 from app_common.photo_edit.qt_controls import ScalarEditor, ToneCurveEditor, ColorWheel
 from .rarity_badge import ColorButton
+
+
+X100VI_CATEGORY = "富士 X100VI 胶片模拟"
+
+
+def add_brand_luts(combo):
+    """两个调色入口共用分组顺序。标题只作提示，不占用「无」的空字符串 ID。"""
+    first_x100vi = next(iter(X100VI_LUTS))
+    for key, label in BRAND_LUTS.items():
+        if key == first_x100vi:
+            combo.addItem(X100VI_CATEGORY)
+            heading = combo.model().item(combo.count() - 1)
+            heading.setEnabled(False)
+            heading.setSelectable(False)
+            font = heading.font()
+            font.setBold(True)
+            heading.setFont(font)
+        combo.addItem(label, key)
+        tip = (f"{X100VI_CATEGORY} · {X100VI_LUTS[key]}\n基于 RAWmakase 真机测量的 DR100 风格，适用于 SDR sRGB。"
+               if key in X100VI_LUTS else "相机或胶片风格模拟，适用于显影后的 SDR sRGB 图像。")
+        combo.setItemData(combo.count() - 1, tip, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
 
 
 def form_layout(widget):
@@ -291,21 +312,18 @@ class AdjustmentForm(ParameterForm):
             self.check(body,"单色","monochrome")
         elif kind=="colorLookup":
             from app_common.photo_edit.native import backend
-            choices = [("","无")]
+            combo = self.choice(body, "内置外观", [("", "无")])
+            add_brand_luts(combo)
             try:
                 looks = json.loads(backend().info_json())["looks"]
-                choices.extend(BRAND_LUTS.items())
-                choices += [(item[0],item[1]) for item in looks]
+                if looks:
+                    combo.insertSeparator(combo.count())
+                for key, label, *_ in looks:
+                    combo.addItem(label, key)
             except Exception as exc:
                 note = QLabel(str(exc),self)
                 note.setWordWrap(True)
                 body.addRow(note)
-            combo = self.choice(body,"内置外观",choices)
-            for key in BRAND_LUTS:
-                index = combo.findData(key)
-                if index >= 0:
-                    combo.setItemData(index, "相机或胶片风格模拟，适用于显影后的 SDR sRGB 图像。",
-                                      getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
             combo.currentIndexChanged.disconnect(self.refresh)
             def choose():
                 candidate = dict(self.values,builtin=combo.currentData(),asset=None)

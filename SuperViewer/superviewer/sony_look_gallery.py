@@ -20,8 +20,10 @@ except ImportError:
                                   QListWidgetItem, QListView)
 
 from app_common.image_processing_types import check_cancelled
+from app_common.photo_edit.brand_luts import X100VI_LUTS
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, local_lut_labels, update_local_lut
 from image_denoise.adaptive_detail import ADAPTIVE_IDS
+from .photo_edit_forms import X100VI_CATEGORY
 from .sony_look_controls import _row, _combo
 from .sony_look_library import set_favorite
 from .sony_look_strength import brand_rows
@@ -40,7 +42,7 @@ def _base(folder):
             record.get("denoise_detail_preset") in ADAPTIVE_IDS)
 
 
-def thumbnails(folder, keys, layers, strength, stop, *, viewport=None):
+def thumbnails(folder, keys, layers, strength, stop, *, viewport=None, publish=None):
     import cv2
 
     check_cancelled(stop)
@@ -66,9 +68,14 @@ def thumbnails(folder, keys, layers, strength, stop, *, viewport=None):
             styled = _apply_layer(rgb, key, strength, False, stop, layers=layers, alpha=alpha)
             pixels = (styled >> 8).astype(np.uint8)
             fmt = getattr(QImage, "Format", QImage).Format_RGB888
-            images[key] = QImage(pixels.data, *size, pixels.strides[0], fmt).copy()
+            image = QImage(pixels.data, *size, pixels.strides[0], fmt).copy()
         except (ValueError, OSError, sqlite3.Error) as exc:
-            images[key] = str(exc)
+            image = str(exc)
+        if publish is None:
+            images[key] = image
+        else:
+            check_cancelled(stop)
+            publish(key, image)
     return images
 
 
@@ -83,7 +90,9 @@ class _Strip(QListWidget):
     left = pyqtSignal()
 
     def update_grid(self):
-        self.setGridSize(QSize(135, 86 + self.fontMetrics().height()))
+        metrics = self.fontMetrics()
+        width = max(metrics.horizontalAdvance(name) for name in X100VI_LUTS.values())
+        self.setGridSize(QSize(max(135, width + 16), 86 + metrics.height()))
         self.setFixedHeight(self.gridSize().height() + self.horizontalScrollBar().sizeHint().height() + 12)
 
     def changeEvent(self, event):
@@ -103,6 +112,8 @@ class _Strip(QListWidget):
 
 
 class LookGallery(QWidget):
+    _icon_ready = pyqtSignal(object, str, object)
+
     def __init__(self, section):
         super().__init__(section.lut_group.body)
         self.s = s = section
@@ -115,13 +126,15 @@ class LookGallery(QWidget):
         self._viewport_timer.setSingleShot(True)
         self._viewport_timer.timeout.connect(self._icons)
         self._items = {}
+        self._icon_request = None
+        self._icon_ready.connect(self._show_icon)
         self._region = None
         self._key = ""
         self._delete = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.category = _combo(self, "风格分类")
-        self.category.addItems(["全部风格", "收藏", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
+        self.category = _combo(self, "风格分类", 16)
+        self.category.addItems(["全部风格", "收藏", X100VI_CATEGORY, "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
@@ -183,6 +196,7 @@ class LookGallery(QWidget):
 
     def refresh(self):
         self._viewport_timer.stop()
+        self._icon_request = None
         self.s._stop_helpers("thumbnails")
         if self.isHidden():
             return
@@ -192,10 +206,16 @@ class LookGallery(QWidget):
         label = self.category.currentText()
         self._items = available = {}
         for key, name in s.brand_labels.items():
-            if not (label == "全部风格" or (label == "收藏" and key in s.extra.favorites)
-                    or label != "收藏" and label in name):
+            # 分类按内置 ID 判断，个人 LUT 改成相同名称也不会混入实测组。
+            if label == X100VI_CATEGORY:
+                match = key in X100VI_LUTS
+            elif label == "收藏":
+                match = key in s.extra.favorites
+            else:
+                match = label == "全部风格" or label in name or (label == "富士" and key in X100VI_LUTS)
+            if not match:
                 continue
-            item = QListWidgetItem(name.split(" · ", 1)[-1], self.strip)
+            item = QListWidgetItem(X100VI_LUTS.get(key, name.split(" · ", 1)[-1]), self.strip)
             item.setToolTip(name)
             item.setData(_ROLE, key)
             available[key] = item
@@ -227,23 +247,29 @@ class LookGallery(QWidget):
             return
         self._region = viewport
 
-        def loaded(images):
-            if key != s._selection() or self.isHidden() or available is not self._items:
-                return
-            for lut, image in images.items():
-                item = available[lut]
-                if isinstance(image, str):
-                    item.setToolTip(image)
-                    continue
-                # 系统默认会给已选图标套上高亮色，干扰对 LUT 原色的判断。保留文字选中态。
-                pixmap = QPixmap.fromImage(image)
-                icon = QIcon(pixmap)
-                icon.addPixmap(pixmap, getattr(QIcon, "Mode", QIcon).Selected)
-                item.setIcon(icon)
+        # 冷启动时逐张发布，先显示当前风格。后台只创建 QImage，图标由主线程更新。
+        self._icon_request = (s._revision, key)
+        keys = sorted(available, key=lambda lut: lut != key.brand_lut)
+        function = partial(thumbnails, Path(result.workspace.name), keys, key.layers,
+                           int(s.brand_strength.value()), viewport=viewport,
+                           publish=partial(self._icon_ready.emit, self._icon_request))
+        s.background("thumbnails", function, lambda _: None, resources=(result.workspace,))
 
-        function = partial(thumbnails, Path(result.workspace.name), tuple(available),
-                           key.layers, int(s.brand_strength.value()), viewport=viewport)
-        s.background("thumbnails", function, loaded, resources=(result.workspace,))
+    def _show_icon(self, request, lut, image):
+        s = self.s
+        # 切换照片、分类或缩放区域后，旧请求已排队的信号也要丢弃。
+        if (request is not self._icon_request or self.isHidden() or s._suspended or s._closing
+                or request[0] != s._revision or request[1] != s._selection()):
+            return
+        item = self._items[lut]
+        if isinstance(image, str):
+            item.setToolTip(image)
+            return
+        # 系统默认会给已选图标套上高亮色，干扰对 LUT 原色的判断。保留文字选中态。
+        pixmap = QPixmap.fromImage(image)
+        icon = QIcon(pixmap)
+        icon.addPixmap(pixmap, getattr(QIcon, "Mode", QIcon).Selected)
+        item.setIcon(icon)
 
     def choose(self, item):
         self.cancel_hover()
@@ -287,6 +313,8 @@ class LookGallery(QWidget):
                         if box.findData(key) >= 0:
                             box.removeItem(box.findData(key))
                 s.brand_labels.pop(key, None)
+                if not labels and s.brand.itemData(s.brand.count() - 1) is None:
+                    s.brand.removeItem(s.brand.count() - 1)  # 删除末尾的个人库分隔线
                 s.extra.favorites.discard(key)
                 set_favorite(key, False)
                 s._settings_changed()

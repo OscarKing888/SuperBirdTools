@@ -40,12 +40,13 @@ def test_heif_catalogue_never_looks_for_a_paired_raw_or_decodes(tmp_path, monkey
     assert info["external"] is None and info["local_luts"]["local-1"] == "旅行"
 
 
-def test_hif_pp_brand_and_cache_are_bound_to_the_selected_file(tmp_path):
+@pytest.mark.parametrize("brand", ["bird_n", "x100vi-reala-ace"])
+def test_hif_pp_brand_and_cache_are_bound_to_the_selected_file(tmp_path, brand):
     photo = tmp_path / "独立成片.HIF"
     write_hif(photo)
     original = photo.read_bytes()
     args = ["render", "--mode", "heif", "--raw", str(photo), "--folder", str(tmp_path),
-            "--pp", "reala_ace_a", "--pp-wb", "--brand-lut", "bird_n", "--keep-brand-base", "--no-proxy"]
+            "--pp", "reala_ace_a", "--pp-wb", "--brand-lut", brand, "--keep-brand-base", "--no-proxy"]
     assert worker.main(args) == 0
     record = json.loads((tmp_path / "result.json").read_text("utf-8"))
     assert record["look"] == AS_SHOT and len(record["inputs"]) == 1 and "保留" in record["pp_wb_note"]
@@ -61,10 +62,11 @@ def test_hif_pp_brand_and_cache_are_bound_to_the_selected_file(tmp_path):
     dest = tmp_path / "合成.tif"
     worker.export(tmp_path, dest, brand_strength=45)
     actual = tifffile.imread(dest)
-    target = (pp.astype("u4") * 55 + apply_brand_lut(pp, "bird_n").astype("u4") * 45 + 50) // 100
+    target = (pp.astype("u4") * 55 + apply_brand_lut(pp, brand).astype("u4") * 45 + 50) // 100
     assert actual.dtype == np.uint16
     np.testing.assert_array_equal(actual, target)
     restored = read_look(dest, running)
+    assert restored.brand == brand
     assert restored.mode == "heif" and restored.strength == 45 and restored.layers.pp.use_wb
     assert photo.read_bytes() == original and not photo.with_suffix(".xmp").exists()
     photo.write_bytes(b"changed")

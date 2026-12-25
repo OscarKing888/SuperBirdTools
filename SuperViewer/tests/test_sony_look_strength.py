@@ -170,7 +170,8 @@ def test_zero_skips_lut_and_old_masters_default_to_full_strength(tmp_path, monke
         read_look_preview(tmp_path, lambda: False, brand_strength=25)
 
 
-def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeypatch):
+@pytest.mark.parametrize("lut", ["fuji-astia-100f", "x100vi-reala-ace", "x100vi-acros-r"])
+def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeypatch, lut):
     from app_common import image_pixels
     from app_common.photo_edit.brand_luts import apply_brand_lut
 
@@ -180,8 +181,8 @@ def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeyp
     monkeypatch.setattr(worker, "catalogue", lambda _: pytest.fail("基础显影不依赖索尼表"))
     monkeypatch.setattr(image_pixels, "decode_image", lambda _: SimpleNamespace(rgb=base.astype(np.float32) / 65535))
     worker.render(raw, worker.NO_LOOK, "raw", tmp_path, write_proxy=False,
-                  brand_lut="fuji-astia-100f", keep_brand_base=True)
-    full = apply_brand_lut(base, "fuji-astia-100f")
+                  brand_lut=lut, keep_brand_base=True)
+    full = apply_brand_lut(base, lut)
     assert not np.array_equal(base, full)
     np.testing.assert_array_equal(np.load(tmp_path / "brand-base.npy"), base)
     result = tmp_path / "基础显影.tif"
@@ -190,7 +191,7 @@ def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeyp
     np.testing.assert_array_equal(tifffile.imread(result), expected)
     xmp = ET.parse(result.with_suffix(".xmp"))
     assert xmp.find(".//{*}sony_creative_look") is None and xmp.find(".//{*}denoise_luma_strength") is None
-    assert xmp.find(".//{*}brand_lut").text == "fuji-astia-100f"
+    assert xmp.find(".//{*}brand_lut").text == lut
     assert xmp.find(".//{*}brand_lut_strength").text == "35"
 
 

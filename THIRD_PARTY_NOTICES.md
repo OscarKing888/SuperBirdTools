@@ -45,3 +45,10 @@ The following components remain subject to their own upstream licenses and notic
 SuperViewer uses [sony-arw-decoder v0.1.0](https://github.com/751K/sony-arw-decoder/releases/tag/v0.1.0)
 under the MIT license. The platform wheel's distribution metadata, including its LICENSE, is collected
 with the decoder. Creative Look parameters are read from the selected photographer's ARW.
+
+## X100VI film simulation LUTs
+
+The 20 SDR sRGB LUTs in `app_common/photo_edit/fuji_x100vi/` are derived from the
+[X100VI measurements](https://github.com/pch/rawmakase/blob/057a553db802d91ef2f5214962ac3c7b1931702a/scripts/film-looks/x100vi/lattice.npz)
+by RAWmakase contributors (2026). The [MIT license](app_common/photo_edit/fuji_x100vi/LICENSE-RAWmakase.txt)
+and conversion notes are packaged with the LUTs. These independent approximations carry no Fujifilm endorsement.

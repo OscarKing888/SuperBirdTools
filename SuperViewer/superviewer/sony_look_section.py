@@ -27,7 +27,7 @@ from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields, strength_editor
 from .photo_edit_controller import EditWorker
-from .photo_edit_forms import form_layout
+from .photo_edit_forms import add_brand_luts, form_layout
 from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY, is_heif
 from .sony_look_controls import LookControls
 from .sony_look_compare import LookComparison
@@ -184,9 +184,8 @@ class SonyLookSection(QWidget):
             selector.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
             selector.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, selector.sizePolicy().verticalPolicy())
         self.brand.addItem("无", "")
-        for key, label in BRAND_LUTS.items():
-            self.brand.addItem(label, key)
-        self.brand.setToolTip("在显影后的 sRGB 图像上应用拍鸟、风景或人像风格。")
+        add_brand_luts(self.brand)
+        self.brand.setToolTip("在已显影的 sRGB 图像上应用风格。勾选「浏览风格」可按分类预览富士 X100VI 等色表。")
         self.brand_strength = strength_editor(looks, "LUT 强度", 100)
         self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
         self.luma, self.chroma = denoise_strength_fields(denoise, get_runtime_user_options())
@@ -336,6 +335,8 @@ class SonyLookSection(QWidget):
         # 很长的下载文件名可以在列表内查看，不应把整个侧栏撑宽。
         self.brand.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
         self.brand.setMinimumContentsLength(16)
+        if not any(k.startswith("local-") for k in self.brand_labels):
+            self.brand.insertSeparator(self.brand.count())
         for key, label in labels.items():
             if self.brand_labels.get(key) == label:
                 continue

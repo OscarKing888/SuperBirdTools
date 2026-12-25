@@ -9,7 +9,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QPushButton, QScrollArea
 
-from app_common.photo_edit.brand_luts import brand_lut_path
+from app_common.photo_edit.brand_luts import X100VI_LUTS, brand_lut_path
 from app_common.photo_edit.local_luts import import_local_lut, local_lut_labels
 from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.types import DenoiseCancelled
@@ -174,14 +174,15 @@ def test_profile_follows_current_raw_and_camera_look_exclusion(window, tmp_path,
     assert x.base.findData(PROFILE_KEY) < 0 and x.recipe.findData(name) < 0
 
 
-def test_preset_save_restoration_custom_chroma_and_selection_batch(window, tmp_path, monkeypatch):
+@pytest.mark.parametrize("brand", ["bird_f", "x100vi-reala-ace"])
+def test_preset_save_restoration_custom_chroma_and_selection_batch(window, tmp_path, monkeypatch, brand):
     s, photo, _ = _open(window, tmp_path, monkeypatch, choose=None)
     tools = s.extra
     key = import_local_lut(brand_lut_path("bird_n"))
     s._add_local_luts(local_lut_labels())
     layers = LookLayers(base_lut=key, base_strength=77, protect_detail=True, background=83,
                         color=72, light=26, highlights=True, protect_color=True, refine=True)
-    recipe = LookRecipe(luma=58, chroma=99, sharpen=39, brand="bird_f", strength=28, layers=layers, fmt="png8")
+    recipe = LookRecipe(luma=58, chroma=99, sharpen=39, brand=brand, strength=28, layers=layers, fmt="png8")
     tools.apply(recipe)
     assert tools.value() == recipe
     assert s.luma.slider.value() == 58 and tools.base_strength.slider.value() == 77
@@ -267,6 +268,55 @@ def test_gallery_samples_same_zoomed_region_of_source_and_subject_mask(monkeypat
     assert image.pixelColor(0, 0).red() == 255
 
 
+def test_x100vi_gallery_only_lists_builtin_films_and_keeps_favorites(window, tmp_path, monkeypatch):
+    s, _, _ = _open(window, tmp_path, monkeypatch)
+    _wait_until(lambda: ready(s))
+    source = tmp_path / "富士 X100VI 胶片模拟.cube"
+    source.write_bytes(brand_lut_path("x100vi-reala-ace").read_bytes())
+    local = import_local_lut(source)
+    s._add_local_luts(local_lut_labels())
+    from SuperViewer.superviewer import sony_look_gallery as gallery
+
+    before = s._selection()
+    second = threading.Event()
+    resume = threading.Event()
+    render = gallery._apply_layer
+
+    def hold_second(rgb, key, *args, **kwargs):
+        if key == "x100vi-provia":
+            second.set()
+            assert resume.wait(10)
+        return render(rgb, key, *args, **kwargs)
+
+    monkeypatch.setattr(gallery, "_apply_layer", hold_second)
+    g = s.gallery
+    g.category.setCurrentText("富士 X100VI 胶片模拟")
+    s.extra.gallery_toggle.click()
+    assert local.startswith("local-") and local not in g._items
+    assert tuple(g._items) == tuple(X100VI_LUTS) and g.strip.count() == 20
+    assert g.strip.item(0).text() == "REALA ACE"
+    try:
+        _wait_until(lambda: second.is_set() and not g.strip.item(0).icon().isNull())
+        assert g.strip.item(1).icon().isNull()
+    finally:
+        resume.set()
+    _wait_until(lambda: all(not item.icon().isNull() for item in g._items.values()), timeout=20)
+    old = g._icon_request
+    assert s._selection() == before
+    g.choose(g.strip.item(0))
+    _wait_until(lambda: ready(s))
+    assert s.brand.currentData() == "x100vi-reala-ace" and not g.manage.isVisible()
+    g.favorite.click()
+    g.category.setCurrentText("收藏")
+    assert list(g._items) == ["x100vi-reala-ace"]
+    g._show_icon(old, "x100vi-provia", "上一组中迟到的结果")
+    assert g.strip.item(0).toolTip() == "X100VI · REALA ACE"
+    g.category.setCurrentText("富士")
+    assert {"bird_f", "land_f", "fuji-astia-100f", "x100vi-reala-ace"} <= g._items.keys()
+    g.category.setCurrentText("本地")
+    assert list(g._items) == [local] and s._selection().brand_lut == "x100vi-reala-ace"
+
+
 def test_gallery_hover_does_not_select_and_personal_lut_confirm_delete(window, tmp_path, monkeypatch):
     s, _, _ = _open(window, tmp_path, monkeypatch)
     _wait_until(lambda: ready(s))
@@ -308,6 +358,7 @@ def test_gallery_hover_does_not_select_and_personal_lut_confirm_delete(window, t
     assert local_lut_labels()
     g.remove.click()
     assert s.brand.currentData() == "" and key not in local_lut_labels() and source.exists()
+    assert s.brand.itemData(s.brand.count() - 1) == "x100vi-sepia"
     assert library.preferences()[1] == set()
 
 

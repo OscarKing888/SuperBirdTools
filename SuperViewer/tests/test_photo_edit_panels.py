@@ -79,6 +79,9 @@ def test_brand_looks_use_existing_color_lookup_recipe_and_undo(panels):
     group.enabled.click()
     combo = group.form.findChild(QComboBox)
     assert combo.currentData() == "" and combo.findData("warm") >= 0
+    heading = combo.findText("富士 X100VI 胶片模拟")
+    assert heading == combo.findData("x100vi-reala-ace") - 1 and heading > 0
+    assert not combo.model().item(heading).isSelectable()
     for key, label in BRAND_LUTS.items():
         combo.setCurrentIndex(combo.findData(key))
         params = controller.session().state.current.recipe.steps[0].params
