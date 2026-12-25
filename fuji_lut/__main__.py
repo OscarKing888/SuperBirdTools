@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from .models import BODIES, XM5, XT5
+from .models import BODIES, XM5, XT5, model_name
 from .workflow import DEFAULT, Job, ROOT, chart, default_chart, run
 
 
@@ -23,7 +23,7 @@ def main(argv=None):
                               ("capture", "USB 显影并提取 33³ LUT"),
                               ("finish", "由 X RAW STUDIO 返回的 JPEG 提取 33³ LUT")):
         mode = modes.add_parser(action, help=help_text)
-        mode.add_argument("--model", choices=BODIES, help="目标机型，批量默认 X-T5，单项默认 X-M5，指定 RAF 时自动识别")
+        mode.add_argument("--model", type=model_name, choices=BODIES, help="目标机型，批量默认 X-T5，单项默认 X-M5，指定 RAF 时自动识别")
         mode.add_argument("--output", type=Path, default=ROOT, help="采集结果父目录")
         if action != "selftest":
             mode.add_argument("--raf", type=Path, required=action == "prepare",

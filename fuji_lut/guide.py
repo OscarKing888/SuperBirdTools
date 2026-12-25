@@ -163,8 +163,8 @@ class Guide:
         self.armed = False
         p.section.set_expanded(True)
         p.status.setText("需要一张匹配的 RAF")
-        tip = (reason + "\n请选择带 capture.json 的 SBT00001.RAF，或这台相机的横向 3:2、L、"
-               "DR100、14 位未压缩 RAF。向导会在副本中制作色卡，然后自动继续。")
+        tip = (reason + "\n请选择带 capture.json 的 SBT00001.RAF，或这台相机的"
+               f"{BODIES[p._model].template_hint}。向导会在副本中制作色卡，然后自动继续。")
         if p._model == XT50.name:
             tip += ("\n没有镜头时，可在「按钮/拨盘设置」中开启「无镜头拍摄」，"
                     "盖好机身盖，选日光白平衡拍一张，再将 RAF 复制到电脑。")
@@ -254,7 +254,7 @@ class Guide:
             body = BODIES[p._model]
             self._card_location()
             text = (f"在 X RAW STUDIO 用色卡 {TARGET} 切到 {step.film}，导出 JPEG 精细，"
-                    f"{body.width} × {body.height}、sRGB、DR100、原片白平衡，保留 EXIF。"
+                    f"L {body.ratio}（{body.width} × {body.height}）、sRGB、DR100、原片白平衡，保留 EXIF。"
                     "曝光、白平衡偏移、高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。"
                     "关闭颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先。\n"
                     f"保存到 {p.jpeg_folder.text()}\n{step.message}")

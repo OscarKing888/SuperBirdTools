@@ -204,7 +204,7 @@ def test_cancel_and_failed_usb_return_do_not_publish(tmp_path, monkeypatch):
         yield None, {"model": "X-M5"}
 
     monkeypatch.setattr(camera, "camera", fake)
-    monkeypatch.setattr(camera, "convert", lambda *_: b"bad jpeg")
+    monkeypatch.setattr(camera, "convert", lambda *_, **__: b"bad jpeg")
     monkeypatch.setattr(workflow, "load_target", lambda _: (b"raf", {"seed": 1, "model": "X-M5"}))
     monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "library"))
     job = workflow.Job("capture", tmp_path / workflow.TARGET, output=tmp_path, install=True)

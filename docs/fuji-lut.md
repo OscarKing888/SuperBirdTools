@@ -1,6 +1,6 @@
 # 富士 3D LUT 采集
 
-在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别 X-T50、X-T5 或 X-M5、选卡、切换胶片、校验并将 33³ SDR sRGB 色表逐项加入个人库。无需先选照片，已有调色配方保持原样。
+在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别所连接的机身，选用对应色卡，逐个切换胶片并校验回图，将 33³ SDR sRGB 色表逐项加入个人库。无需先选照片，已有调色配方保持原样。
 
 面板已内置采集流程，无需打开终端或执行脚本。要单独使用工具，仍可双击仓库根目录的 `FujiLUT.command`（macOS）或 `FujiLUT.bat`（Windows）。所有入口调用同一套处理程序。
 
@@ -9,9 +9,23 @@
 - **X-T50** 自带 REALA ACE 等 20 种模式。只为采集可以租单机身，带机身盖、充满电的 NP-W126S 电池、USB-C 数据线，另备 SD 卡和读卡器，便于临时制卡。记录租借时的设置，结束后恢复。无需转动胶片模拟拨盘，也不需要重拍 Sony 的照片。[X-T50 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t50/specifications/) · [X-T50 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t50/)
 - **仅 X-T5** 采集 REALA ACE 需要 4.00 或以上固件。低版本被识别后，工具会提示缺项，继续处理其余 19 种。工具不会升级固件或写入自定义档位。[X-T5 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/)
 - 预留几 GB 磁盘空间，保存全尺寸 JPEG、色表和校验记录。可提前安装 [FUJIFILM X RAW STUDIO](https://www.fujifilm-x.com/global/support/download/software/x-raw-studio/) 备用。自动采集时请将它完全退出。
-- SuperViewer 自带这三款机身的独立色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
+- SuperViewer 自带下列五款机身的独立色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
 - **X-T50 无需提前拍照制卡。** 内置色卡采用 [Photography Blog 第 02 号 RAF 样片](https://www.photographyblog.com/reviews/fujifilm_x_t50_review) 的机身参数，原机记录为手动 DR100、ISO 125、曝光补偿 0、横向 3:2、14 位未压缩。缩略图和内嵌预览也显示本批色块。采集时必须使用机身实际显影的全尺寸 JPEG。详见[色卡来源与校验](../fuji_lut/charts/X-T50/来源.txt)。
 - 可先选「离线自检」。它通过合成 JPEG 验证采样、色表生成及 SuperViewer RGB16 回读，仅产生 `TEST-ONLY-33.cube`，不写个人库。预制卡、USB 协议和实际成色仍需在租来的机身上验证。
+
+### 五款内置色卡
+
+五份未压缩模板都保留相机原生的手动 DR100 记录。各卡的感光区、内嵌 JPEG 和 160 × 120 缩略图采用该卡自己的色块排列。机身参数来源见表中链接。不要把预览提取出来当作回传成片。
+
+| 机型与参数来源 | 感光度 | 位深 | 成片比例 | 显影回传尺寸 |
+| --- | ---: | ---: | --- | --- |
+| [X-T5](../fuji_lut/charts/X-T5/来源.txt) | ISO 125 | 14 位 | 3:2 | 7728 × 5152 |
+| [X-M5](../fuji_lut/charts/X-M5/来源.txt) | ISO 640 | 14 位 | 3:2 | 6240 × 4160 |
+| [X-T50](../fuji_lut/charts/X-T50/来源.txt) | ISO 125 | 14 位 | 3:2 | 7728 × 5152 |
+| [GFX100 II](../fuji_lut/charts/GFX100%20II/来源.txt) | ISO 80 | 16 位 | 4:3 | 11648 × 8736 |
+| [GFX100S II](../fuji_lut/charts/GFX100S%20II/来源.txt) | ISO 100 | 16 位 | 4:3 | 11648 × 8736 |
+
+两款 GFX 分别采用 Photography Blog 的 [GFX100 II 第 10 号样片](https://www.photographyblog.com/reviews/fujifilm_gfx_100_ii_review)和 [GFX100S II 第 23 号样片](https://www.photographyblog.com/reviews/fujifilm_gfx_100s_ii_review)的机身参数。两台的黑电平和白平衡独立校准，请勿混用色卡。USB 的大尺寸 4:3 编号参照[公开的 GFX 编码记录](https://github.com/zgrimz/fujifilm-ptp-reference/blob/main/docs/03-encodings.md)，尚待这两台机身实测。如自动转换不可用，请用下方的手动显影流程。
 
 ## 连接后一次采完
 
@@ -30,15 +44,15 @@
 | Monochrome | 标准、黄滤镜 Ye、红滤镜 R、绿滤镜 G | 4 |
 | 棕褐色 | Sepia | 1 |
 
-滤镜各自独立生成色表。三种机型按相同的模式清单处理，结果以实际机型命名。租 X-T50 得到 X-T50 版本，采集其他机型的版本需连接对应机身。[X-M5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-m5/specifications/) · [X-T5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t5/specifications/)
+滤镜各自独立生成色表。五款机型按相同的模式清单处理，结果以实际机型命名。租 X-T50 得到 X-T50 版本，采集其他机型的版本需连接对应机身。[X-M5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-m5/specifications/) · [X-T5 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t5/specifications/)
 
 ## 预制卡被拒绝或没有色卡
 
-向导会停在「检查色卡」。可以选已制作的 `SBT00001.RAF`，也可用所借机身自己的 **14 位未压缩、横向正立 3:2、L、无裁切、DR100** RAF 作模板。建议日光白平衡、偏移归零、镜头校正尽量少。可以用已有样本，不用重拍 Sony 场景。压缩和无损压缩 RAF 均不支持。点击「使用此 RAF 继续」，向导会自动制卡并回到采集。重新启动程序后，如使用自制卡请选择同一份文件。
+向导会停在「检查色卡」。可以选已制作的 `SBT00001.RAF`，也可用所借机身自己的 **未压缩、横向正立、L、无裁切、DR100** RAF 作模板。X 系列选 3:2、14 位，两款 GFX 选 4:3、14 或 16 位。建议日光白平衡、偏移归零、镜头校正尽量少。可以用已有样本，不用重拍 Sony 场景。压缩和无损压缩 RAF 均不支持。点击「使用此 RAF 继续」，向导会自动制卡并回到采集。重新启动程序后，如使用自制卡请选择同一份文件。
 
-先用 X-T50 内置色卡。若机身拒绝模板，或回传明确显示 DR200 或 DR400，USB 向导会停下并提示重新制卡。只租机身时可在「按钮/拨盘设置」开启「无镜头拍摄」，盖好机身盖，选日光白平衡和 DR100，将「RAW 录制」设为「未压缩」，按一次快门。用读卡器复制 RAF 到电脑，在向导中选它即可。[无镜头拍摄](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_setup/button-dial_setting/) · [选取未压缩 RAW](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_shooting/image_quality_setting/)
+先用对应机型的内置色卡。若机身拒绝模板，或回传明确显示 DR200 或 DR400，USB 向导会停下并提示重新制卡。只租机身时可在「按钮/拨盘设置」开启「无镜头拍摄」，盖好机身盖，选日光白平衡和 DR100，将「RAW 录制」设为「未压缩」，按一次快门。用读卡器复制 RAF 到电脑，在向导中选它即可。[无镜头拍摄](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_setup/button-dial_setting/) · [选取未压缩 RAW](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_shooting/image_quality_setting/)
 
-用自己的 RAF 制卡时，生成器只修改副本，在副本中替换感光区，将可识别的畸变、色差与暗角校正调为中性。自制卡仍带有模板的 EXIF、机身标识和内嵌预览，分享前留意隐私。自制卡的初始缩略图会显示模板照片，实际 RAW 显影后才会看到密集彩色色块。每次制作都会打乱色块排列以发现拿错批次。其他机型的公开模板可参考 [raw.pixls.us](https://raw.pixls.us/) 的 X-T5 样本 6124 和 X-M5 样本 7747。
+用自己的 RAF 制卡时，生成器只修改副本，在副本中替换感光区，将可识别的畸变、色差与暗角校正调为中性。生成器也会重建内嵌预览和缩略图。若模板预览结构不兼容，程序会提示保留原预览。自制卡仍带有原 EXIF 与机身标识，分享前请检查隐私信息。每次制作都会打乱色块排列以发现拿错批次。其他机型的公开模板可参考 [raw.pixls.us](https://raw.pixls.us/) 的 X-T5 样本 6124 和 X-M5 样本 7747。
 
 ## USB 连接或转换失败
 
@@ -47,7 +61,7 @@
 ### 手动显影向导
 
 1. 如果驱动占用或机身固件不支持直接访问，按「使用手动显影向导」停止 USB 检测，选择机型、色卡和 JPEG 保存目录，点「开始引导」。使用内置色卡时，向导会在本次任务目录建立可写副本，显影目录留空会使用副本所在目录。按「打开色卡目录」即可找到文件。打开富士 [X RAW STUDIO](https://www.fujifilm-x.com/zh-cn/stories/fujifilm-x-raw-studio-features-users-guide/)，连接同型号机身。选择本批次的 `SBT00001.RAF`。
-2. 分别选用所需胶片，使用 L 3:2、JPEG 精细、sRGB、DR100、原片白平衡、曝光补偿 0 和白平衡偏移 0。颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先关闭。高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。保留 EXIF 和 MakerNote。X-T50 和 X-T5 成片应为 7728 × 5152，X-M5 为 6240 × 4160。
+2. 分别选用所需胶片，使用 L（X 系列 3:2，GFX 4:3）、JPEG 精细、sRGB、DR100、原片白平衡、曝光补偿 0 和白平衡偏移 0。颗粒、色彩增强、蓝色增强、柔肤、镜头优化和动态范围优先关闭。高光、阴影、色彩、黑白色调、清晰度、锐度和降噪归零。保留 EXIF 和 MakerNote。X-T50 和 X-T5 成片应为 7728 × 5152，X-M5 为 6240 × 4160，两款 GFX 为 11648 × 8736。X-M5 模板原有白平衡偏移和色彩增强，手动显影时尤其要检查这两项。
 3. 按向导提示切到对应胶片，把全尺寸 JPEG 存入选定目录即可。向导等待文件写完后，按 EXIF 识别、校验并自动跳到下一种。可以乱序保存，保留每种模式一份，重复时按提示移走多余文件。没有对应模式时点「跳过此模式」。中途停止后可继续。已有一整批 JPEG 时也可以选顶部「批量读取显影 JPEG 文件夹」，一次处理目录里已有的文件。单个模式可选「从显影 JPEG 生成 LUT」。回读可离线进行。
 4. 如校验失败，检查是否选了缩略图、错误批次、错误模式或开启镜头校正。失败的显影不会发布色表。保留窗口日志、任务目录下的 `response.json` 和 `samples.npz`（如已生成）供排查。
 
@@ -55,11 +69,11 @@
 
 - 每份 `*.cube` 有 35,937 个网格点，红轴最快。每次执行创建新目录，成功项含 `report.json`，记录色卡和色表 SHA-256、胶片模式、采集方式和误差。USB 采集另记机身及固件。批次记录按模式保存路径、结果、错误或入库 ID。
 - 35,937 个网格点、1,800 个留出色块和 663 个重复灰阶打散在 240 × 160 的网格中。各块中心 7 × 7 取中位数。先检查灰阶顺序和位置偏差，再以 SuperViewer 的 RGB16 三线性插值计算留出色块误差。误差为每块最大通道绝对差，按 0–255 计。中位数、P95、P99 分别不能超过 4、9、17 级。重复灰阶偏差 P95 不能超过 6 级。阈值用于发现操作和采样异常，仍需实机评估。
-- 输入校准用模板白平衡、黑电平及 X-Trans 位置写入探针，测量与 Viewer 标准 RAW 解码一致的 LibRaw 线性 sRGB 变换，逆映射色块，再显影回读。此表作用于已显影的 SDR 照片，无法消除不同感光元件在同一光源下的光谱响应差异，无法恢复剪裁高光或复刻依赖周围像素的锐化、降噪和颗粒。
+- 输入校准用模板白平衡、黑电平及 X-Trans 或 Bayer 色阵位置写入探针，测量与 Viewer 标准 RAW 解码一致的 LibRaw 线性 sRGB 变换，逆映射色块，再显影回读。此表作用于已显影的 SDR 照片，无法消除不同感光元件在同一光源下的光谱响应差异，无法恢复剪裁高光或复刻依赖周围像素的锐化、降噪和颗粒。
 
 ## 源码与命令行
 
-仓库的 `fuji_lut/charts/<机型>/` 包含 RAF、校验清单和来源说明。RAF 使用 Git LFS，源码构建前应拉取完整文件。macOS 和 Windows 的 Viewer 构建会校验机型、布局、SHA-256、内嵌 MakerNote 中的手动 DR100 记录及配套文件。可运行 `SuperViewer --check-fuji-charts --output report.json` 在成品内离线检查色卡和 USB 运行库，无需连接机身。
+仓库的 `fuji_lut/charts/<机型>/` 包含 RAF、校验清单和来源说明。RAF 使用 Git LFS，源码构建前应拉取完整文件。macOS 和 Windows 的 Viewer 构建会校验机型、布局、SHA-256、内嵌 MakerNote 中的手动 DR100 记录、预览与缩略图的色块排列及配套文件。可运行 `SuperViewer --check-fuji-charts --output report.json` 在成品内离线检查色卡和 USB 运行库，无需连接机身。
 
 需要共享开发环境、照片编辑原生组件和支持相应机型的 rawpy。USB 模式另需 PyUSB 和 libusb-package，已列在 Viewer 的依赖中。旧环境可在仓库根执行第一行。Windows 64 位用 `.venv\Scripts\python.exe` 替换解释器。
 
@@ -69,6 +83,8 @@
 ./.venv/bin/python3 -m fuji_lut probe
 ./.venv/bin/python3 -m fuji_lut batch --model X-T50
 ./.venv/bin/python3 -m fuji_lut batch --model X-T5
+./.venv/bin/python3 -m fuji_lut batch --model "GFX100 II"
+./.venv/bin/python3 -m fuji_lut batch --model "GFX100S II"
 ./.venv/bin/python3 -m fuji_lut batch --model X-M5 --no-install --fresh
 ./.venv/bin/python3 -m fuji_lut finish-batch --model X-T5 --jpeg-dir "显影目录"
 ./.venv/bin/python3 -m fuji_lut capture --model X-T5 --film "REALA ACE" --install

@@ -157,7 +157,7 @@ def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, mon
         panel.close()
 
 
-@pytest.mark.parametrize("model", ["X-M5", "X-T50"])
+@pytest.mark.parametrize("model", ["X-M5", "X-T50", "GFX100 II", "GFX100S II"])
 def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, monkeypatch, model):
     from fuji_lut.batch import Step
     target = _card(model)
@@ -230,7 +230,7 @@ def test_armed_detection_reconnects_only_matching_body(tmp_path, monkeypatch):
         panel.close()
 
 
-@pytest.mark.parametrize("model,firmware", [("X-T5", "3.01"), ("X-T50", "1.32")])
+@pytest.mark.parametrize("model,firmware", [("X-T5", "3.01"), ("X-T50", "1.32"), ("GFX100S II", "1.00")])
 def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch, model, firmware):
     from fuji_lut.batch import InvalidChart
     new = tmp_path / "新卡" / ui.TARGET
@@ -256,6 +256,8 @@ def test_invalid_card_offers_prepare_and_returns_to_batch(tmp_path, monkeypatch,
         assert "批次不符" in panel.hint.text() and panel.raf.isVisible()
         if model == "X-T50":
             assert "无镜头拍摄" in panel.hint.text() and "DR100" in panel.hint.text()
+        if model.startswith("GFX"):
+            assert all(part in panel.hint.text() for part in ("4:3", "16 位", "DR100"))
         panel.raf.setText(str(tmp_path / "机身样片.RAF"))
         panel.start.click()
         _wait_until(lambda: panel.worker is None)

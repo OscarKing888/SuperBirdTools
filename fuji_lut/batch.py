@@ -11,8 +11,6 @@ import sqlite3
 from tempfile import mkdtemp
 from threading import Event
 
-from PIL import Image
-
 from . import camera, chart
 from .models import check_model, lacks_reala
 from .workflow import DEFAULT, TARGET, _finish, _install, _json, _read, is_builtin, load_target
@@ -64,7 +62,7 @@ def _jpeg_files(directory, model, progress, check):
         if path.suffix.lower() not in (".jpg", ".jpeg") or not path.is_file():
             continue
         try:
-            with Image.open(path) as image:
+            with chart.open_return(path, model) as image:
                 film = chart.return_film(image, model)
             files.setdefault(film, []).append(path)
         except (OSError, ValueError) as exc:
@@ -116,7 +114,7 @@ class _Watch:
             if len(matches) == 1:
                 path, = matches
                 try:
-                    jpeg = _read(path, 64 << 20)
+                    jpeg = _read(path, chart.MAX_JPEG)
                 except FileNotFoundError:
                     self.files = None
                     continue
@@ -222,10 +220,10 @@ def collect(job, progress, check, on_folder, on_step=None):
                         matches = images.get(film, ())
                         if len(matches) != 1:
                             raise ValueError(f"需要一份对应 JPEG，找到 {len(matches)} 份")
-                        jpeg = _read(matches[0], 64 << 20)
+                        jpeg = _read(matches[0], chart.MAX_JPEG)
                     else:
                         emit(Step("render", film, "自动切换胶片并等待机身显影"))
-                        jpeg, handle = camera.render(ptp, base, film, lambda *_: check())
+                        jpeg, handle = camera.render(ptp, base, film, lambda *_: check(), model=model)
                     emit(Step("measure", film, "校验 JPEG 和 33³ 色表"))
                     dest = folder / f"{index:02d} {film}"
                     dest.mkdir()

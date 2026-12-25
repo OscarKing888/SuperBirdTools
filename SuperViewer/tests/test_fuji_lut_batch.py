@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from fuji_lut import __main__ as cli, batch, camera, chart, raf, workflow
-from fuji_lut.models import XT5, XM5, XT50, lacks_reala
+from fuji_lut.models import GFX100II, GFX100SII, XT5, XM5, XT50, lacks_reala
 from SuperViewer.tests.test_fuji_lut import _info, _raf
 
 
@@ -55,6 +55,26 @@ def test_xt50_identity_and_full_frame_only():
         chart.return_film(image, XT50.name)
     raf._records(data)[0][0x115][:] = struct.pack(">HH", 4, 5)
     with pytest.raises(ValueError, match="3:2"):
+        raf.parse(data)
+
+
+@pytest.mark.parametrize("body", [GFX100II, GFX100SII])
+def test_gfx_native_bayer_and_identity(body):
+    alias = body.name.replace(" ", "")
+    assert camera.device_info(_info("FUJIFILM " + alias))["model"] == body.name
+    data, _ = workflow.load_target(workflow.CHARTS / body.name / workflow.TARGET)
+    layout = raf.parse(data)
+    assert layout.body == body and body.size == (11648, 8736)
+    assert layout.strip(data).shape == (8754, 11808) and layout.bits == 16
+    assert layout.pattern.tolist() == [[0, 1], [1, 2]]
+    # 两台机器的像素数相同，不能因此共用色卡或回图。
+    image = Image.new("RGB", (1, 1))
+    image.getexif()[272] = GFX100SII.name if body == GFX100II else GFX100II.name
+    with pytest.raises(ValueError, match="机身型号"):
+        chart.return_film(image, body.name)
+    data = bytearray(data)
+    raf._records(data)[0][0x115][:] = struct.pack(">HH", 2, 3)
+    with pytest.raises(ValueError, match="4:3"):
         raf.parse(data)
 
 
@@ -131,6 +151,8 @@ class Device:
         elif op == 0x1015:
             return struct.pack("<H", 29) + bytes(623)
         elif op == 0x1016 and args == (0xD185,):
+            size = 14 if self.info["model"].startswith("GFX") else 7
+            assert struct.unpack_from("<6i", payload, 509 + 8) == (7, size, 2, 0, 100, 0)
             self.code, = struct.unpack_from("<i", payload, 509 + 32)
             if self.code == self.fail:
                 raise camera.CameraError("断开")
@@ -177,18 +199,19 @@ def _run(job, stopped=lambda: False):
     return workflow.run(job, lambda *_: None, stopped)
 
 
-def test_xt50_uses_own_chart_and_all_films(session, monkeypatch):
+@pytest.mark.parametrize("body", [XT50, GFX100II, GFX100SII])
+def test_uses_own_chart_and_all_films(session, monkeypatch, body):
     device, job = session
-    device.info.update(model=XT50.name, firmware="1.32")
+    device.info.update(model=body.name, firmware="1.32")
     with pytest.raises(ValueError, match="机身型号"):
         _run(job)
     assert device.uploads == 0
-    job = replace(job, source=workflow.CHARTS / XT50.name / workflow.TARGET, model=XT50.name)
+    job = replace(job, source=workflow.CHARTS / body.name / workflow.TARGET, model=body.name)
     monkeypatch.setattr(batch, "load_target", workflow.load_target)
     folder = _run(job)
     assert device.renders[0] == 20
     assert device.renders == device.released == [p[0] for p in chart.FILMS.values()]
-    assert len(list(folder.rglob("X-T50 *.cube"))) == 20
+    assert len(list(folder.rglob(f"{body.name} *.cube"))) == 20
     assert _run(job) == folder and device.uploads == 1
 
 
@@ -301,6 +324,9 @@ def test_cli_batch_defaults_and_flags(monkeypatch, tmp_path):
     for action in ("batch", "capture"):
         assert cli.main([action, "--model", "X-T50"]) == 0
         assert jobs[-1].model == "X-T50" and jobs[-1].source == workflow.default_chart("X-T50")
+        for body in (GFX100II, GFX100SII):
+            assert cli.main([action, "--model", body.name.replace(" ", "")]) == 0
+            assert jobs[-1].model == body.name and jobs[-1].source == workflow.default_chart(body.name)
 
 
 def test_only_rejected_profile_is_skipped_and_never_triggered(session, monkeypatch):

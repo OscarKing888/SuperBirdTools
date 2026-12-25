@@ -7,10 +7,29 @@ import json
 from pathlib import Path
 import struct
 
+import numpy as np
 from PIL import Image
 
+from . import chart, preview, raf
 from .models import BODIES, check_model
 from .workflow import CHARTS, TARGET, default_chart, load_target
+
+
+def _check_previews(image, jpeg, seed, body):
+    if image.size != body.preview_size:
+        raise ValueError(f"{body.name} 色卡内嵌预览尺寸不符。")
+    reference, order = chart.targets(seed)
+    delta = np.abs(chart.read_cells(np.asarray(image), order) - reference * 255)
+    if np.percentile(delta.max(axis=1), 95) > 3:
+        raise ValueError("内嵌预览与本批色卡的排列不符。")
+    with Image.open(BytesIO(preview.thumbnail_bytes(jpeg)), formats=["JPEG"]) as thumb:
+        if thumb.size != (160, 120):
+            raise ValueError("色卡缩略图尺寸不符。")
+        # 缩略图里的色块只有一个像素。JPEG 4:2:2 共享相邻色度，按亮度检查排列。
+        expected = Image.fromarray(preview.thumbnail_grid(seed, body)).convert("L")
+        error = np.asarray(thumb.convert("L"), dtype=np.int16) - np.asarray(expected)
+        if np.abs(error).mean() > 10:
+            raise ValueError("缩略图与本批色卡的排列不符。")
 
 
 def _check_builtin(source, model):
@@ -20,16 +39,19 @@ def _check_builtin(source, model):
     start, size = struct.unpack_from(">II", data, 84)
     if start + size > len(data):
         raise ValueError("RAF 内嵌预览越界。")
-    with Image.open(BytesIO(memoryview(data)[start:start + size]), formats=["JPEG"]) as image:
+    jpeg = memoryview(data)[start:start + size]
+    with Image.open(BytesIO(jpeg), formats=["JPEG"]) as image:
         exif = image.getexif()
         check_model(model, str(exif.get(0x0110, "")).strip(" \0"))
         note = exif.get_ifd(0x927C)
         dr = note.get(0x1403)
         if note.get(0x1402) != 1 or dr != 100:
             raise ValueError("内置色卡需要记录为手动 DR100 的 RAF 模板。")
+        _check_previews(image, jpeg, record["seed"], BODIES[model])
     if not source.with_name("来源.txt").read_text(encoding="utf-8").strip():
         raise ValueError("缺少来源说明")
-    return {"path": str(source.resolve()), "sha256": record["chart_sha256"], "dynamic_range": dr}
+    return {"path": str(source.resolve()), "sha256": record["chart_sha256"], "dynamic_range": dr,
+            "bits": raf.parse(data).bits, "preview": "ok", "thumbnail": "ok"}
 
 
 def verify_charts(directory):

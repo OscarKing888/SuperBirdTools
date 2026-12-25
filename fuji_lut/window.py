@@ -22,12 +22,12 @@ ACTIONS = {
               "每项校验并保存后，仅清理本次转换生成的临时 JPEG。停止后可继续采集。", "开始批量采集"),
     "capture": ("USB 采集 · 单个模式", "直接显影预制色卡。也可以选择本机型未压缩原片作为模板。"
                 "机身回传 JPEG 后会自动核对胶片模式和色块误差。", "开始采集"),
-    "prepare": ("制作 RAF 色卡", "选择与机型匹配的横向 3:2、全尺寸、DR100 未压缩 RAF。"
+    "prepare": ("制作 RAF 色卡", "选择与机型匹配的{template}。"
                 "建议使用无镜头或无畸变、无暗角校正的模板。原片保持不变。", "生成色卡"),
     "finish-batch": ("批量读取显影 JPEG 文件夹", "每个模式放一份由同一色卡显影的全尺寸 sRGB JPEG。"
                      "按 EXIF 自动配对，缺少或重复的模式会在日志列出。", "批量生成 LUT"),
     "finish": ("从显影 JPEG 生成 LUT", "选择同一批次的色卡和显影结果。"
-               "请在 X RAW STUDIO 选择对应胶片、DR100、sRGB、L 3:2 和中性设置，保留 EXIF。", "生成 LUT"),
+               "请在 X RAW STUDIO 选择对应胶片、DR100、sRGB、L {ratio} 和中性设置，保留 EXIF。", "生成 LUT"),
     "selftest": ("离线自检", "使用合成色块验证 JPEG 回读、色表生成和 SuperViewer 插值。"
                  "无需连接机身，只生成测试文件，不写入个人库。", "开始自检"),
 }
@@ -254,6 +254,8 @@ class CapturePanel(W.QDialog):
             return
         mode = self.action.currentData()
         _, hint, title = ACTIONS[mode]
+        body = BODIES[self._model]
+        hint = hint.format(template=body.template_hint, ratio=body.ratio)
         batch = mode in ("batch", "finish-batch")
         if mode in ("probe", "batch") and self._model == XT5.name:
             hint += " X-T5 的 REALA ACE 需要 4.00 或以上固件。"

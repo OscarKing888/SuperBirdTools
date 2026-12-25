@@ -6,8 +6,8 @@ import errno
 import struct
 import time
 
-from .chart import FILMS
-from .models import BODIES
+from .chart import FILMS, MAX_JPEG
+from .models import BODIES, model_name
 
 CHUNK = 1024 * 1024
 TIMEOUT = 12000
@@ -65,7 +65,7 @@ class PTP:
         while True:
             if len(self.pending) >= needed:
                 size, kind, code, seq = struct.unpack_from("<IHHI", self.pending)
-                if not 12 <= size <= 64 * CHUNK or seq != self.seq:
+                if not 12 <= size <= MAX_JPEG + 12 or seq != self.seq:
                     self.pending.clear()
                     raise CameraError(f"PTP 回包大小或序号不匹配（{size} 字节，#{seq}）。")
                 needed = size
@@ -130,7 +130,7 @@ def device_info(block):
         make, model, firmware = string(), string(), string()
     except (IndexError, struct.error, UnicodeError) as exc:
         raise CameraError("无法读取 PTP 设备描述。") from exc
-    model = model.upper().removeprefix("FUJIFILM ")
+    model = model_name(model)
     if model not in BODIES or "FUJI" not in make.upper():
         raise CameraError(f"仅支持 {'、'.join(BODIES)}，当前设备为 {make} {model}。")
     missing = ({0x900C, 0x900D} - set(groups[0])) | ({0xD185, 0xD183} - set(groups[2]))
@@ -183,7 +183,7 @@ def camera():
         raise CameraError(f"无法访问 USB（{exc}）。{MODE}也可改用手动显影。") from exc
 
 
-def profile(base, film):
+def profile(base, film, model=None):
     """保留机身提供的头部和未识别字段，只改本次显影参数。"""
     if len(base) < 2:
         raise CameraError("未收到有效的显影参数。")
@@ -195,9 +195,11 @@ def profile(base, film):
     if not (28 <= count <= 128 and 2 <= start <= 1024):
         raise CameraError(f"无法识别机身显影参数（长度 {len(base)}，字段数 {count}）。")
     out = bytearray(base)
-    # JPEG、L 3:2、FINE、曝光补偿 0、DR100。颗粒、色彩增强、柔肤、蓝色增强、
-    # 镜头优化关。原白平衡，明暗调、颜色、锐度、降噪和清晰度中性，色彩空间 sRGB。
-    values = {2: 7, 3: 7, 4: 2, 5: 0, 6: 100, 7: 0, 8: FILMS[film][0], 9: 1, 10: 1, 11: 1, 12: 0,
+    # JPEG、L 原生比例（GFX 4:3 编号 14，X 系列 3:2 编号 7）、FINE、曝光补偿 0、DR100。
+    # 关闭颗粒、色彩增强、柔肤、蓝色增强和镜头优化。沿用原白平衡，偏移归零。
+    # 明暗调、颜色、锐度、降噪和清晰度中性，色彩空间 sRGB。
+    size = 14 if model and BODIES[model].gfx else 7
+    values = {2: 7, 3: size, 4: 2, 5: 0, 6: 100, 7: 0, 8: FILMS[film][0], 9: 1, 10: 1, 11: 1, 12: 0,
               13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0, 19: 0, 20: 0x2000,
               21: 2, 22: 1, 23: 0, 24: 1, 25: 1, 26: 0, 27: 0}
     for index, value in values.items():
@@ -230,9 +232,9 @@ def upload(ptp, raf, progress):
         raise
 
 
-def render(ptp, base, film, progress, timeout=60):
+def render(ptp, base, film, progress, timeout=60, *, model=None):
     """只读取触发后新增的唯一对象。每种胶片都从同一份初始显影参数派生。"""
-    updated = profile(base, film)
+    updated = profile(base, film, model)
     progress(68, f"请求机身显影 {film} · DR100 · sRGB（参数块 {len(base)} 字节）")
     try:
         ptp.request(0x1016, 0xD185, payload=updated)
@@ -257,9 +259,9 @@ def render(ptp, base, film, progress, timeout=60):
     raise CameraError("等待机身显影超时。若刚完成一次转换，请重新连接，或用 X RAW STUDIO 手动显影。")
 
 
-def convert(ptp, raf, film, progress, timeout=60):
+def convert(ptp, raf, film, progress, timeout=60, *, model=None):
     """单张保持只读回传，不执行批量临时对象清理。"""
-    return render(ptp, upload(ptp, raf, progress), film, progress, timeout)[0]
+    return render(ptp, upload(ptp, raf, progress), film, progress, timeout, model=model)[0]
 
 
 def release_chart(ptp, handle, jpeg):

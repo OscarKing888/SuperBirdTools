@@ -103,7 +103,7 @@ def _demo(seed, model=XM5.name):
         Image.fromarray(tiles).resize(BODIES[model].size, Image.Resampling.NEAREST).save(
             buf, format="JPEG", quality=97, subsampling=1)
         buf.seek(0)
-        with Image.open(buf) as im:
+        with chart.open_return(buf, model) as im:
             return np.asarray(im)
 
 
@@ -200,9 +200,9 @@ def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
                 check_model(model, info["model"])
                 if job.film == DEFAULT and lacks_reala(info):
                     raise ValueError("X-T5 的 REALA ACE 需要 4.00 或以上固件。")
-                response = camera.convert(ptp, data, job.film, progress)
+                response = camera.convert(ptp, data, job.film, progress, model=model)
         else:
-            response = _read(job.jpeg, 64 << 20)
+            response = _read(job.jpeg, chart.MAX_JPEG)
         del data
         path, stats = _finish(folder, record, job.film, response, action, info, progress, check)
     notify(96, f"留出色块最大通道误差（0–255）  中位 {stats['median']:.2f}    P95 {stats['p95']:.2f}")

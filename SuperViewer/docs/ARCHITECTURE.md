@@ -695,11 +695,11 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ### 富士 3D LUT 采集
 
-三份 Viewer 打包配置统一调用 [collect_fuji_charts](../../fuji_lut/bundled.py)，按白名单收集 [Git LFS 色卡及配套清单](../../fuji_lut/charts)。内置色卡除校验摘要和 RAF 布局，还核对内嵌 JPEG 的机型及 MakerNote 中的手动 DR100 记录。[default_chart](../../fuji_lut/workflow.py) 优先使用配套齐全的个人色卡，缺省读取模块旁的只读资源。手动显影时在任务目录生成可写副本。构建产物的 `--check-fuji-charts` 独立检查内置色卡与 libusb，无需连接设备。
+三份 Viewer 打包配置统一调用 [collect_fuji_charts](../../fuji_lut/bundled.py)，按白名单收集 [Git LFS 色卡及配套清单](../../fuji_lut/charts)。内置色卡除校验摘要和 RAF 布局，还核对内嵌 JPEG 的机型、MakerNote 中的手动 DR100 记录，并比对 JPEG 和 EXIF 缩略图与本批色块的排列。[default_chart](../../fuji_lut/workflow.py) 优先使用配套齐全的个人色卡，缺省读取模块旁的只读资源。手动显影时在任务目录生成可写副本。构建产物的 `--check-fuji-charts` 独立检查内置色卡与 libusb，无需连接设备。
 
 「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)。[Guide](../../fuji_lut/guide.py) 在 GUI 线程控制步骤、只读检测计时、用户启动与断线恢复。单个 Worker 直接调用与 `python -m fuji_lut` 相同的 [workflow.run](../../fuji_lut/workflow.py)，无需外部启动器。停止或关闭先取消后续动作，再等待后台任务释放设备。向导不访问当前照片、调色控件或编辑配方。
 
-[生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5、X-M5 或 X-T50 色卡。窗口、命令行与[打包清单](../../fuji_lut/bundled.py)共用机型表。同尺寸的 X-T5 和 X-T50 按完整型号分开，只有 X-T5 根据固件版本跳过 REALA ACE。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、逐项显影 20 种胶片。USB 回传动态范围不符时停止本批并提示换卡。手动路径支持一次性目录匹配和边显影边监看。两条路径都通过 `Step` 反馈状态，共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项调用 `import_local_lut` 入库，按色卡和结果摘要续采。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
+[生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5、X-M5、X-T50（X-Trans、3:2）或 GFX100 II、GFX100S II（Bayer、4:3）色卡。[预览生成器](../../fuji_lut/preview.py) 使用同一批色块重建内嵌 JPEG 和 EXIF 缩略图，随后重新定位感光数据并回读。窗口、命令行与[打包清单](../../fuji_lut/bundled.py)共用机型表。同尺寸机身按完整型号分开，只有 X-T5 根据固件版本跳过 REALA ACE。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、逐项显影 20 种胶片。USB 回传动态范围不符时停止本批并提示换卡。手动路径支持一次性目录匹配和边显影边监看。两条路径都通过 `Step` 反馈状态，共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项调用 `import_local_lut` 入库，按色卡和结果摘要续采。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
 
 ### Sony PP 模拟 · 实验性
 

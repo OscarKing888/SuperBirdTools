@@ -1,19 +1,21 @@
-"""采集靶、回读质检和 SuperViewer 色表。采样坐标均相对于机内 3:2 成片。"""
+"""采集靶、回读质检和 SuperViewer 色表。采样坐标均相对于本机型全尺寸成片。"""
 from __future__ import annotations
 
 from io import BytesIO
 import struct
 from pathlib import Path
+import warnings
 
 import numpy as np
 from PIL import Image
 
-from .models import BODIES, XM5, check_model
+from .models import BODIES, XM5, check_model, model_name
 
 SIZE = 33
 NODES = SIZE ** 3
 ROWS, COLS = 160, 240
 HELD = 1800
+MAX_JPEG = 128 << 20
 FILMS = {
     # USB 显影参数与回传 JPEG 的富士 MakerNote 是两套编号。
     "REALA ACE": (0x14, 0xB00),
@@ -65,8 +67,8 @@ def centers(span, count):
 def read_cells(pixels, order, radius=3):
     """仅读每个色块的中心区域，避开锐化、插值和 JPEG 色度采样边缘。"""
     h, w = pixels.shape[:2]
-    if w < 3600 or h < 2400 or abs(w / h - 1.5) > .001:
-        raise ValueError("请用全尺寸横向 3:2 成片，关闭裁切和缩放。")
+    if w < 3600 or h < 2400 or min(abs(w / h - ratio) for ratio in (3 / 2, 4 / 3)) > .001:
+        raise ValueError("请用全尺寸横向成片（X 系列 3:2，GFX 4:3），关闭裁切和缩放。")
     y, x = np.meshgrid(centers(h, ROWS), centers(w, COLS), indexing="ij")
     d = np.arange(-radius, radius + 1)
     samples = pixels[y.ravel()[:, None, None] + d[:, None], x.ravel()[:, None, None] + d]
@@ -103,10 +105,20 @@ def film_tag(note):
     raise ValueError("无法识别富士 FilmMode 和 Saturation，请保留原始照片元数据。")
 
 
+def open_return(source, model):
+    """仅对已知的 1 亿像素成片忽略 Pillow 的软告警，保留解码上限及后续尺寸检查。"""
+    body = BODIES[model]
+    with warnings.catch_warnings():
+        if body.gfx:
+            warnings.filterwarnings("ignore", rf"Image size \({body.width * body.height} pixels\)",
+                                    Image.DecompressionBombWarning)
+        return Image.open(source)
+
+
 def return_film(im, model):
     body = BODIES[model]
     main = im.getexif()
-    check_model(model, str(main.get(272, "")).strip(" \0").upper())
+    check_model(model, model_name(str(main.get(272, ""))))
     if im.format != "JPEG" or im.mode not in ("RGB", "L") or im.size != body.size:
         raise ValueError(f"需要 {model} 全尺寸 {body.width} × {body.height} JPEG，收到 {im.size}。")
     exif = main.get_ifd(34665)
@@ -120,7 +132,7 @@ def return_film(im, model):
 
 def read_return(data, film, model=XM5.name):
     """设备声称写入成功并不代表实际应用了胶片模式，必须用输出核对。"""
-    with Image.open(BytesIO(data)) as im:
+    with open_return(BytesIO(data), model) as im:
         actual = return_film(im, model)
         if actual != film:
             raise ValueError(f"回传 FilmMode / Saturation 为 {actual}，与 {film} 不符。")

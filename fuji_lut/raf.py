@@ -1,4 +1,4 @@
-"""只处理支持机型的未压缩、全幅 3:2 的 14 位 RAF。始终在副本中替换感光数据。"""
+"""只处理支持机型的未压缩、无裁切 RAF。始终在副本中替换感光数据。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,8 +9,10 @@ import numpy as np
 
 from .chart import COLS, ROWS, read_cells, targets
 from .models import BODIES, Body
+from .preview import replace_previews
 
-MAX_RAF = 96 << 20
+# GFX 的单个未压缩感光区就有 206,734,464 字节。
+MAX_RAF = 224 << 20
 
 
 def _records(data):
@@ -71,6 +73,7 @@ def _tags(tiff):
 @dataclass(frozen=True)
 class Layout:
     body: Body
+    bits: int
     corrections: tuple
     top: int
     left: int
@@ -83,19 +86,22 @@ class Layout:
         return np.ndarray((self.body.raw_height, self.body.raw_width), dtype="<u2", buffer=data, offset=self.start)
 
     def paint(self, data, colors):
-        """X-Trans 相位以整片左上为原点。分行写入，避免同时展开全图浮点 RGB。"""
+        """色阵相位以整片左上为原点。分行写入，避免同时展开全图浮点 RGB。"""
         sensor = self.strip(data)
         rows, cols, _ = colors.shape
         xs = np.clip((np.arange(self.body.raw_width) - self.left) * cols // self.body.width, 0, cols - 1)
         ys = np.clip((np.arange(self.body.raw_height) - self.top) * rows // self.body.height, 0, rows - 1)
-        for y in range(6):
-            row = sensor[y::6]
-            index = self.pattern[y, np.arange(self.body.raw_width) % 6]
-            black = self.black[y, np.arange(self.body.raw_width) % 6]
-            scale = (16383. - black) / self.gains[index]
+        period = len(self.pattern)
+        columns = np.arange(self.body.raw_width) % period
+        white = (1 << self.bits) - 1
+        for y in range(period):
+            row = sensor[y::period]
+            index = self.pattern[y, columns]
+            black = self.black[y, columns]
+            scale = (white - black) / self.gains[index]
             for i in range(0, len(row), 64):
-                values = colors[ys[y::6][i:i + 64, None], xs, index]
-                row[i:i + 64] = np.rint(np.clip(black + scale * values, black, 16383))
+                values = colors[ys[y::period][i:i + 64, None], xs, index]
+                row[i:i + 64] = np.rint(np.clip(black + scale * values, black, white))
 
 
 def parse(data):
@@ -110,23 +116,30 @@ def parse(data):
         top, left = struct.unpack(">HH", meta[0x110])
         h, w = struct.unpack(">HH", meta[0x111])
         if ((w, h) != body.size or left + w > body.raw_width or top + h > body.raw_height
-                or struct.unpack(">HH", meta[0x115]) != (2, 3)):
-            raise ValueError("请用无裁切的横向 3:2、L 尺寸模板。")
+                or struct.unpack(">HH", meta[0x115]) != body.aspect[::-1]):
+            raise ValueError(f"请用无裁切的横向 {body.ratio}、L 尺寸模板。")
         start, = tags[0xF007]
         length, = tags[0xF008]
-        if ((tags[0xF001], tags[0xF002], tags[0xF003]) != ((body.raw_width,), (body.raw_height,), (14,))
+        bits, = tags[0xF003]
+        if ((tags[0xF001], tags[0xF002]) != ((body.raw_width,), (body.raw_height,)) or bits not in body.depths
                 or tags.get(0xF005, (0,)) not in ((0,), (body.raw_width // 2,))
                 or start < 1024 or start + length > len(tiff) or length != body.raw_width * body.raw_height * 2
                 or any(offset + 8 > start for offset, _ in corrections)):
-            raise ValueError("需要 14 位未压缩 RAF，请关闭压缩、无损压缩及裁切。")
-        cfa = np.frombuffer(meta[0x131], np.uint8)[::-1].reshape(6, 6)
-        if np.bincount(cfa.ravel()).tolist() != [8, 20, 8]:
-            raise ValueError("X-Trans 色阵无效。")
-        black = np.array(tags[0xF00A]).reshape(6, 6)
+            raise ValueError(f"需要{body.template_hint}，请关闭压缩、无损压缩及裁切。")
+        if body.gfx:
+            # 两款 GFX 的 RAF 不含 X-Trans 记录。全感光区为 RGGB，两个绿色共用白平衡。
+            if meta[0x130] != bytes((10, 11, 9, 8)) or 0x131 in meta:
+                raise ValueError("GFX Bayer 色阵无效。")
+            cfa = np.array([[0, 1], [1, 2]], dtype=np.uint8)
+        else:
+            cfa = np.frombuffer(meta[0x131], np.uint8)[::-1].reshape(6, 6)
+            if np.bincount(cfa.ravel()).tolist() != [8, 20, 8]:
+                raise ValueError("X-Trans 色阵无效。")
+        black = np.array(tags[0xF00A]).reshape(cfa.shape)
         g, r, b = tags[0xF00E][:3]
-        if not g or black.max() > 4095 or not (.5 <= r/g <= 5 and .5 <= b/g <= 5):
+        if not g or black.max() >= 1 << (bits - 2) or not (.5 <= r/g <= 5 and .5 <= b/g <= 5):
             raise ValueError("黑电平或白平衡无效，请使用日光白平衡。")
-        return Layout(body, tuple((base + i, v) for i, v in corrections),
+        return Layout(body, bits, tuple((base + i, v) for i, v in corrections),
                       top, left, base + start, cfa.copy(), black, np.array([r/g, 1., b/g]))
     except (KeyError, StopIteration, struct.error) as exc:
         raise ValueError("RAF 缺失必要的感光数据或目录损坏。") from exc
@@ -139,7 +152,11 @@ def _linear(data, layout):
         s = raw.sizes
         if s.flip != 0:
             raise ValueError("请使用横向正立的 RAF 模板。")
-        if (not np.array_equal(raw.raw_pattern, layout.pattern)
+        # LibRaw 将 RGGB 的第二个绿色编号为 3。
+        pattern = raw.raw_pattern
+        if layout.body.gfx:
+            pattern = np.where(pattern == 3, 1, pattern)
+        if (not np.array_equal(pattern, layout.pattern)
                 or not np.array_equal(raw.raw_image, layout.strip(data))):
             raise ValueError("LibRaw 复核感光数据失败，已停止。")
         rgb = raw.postprocess(use_camera_wb=True, use_auto_wb=False, no_auto_bright=True,
@@ -180,6 +197,13 @@ def build_chart(template, seed, progress):
     camera = linear @ np.linalg.inv(matrix)
     layout.paint(data, camera[order].reshape(ROWS, COLS, 3))
 
+    progress(36, "生成本批色卡的内嵌预览和缩略图")
+    try:
+        replace_previews(data, seed, layout.body)
+    except (ValueError, struct.error) as exc:
+        # 兼容旧模板。无法确定偏移时保留原预览，仍须完整复核感光区。
+        progress(37, f"已保留模板原预览，请注意分享时的隐私。{exc}")
+    layout = parse(data)
     progress(40, "用 LibRaw 重新显影并核对色块输入")
     actual = linear_to_srgb(read_cells(_linear(data, layout), order) / 65535.)
     delta = np.max(np.abs(actual - rgb), axis=-1) * 255

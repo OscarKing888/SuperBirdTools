@@ -1,0 +1,10 @@
+GFX100 II 机身显影用合成色卡。请保留同目录的 capture.json。
+机身参数来自 Photography Blog 的 Fujifilm GFX 100 II Review，Sample RAW Images 第 10 号文件。
+https://www.photographyblog.com/reviews/fujifilm_gfx_100_ii_review
+https://img.photographyblog.com/reviews/fujifilm_gfx_100_ii/sample_images/fujifilm_gfx_100_ii_10.raf
+原机记录为手动 DR100、ISO 80、曝光补偿 0、白平衡偏移 0、横向 4:3、11648 × 8736、16 位未压缩。
+只取文件结构与设备参数。以下为使用的原文件字节范围（从零起，含首尾）及 SHA-256。
+0–4191                   b93bedda97a2cdc2c7d7b8fc1354bef2ae5789905f734ec9042aace49b048073
+2020172–2044415          1683cebd966a13a2e159cfe025ac251e9819bb28744e0bc4476c30d4951749c4
+机身及镜头序号已匿名化。缩略图、内嵌 JPEG 和感光数据均由同一批数值色块生成，未收录样片照片。
+source_sha256 对应重建预览且感光区置零的模板，chart_sha256 对应中和镜头校正并写入色块后的成品。通过 LibRaw 离线校验，尚需同型号机身验证 USB 显影。

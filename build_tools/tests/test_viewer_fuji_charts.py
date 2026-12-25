@@ -7,15 +7,15 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from fuji_lut import bundled, chart, workflow
-from fuji_lut.models import BODIES, XM5, XT50
+from fuji_lut import bundled, chart, preview, raf, workflow
+from fuji_lut.models import BODIES, GFX100II, XM5, XT50
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_real_raf_pairs_and_all_viewer_specs():
     assets = bundled.collect_fuji_charts(ROOT)
-    assert {"X-M5", "X-T5", "X-T50"} <= BODIES.keys()
+    assert {"X-M5", "X-T5", "X-T50", "GFX100 II", "GFX100S II"} <= BODIES.keys()
     assert len(assets) == 3 * len(BODIES)
     for model in BODIES:
         rel = f"fuji_lut/charts/{model}"
@@ -36,18 +36,62 @@ def test_packaging_rejects_lfs_stub_without_using_personal_charts(tmp_path):
         bundled.collect_fuji_charts(tmp_path)
 
 
-def test_xt50_builtin_preview_matches_its_chart():
-    source = workflow.CHARTS / XT50.name / workflow.TARGET
-    assert bundled._check_builtin(source, XT50.name)["dynamic_range"] == 100
+@pytest.mark.parametrize("model,iso,bits", [
+    ("X-T5", 125, 14), ("X-M5", 640, 14), ("X-T50", 125, 14),
+    ("GFX100 II", 80, 16), ("GFX100S II", 100, 16),
+])
+def test_builtin_preview_matches_its_chart(model, iso, bits):
+    source = workflow.CHARTS / model / workflow.TARGET
+    check = bundled._check_builtin(source, model)
+    assert check["dynamic_range"] == 100 and check["bits"] == bits
+    assert check["preview"] == check["thumbnail"] == "ok"
     data, record = workflow.load_target(source)
     start, size = struct.unpack_from(">II", data, 84)
     with Image.open(BytesIO(data[start:start + size])) as image:
-        assert image.size == (4416, 2944)
-        assert image.getexif().get_ifd(0x8769)[0x8827] == 125
+        assert image.size == BODIES[model].preview_size
+        assert image.getexif().get_ifd(0x8769)[0x8827] == iso
+        # 用独立的 EXIF 读取器确认 IFD1 仍能定位缩略图。
+        entries = image.getexif().get_ifd(-1)
+        offset = start + 12 + entries[513]
+        with Image.open(BytesIO(data[offset:offset + entries[514]])) as thumbnail:
+            assert thumbnail.size == (160, 120)
+            thumbnail.load()
         reference, order = chart.targets(record["seed"])
         # 确认预览也是本批色块，防止把样片照片或其他批次的预览放进安装包。
         delta = np.abs(chart.read_cells(np.asarray(image), order) - 255 * reference)
         assert np.percentile(delta.max(axis=1), 95) < 3
+
+
+@pytest.mark.parametrize("body", [XM5, GFX100II])
+def test_replacing_both_previews_preserves_raw_and_moves_offsets(body):
+    data, record = workflow.load_target(workflow.CHARTS / body.name / workflow.TARGET)
+    copy = bytearray(data)
+    seed = record["seed"] ^ 123
+    preview.replace_previews(copy, seed, body)
+    before, after = raf.parse(data), raf.parse(copy)
+    assert np.array_equal(before.strip(data), after.strip(copy))
+    assert struct.unpack_from(">I", copy, 100)[0] % 512 == 0
+    start, size = struct.unpack_from(">II", copy, 84)
+    jpeg = copy[start:start + size]
+    with Image.open(BytesIO(jpeg)) as image:
+        assert image.getexif().get_ifd(0x927C)[0x1403] == 100
+        bundled._check_previews(image, jpeg, seed, body)
+        with pytest.raises(ValueError, match="内嵌预览"):
+            bundled._check_previews(image, jpeg, record["seed"], body)
+
+
+def test_rejects_wrong_thumbnail_even_if_preview_matches():
+    data, record = workflow.load_target(workflow.CHARTS / XT50.name / workflow.TARGET)
+    start, size = struct.unpack_from(">II", data, 84)
+    jpeg = bytearray(data[start:start + size])
+    with Image.open(BytesIO(jpeg)) as image:
+        entries = image.getexif().get_ifd(-1)
+        offset = 12 + entries[513]
+        blank = BytesIO()
+        Image.new("RGB", (160, 120)).save(blank, "JPEG")
+        jpeg[offset:offset + entries[514]] = blank.getvalue().ljust(entries[514], b"\0")
+        with pytest.raises(ValueError, match="缩略图"):
+            bundled._check_previews(image, jpeg, record["seed"], XT50)
 
 
 @pytest.mark.parametrize("mode, tag", [(0, 0x140B), (1, 0x1403)])
