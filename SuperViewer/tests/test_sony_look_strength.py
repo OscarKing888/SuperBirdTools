@@ -8,9 +8,12 @@ import pytest
 import tifffile
 
 from app_common.photo_edit.brand_luts import brand_lut_path
+from app_common.photo_edit.storage import RecipeStore
 from SuperViewer.superviewer import sony_look_worker as worker
+from SuperViewer.superviewer.sony_look_recipe import LookRecipe
 from SuperViewer.superviewer.sony_look_strength import brand_rows
 from SuperViewer.superviewer.sony_look_task import read_look_preview
+from SuperViewer.superviewer.sony_look_xmp import read_look
 
 
 @pytest.mark.parametrize("percent", [0, 1, 35, 50, 75, 99, 100])
@@ -100,6 +103,8 @@ def test_adaptive_lut_keeps_rgb16_endpoints_and_exports_the_preview_as_png8(tmp_
         assert doc.findtext(".//{*}brand_lut_strength") == str(percent)
         assert doc.findtext(".//{*}denoise_detail_preset") == worker.ADAPTIVE_ID
         assert doc.findtext(".//{*}denoise_sharpen_amount") == "40"
+        restored = read_look(dest, lambda: False)
+        assert (restored.brand, restored.strength, restored.fmt) == ("bird_n", percent, "png8")
 
     single = tmp_path / "直接显影"
     single.mkdir()
@@ -193,6 +198,9 @@ def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeyp
     assert xmp.find(".//{*}sony_creative_look") is None and xmp.find(".//{*}denoise_luma_strength") is None
     assert xmp.find(".//{*}brand_lut").text == lut
     assert xmp.find(".//{*}brand_lut_strength").text == "35"
+    restored = read_look(result, lambda: False)
+    assert restored == LookRecipe(mode="raw", detail="off", brand=lut, strength=35, fmt="tiff")
+    assert RecipeStore().load(result).current.recipe.is_identity()
 
 
 def test_personal_lut_uses_same_master_and_exports_provenance_after_source_is_moved(tmp_path, monkeypatch):
@@ -220,4 +228,6 @@ def test_personal_lut_uses_same_master_and_exports_provenance_after_source_is_mo
         assert xml.find(".//{*}brand_lut").text == key
         assert xml.find(".//{*}brand_lut_strength").text == str(percent)
         assert xml.find(".//{*}brand_lut_name").text == "人像 & 柔光"
+        restored = read_look(output, lambda: False)
+        assert (restored.brand, restored.strength) == (key, percent)
         assert detail == "本地 · 人像 & 柔光"

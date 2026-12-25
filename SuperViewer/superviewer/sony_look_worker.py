@@ -778,7 +778,9 @@ def output_sidecar(raw, record, width, height, *, fmt="png"):
     for key in ("look_layers", "base_lut", "base_lut_name", "base_lut_strength", "subject_count", "subject_note"):
         if key in record:
             fields[key] = str(record[key])
-    if record["mode"] == "heif" or ("look_layers" in record and LookLayers.read(record["look_layers"]).pp):
+    # 仅套用品牌 LUT 的 RAW 也要能从成片恢复。沿用已烘焙快照，打开成片时不会二次调色。
+    if (record.get("brand_lut") or record["mode"] == "heif"
+            or ("look_layers" in record and LookLayers.read(record["look_layers"]).pp)):
         from .sony_look_xmp import baked_look
         fields[BAKED_FIELD] = baked_look(raw, record, fmt)
     replaced = RENDER_FIELDS | {EDIT_FIELD, *fields}
@@ -836,7 +838,7 @@ def export(folder, destination, *, brand_strength=None, png_8bit=False):
         metadata_writer = copy_output_metadata
     else:
         def prepare(sidecar, width, height):
-            sidecar.write_bytes(output_sidecar(raw, record, width, height, fmt=fmt))
+            sidecar.write_bytes(output_sidecar(raw, record, width, height, fmt="png8" if png_8bit else fmt))
         metadata_writer = partial(copy_output_metadata, strip_edit_settings=True)
     export_pixels(raw, destination, rgb, None, fmt,
                   prepare_sidecar=prepare, cancelled=stop, validate_source=partial(verify_result_inputs, record, recheck_acr=True),
