@@ -1,7 +1,10 @@
-X-T50 未压缩 RAF 合成数码色卡，配合 SuperViewer 的「富士 3D LUT 采集」工具。
-模板来自 raw.pixls.us 的 CC0 样片 7805（DSCF0118.RAF）。
-https://raw.pixls.us/data/FUJIFILM/X-T50/DSCF0118.RAF
-原文件前 5753344 字节的 SHA-256 为 303985c32f4895faa716c8ddc8698c8a6f2b7d3da9a5880309bd5fb70e0d1d9f。
-仅使用此前缀，将感光区补零至原文件长度 87559168。原裁切区和缩放区均为 7728 × 5152，在模板副本内把 0x0115 的画幅标记从 5:4 设为 3:2。capture.json 中 source_sha256 对应这份输入模板。
-工具中和了镜头校正曲线并重新生成全部感光数据。内嵌预览仍是样片，显影 RAW 才可看到色块。请保留配套的 capture.json。
-样片记录为自动动态范围 200%。采集请求 DR100，已通过 LibRaw 输入校验，尚需机身实测。如果固件拒绝色卡或无法输出 DR100，请改用所租 X-T50 自己的横向 3:2、L、未压缩 DR100 RAF 重新制卡。
+X-T50 机身显影用合成色卡，配合 SuperViewer 的「富士 3D LUT 采集」工具。请保留配套的 capture.json。
+相机参数来自 Photography Blog 的 Fujifilm X-T50 Review，Sample RAW Images 第 02 号文件。
+https://www.photographyblog.com/reviews/fujifilm_x_t50_review
+https://img.photographyblog.com/reviews/fujifilm_x_t50/sample_images/fujifilm_x_t50_02.raf
+原机记录为手动 DR100、ISO 125、曝光补偿 0、白平衡偏移 0、横向 3:2、7728 × 5152、14 位未压缩。保留原始动态范围与画幅参数。
+只取文件结构和设备参数。以下为原文件中使用的字节范围（从零起，含首尾）与 SHA-256。
+0–4191                   0c4b429f9d74347254bac95c6334844e59c13608401aebae722b9192c7063fb9
+5460236–5484543          ebd885ab4e9530b5d235299bc62baeee1b63e289eadac93bdfed2510392d5aa9
+机身、镜头及内部序列号已匿名化。缩略图、内嵌 JPEG 与整片感光数据由同一批数值色块生成，未收录样片照片。预览仅供辨认，采集仍需 X-T50 将色卡显影为全尺寸 JPEG。
+capture.json 中 source_sha256 对应匿名化、重建预览并将感光区置零的模板。chart_sha256 对应中和镜头校正并写入色块后的成品。色卡通过 LibRaw 离线回读，实际 USB 显影仍须机身验证。

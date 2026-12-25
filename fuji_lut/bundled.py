@@ -2,11 +2,34 @@
 from __future__ import annotations
 
 import argparse
+from io import BytesIO
 import json
 from pathlib import Path
+import struct
+
+from PIL import Image
 
 from .models import BODIES, check_model
 from .workflow import CHARTS, TARGET, default_chart, load_target
+
+
+def _check_builtin(source, model):
+    data, record = load_target(source)
+    check_model(model, record["model"])
+    # 摘要只能防止文件错配。旧版 X-T50 色卡也有合法摘要，需核对机身实际记录的 DR。
+    start, size = struct.unpack_from(">II", data, 84)
+    if start + size > len(data):
+        raise ValueError("RAF 内嵌预览越界。")
+    with Image.open(BytesIO(memoryview(data)[start:start + size]), formats=["JPEG"]) as image:
+        exif = image.getexif()
+        check_model(model, str(exif.get(0x0110, "")).strip(" \0"))
+        note = exif.get_ifd(0x927C)
+        dr = note.get(0x1403)
+        if note.get(0x1402) != 1 or dr != 100:
+            raise ValueError("内置色卡需要记录为手动 DR100 的 RAF 模板。")
+    if not source.with_name("来源.txt").read_text(encoding="utf-8").strip():
+        raise ValueError("缺少来源说明")
+    return {"path": str(source.resolve()), "sha256": record["chart_sha256"], "dynamic_range": dr}
 
 
 def verify_charts(directory):
@@ -15,13 +38,9 @@ def verify_charts(directory):
     for model in BODIES:
         source = directory / model / TARGET
         try:
-            record = load_target(source)[1]
-            check_model(model, record["model"])
-            if not source.with_name("来源.txt").read_text(encoding="utf-8").strip():
-                raise ValueError("缺少来源说明")
-        except (OSError, TypeError, ValueError) as exc:
+            result[model] = _check_builtin(source, model)
+        except (OSError, TypeError, ValueError, struct.error) as exc:
             raise RuntimeError(f"{model} 内置色卡校验失败，请检查 Git LFS 和配套文件。{source}  {exc}") from exc
-        result[model] = {"path": str(source.resolve()), "sha256": record["chart_sha256"]}
     return result
 
 
