@@ -67,3 +67,23 @@ def set_favorite(key, enabled):
 
 def set_capacity(size):
     _store("settings", "cache_gb", str(size))
+
+
+# 0 表示按视口自动排版。保存目标逻辑像素宽度，换屏幕、换栏宽后仍保留偏好。
+GALLERY_WIDTHS = (0, *range(96, 385, 16))
+
+
+def gallery_width():
+    if not library_path().with_name("looks.sqlite3").exists():
+        return 0
+    with _library() as db:
+        row = db.execute("SELECT value FROM preferences WHERE kind='settings' AND name='gallery_width'").fetchone()
+    if row and row[0] in {str(width) for width in GALLERY_WIDTHS}:
+        return int(row[0])
+    return 0
+
+
+def set_gallery_width(width):
+    if width not in GALLERY_WIDTHS:
+        raise ValueError("无效的风格缩略图大小")
+    _store("settings", "gallery_width", str(width) if width else None)

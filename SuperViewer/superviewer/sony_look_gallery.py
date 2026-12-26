@@ -11,12 +11,12 @@ import numpy as np
 try:
     from PyQt6.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
     from PyQt6.QtGui import QIcon, QPixmap, QImage
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QSlider, QCheckBox, QLineEdit, QPushButton, QListWidget,
                                   QListWidgetItem, QListView, QScrollArea, QStyledItemDelegate)
 except ImportError:
     from PyQt5.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
     from PyQt5.QtGui import QIcon, QPixmap, QImage
-    from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
+    from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QLabel, QSlider, QCheckBox, QLineEdit, QPushButton, QListWidget,
                                   QListWidgetItem, QListView, QScrollArea, QStyledItemDelegate)
 
 from app_common.image_processing_types import check_cancelled
@@ -27,7 +27,7 @@ from image_denoise.adaptive_detail import ADAPTIVE_IDS
 from .fuji_style_picker import BATCH_FILMS, SAME_FILM
 from .photo_edit_forms import X100VI_CATEGORY, XT5_CATEGORY
 from .sony_look_controls import _row, _combo
-from .sony_look_library import set_favorite
+from .sony_look_library import GALLERY_WIDTHS, gallery_width, set_favorite, set_gallery_width
 from .sony_look_strength import brand_rows
 from .sony_look_task import preview_image
 from .sony_look_worker import _apply_layer
@@ -44,7 +44,7 @@ def _base(folder):
             record.get("denoise_detail_preset") in ADAPTIVE_IDS)
 
 
-def thumbnails(folder, keys, layers, strength, stop, *, viewport=None, publish=None):
+def thumbnails(folder, keys, layers, strength, stop, *, viewport=None, publish=None, edge=192):
     import cv2
 
     check_cancelled(stop)
@@ -58,7 +58,7 @@ def thumbnails(folder, keys, layers, strength, stop, *, viewport=None, publish=N
             if alpha is not None:
                 alpha = alpha[y:bottom, x:right]
     h, w = base.shape[:2]
-    scale = min(1, 192 / max(h, w))
+    scale = min(1, edge / max(h, w))
     size = (max(1, round(w * scale)), max(1, round(h * scale)))
     rgb = cv2.resize(base, size, interpolation=cv2.INTER_AREA)
     if alpha is not None:
@@ -107,6 +107,7 @@ class _StyleGrid(QListWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
+        self.aspect = 0.75
         self.setAccessibleName("当前照片风格缩略图")
         self.setViewMode(getattr(QListView, "ViewMode", QListView).IconMode)
         self.setMovement(getattr(QListView, "Movement", QListView).Static)
@@ -119,7 +120,7 @@ class _StyleGrid(QListWidget):
         self.setVerticalScrollMode(getattr(QListView, "ScrollMode", QListView).ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(getattr(Qt, "ScrollBarPolicy", Qt).ScrollBarAlwaysOff)
 
-    def fit(self, height, lines):
+    def fit(self, height, lines, target=0):
         # 用控件宽度计算可容纳的列数，不让滚动条的出现和消失反复改变列数。
         frame = 2 * self.frameWidth()
         available = max(1, self.width() - frame - 2)
@@ -130,16 +131,23 @@ class _StyleGrid(QListWidget):
         limit = min(count, max(1, available // minimum))
         budget = max(caption + 48, height - frame)
 
-        # 在能看全的排法中选照片最大的，同样大小时优先给名称留宽度。
-        # 实在放不下时保留最小图高，按最大列数纵向滚动。
-        columns, photo = limit, 48
-        for n in range(limit, 0, -1):
-            rows = (count + n - 1) // n
-            size = min(144, available * 3 // (4 * n), budget // rows - caption)
-            if size >= photo:
-                columns, photo = n, size
-                if photo == 144:
-                    break
+        if target:
+            # 用户选的是目标图宽；窄栏允许收缩，保留偏好供下次拉宽。
+            columns = min(limit, max(1, available // (target + 6)))
+            # 同一批风格共用底图，按取样区域的宽高比给横幅照片收紧行间距。
+            edge = min(target, available)
+            photo = max(1, min(budget - caption, round(edge * self.aspect)))
+        else:
+            # 在能看全的排法中选照片最大的，同样大小时优先给名称留宽度。
+            # 实在放不下时保留最小图高，按最大列数纵向滚动。
+            columns, photo = limit, 48
+            for n in range(limit, 0, -1):
+                rows = (count + n - 1) // n
+                size = min(144, available * 3 // (4 * n), budget // rows - caption)
+                if size >= photo:
+                    columns, photo = n, size
+                    if photo == 144:
+                        break
         rows = (count + columns - 1) // columns
         if lines == 1:  # 空分类只显示一行提示。
             photo = 0
@@ -149,9 +157,10 @@ class _StyleGrid(QListWidget):
         # 按实际视口扣掉系统滚动条，避免刚好整除时 Qt 把末列挤到下一行。
         width = max(1, (self.viewport().width() - 2) // columns)
         grid = QSize(width, photo + caption)
-        if grid != self.gridSize():
+        icon = QSize(max(1, min(target or 192, width - 6)), photo)
+        if grid != self.gridSize() or icon != self.iconSize():
             self.setGridSize(grid)
-            self.setIconSize(QSize(max(1, min(192, width - 6)), photo))
+            self.setIconSize(icon)
         self.setFixedHeight(frame + min(budget, rows * grid.height()))
 
     def leaveEvent(self, event):
@@ -193,6 +202,20 @@ class LookGallery(QWidget):
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
+        self.zoom = QSlider(getattr(Qt, "Orientation", Qt).Horizontal, self)
+        self.zoom.setAccessibleName("风格缩略图大小")
+        self.zoom.setRange(0, len(GALLERY_WIDTHS) - 1)
+        self.zoom.setPageStep(3)
+        self.zoom.setToolTip("最左为自动适应，向右放大。栏宽不足时按可用空间显示。")
+        self.zoom_label = QLabel("自适应", self)
+        self.zoom_label.setMinimumWidth(self.zoom_label.fontMetrics().horizontalAdvance("384 px"))
+        self.auto_zoom = QPushButton("自动", self)
+        self.auto_zoom.setToolTip("恢复自动适应")
+        self.auto_zoom.setEnabled(False)
+        layout.addWidget(_row(self, QLabel("缩略图", self), self.zoom, self.zoom_label, self.auto_zoom))
+        self._zoom_loaded = False
+        self._edge = 192
+        self._zoom_anchor = None
         self.strip = _StyleGrid(self)
         self._page = None
         self._reveal = False
@@ -209,6 +232,9 @@ class LookGallery(QWidget):
         self.manage = _row(self, self.name, self.rename, self.remove)
         layout.addWidget(self.manage)
         self.manage.hide()
+        self.zoom.valueChanged.connect(self._zoom_changed)
+        self.zoom.sliderReleased.connect(self._save_zoom)
+        self.auto_zoom.clicked.connect(lambda: self.zoom.setValue(0))
         self.category.currentIndexChanged.connect(self.refresh)
         self.strip.itemClicked.connect(self.choose)
         self.strip.itemActivated.connect(self.choose)
@@ -220,6 +246,32 @@ class LookGallery(QWidget):
         self.remove.clicked.connect(lambda: self.update_personal(True))
         self.name.textEdited.connect(self.reset_delete)
         s.extra.gallery_toggle.toggled.connect(self.toggle)
+
+    def _display_zoom(self, width):
+        self.zoom_label.setText(f"{width} px" if width else "自适应")
+        self.auto_zoom.setEnabled(bool(width))
+        self._layout_timer.start(0)
+
+    def _zoom_changed(self, index):
+        # 优先跟随可见的选中项；已经滚到其他区域时保留当前浏览位置。
+        grid = self.strip
+        selected = grid.currentItem()
+        if selected is None or not grid.viewport().rect().intersects(grid.visualItemRect(selected)):
+            selected = grid.itemAt(grid.viewport().rect().center())
+        self._zoom_anchor = selected.data(_ROLE) if selected else None
+        self._display_zoom(GALLERY_WIDTHS[index])
+        if not self.zoom.isSliderDown():
+            self._save_zoom()
+
+    def _save_zoom(self):
+        width = GALLERY_WIDTHS[self.zoom.value()]
+        try:
+            set_gallery_width(width)
+        except (OSError, sqlite3.Error) as exc:
+            self.s._message(f"无法保存缩略图大小（{exc}）")
+        # 拖动时复用已有图标，松开后按需在后台补大图，不重跑整张照片的显影。
+        if width > self._edge:
+            self._icons(force=True)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -249,10 +301,15 @@ class LookGallery(QWidget):
         height = page.viewport().height() if page else self.window().height()
         if not self.manage.isHidden():
             height -= self.manage.sizeHint().height() + self.layout().spacing()
-        # 两行控件高度会随栏宽和字体变化，按实际布局留位。
+        # 上方控件高度会随栏宽和字体变化，按实际布局留位。
         origin = switches.mapTo(self.s.lut_group, switches.rect().topLeft()).y()
         top = self.strip.mapTo(self.s.lut_group, self.strip.rect().topLeft()).y()
-        self.strip.fit(height - (top - origin) - 8, self._lines)
+        self.strip.fit(height - (top - origin) - 8, self._lines, GALLERY_WIDTHS[self.zoom.value()])
+        item = self._items.get(self._zoom_anchor)
+        if item is not None:
+            self.strip.doItemsLayout()
+            self.strip.scrollToItem(item)
+        self._zoom_anchor = None
         if page:
             # 首次选富士胶片会在上方插入机型和批次行。用户自行滚走后不再跟随。
             bar = page.verticalScrollBar()
@@ -267,6 +324,16 @@ class LookGallery(QWidget):
         self.remove.setText("删除")
 
     def toggle(self, show):
+        if show and not self._zoom_loaded:
+            try:
+                width = gallery_width()
+            except (OSError, sqlite3.Error) as exc:
+                self.s._message(f"无法读取缩略图大小（{exc}）")
+            else:
+                with QSignalBlocker(self.zoom):
+                    self.zoom.setValue(GALLERY_WIDTHS.index(width))
+                self._display_zoom(width)
+                self._zoom_loaded = True
         self._reveal = show
         self.setVisible(show)
         self.cancel_hover()
@@ -413,8 +480,9 @@ class LookGallery(QWidget):
         # 冷启动时逐张发布，先显示当前风格。后台只创建 QImage，图标由主线程更新。
         self._icon_request = (s._revision, key)
         keys = sorted(available, key=lambda lut: lut != key.brand_lut)
+        self._edge = GALLERY_WIDTHS[-1] if GALLERY_WIDTHS[self.zoom.value()] > 192 else 192
         function = partial(thumbnails, Path(result.workspace.name), keys, key.layers,
-                           int(s.brand_strength.value()), viewport=viewport,
+                           int(s.brand_strength.value()), viewport=viewport, edge=self._edge,
                            publish=partial(self._icon_ready.emit, self._icon_request))
         s.background("thumbnails", function, lambda _: None, resources=(result.workspace,))
 
@@ -429,6 +497,11 @@ class LookGallery(QWidget):
             item.setToolTip(image)
             return
         # 系统默认会给已选图标套上高亮色，干扰对 LUT 原色的判断。保留文字选中态。
+        aspect = min(1., image.height() / max(1, image.width()))
+        if self.strip.aspect != aspect:
+            self.strip.aspect = aspect
+            if self.zoom.value():
+                self._layout_timer.start(0)
         pixmap = QPixmap.fromImage(image)
         icon = QIcon(pixmap)
         icon.addPixmap(pixmap, getattr(QIcon, "Mode", QIcon).Selected)

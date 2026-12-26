@@ -255,6 +255,68 @@ def test_builtin_preset_changes_only_once_and_broken_lut_cannot_replace_settings
     assert s._selection().strengths == (60, 77) and s.extra.layer_values().protect_detail
 
 
+def test_gallery_zoom_persists_across_panels_without_editing_the_photo(window, tmp_path, monkeypatch):
+    from SuperViewer.superviewer.sony_look_gallery import LookGallery
+
+    window.resize(1600, 1020)
+    window.image_info_tabs.setFixedWidth(530)
+    s, _, calls = _open(window, tmp_path, monkeypatch)
+    _wait_until(lambda: ready(s))
+    s.lut_group.set_expanded(True)
+    s.extra.gallery_toggle.click()
+    g = s.gallery
+    grid = g.strip
+    _wait_until(lambda: not grid.item(grid.count() - 1).icon().isNull(), timeout=25)
+    original = s._selection(), list(calls), window._photo_edit.session().serial
+    assert g.zoom.value() == 0 and not g.auto_zoom.isEnabled()
+    auto_width = grid.iconSize().width()
+    grid.setCurrentRow(12)
+    g.zoom.setSliderDown(True)
+    g.zoom.setValue(library.GALLERY_WIDTHS.index(208))
+    _wait_until(lambda: grid.iconSize().width() > auto_width and grid.verticalScrollBar().maximum() > 0)
+    assert grid.viewport().rect().contains(grid.visualItemRect(grid.item(12)))
+    assert library.gallery_width() == 0
+    g.zoom.setSliderDown(False)
+    assert library.gallery_width() == 208 and g._edge == 384
+    g.zoom.setFocus()
+    QTest.keyClick(g.zoom, Qt.Key.Key_Right)
+    assert library.gallery_width() == 224
+    g.category.setCurrentText("富士 X100VI 胶片模拟")
+    s.extra.gallery_toggle.click()
+    s.extra.gallery_toggle.click()
+    assert g.zoom_label.text() == "224 px"
+    window.image_info_tabs.setFixedWidth(380)
+    _wait_until(lambda: grid.width() < 350 and grid.iconSize().width() == 224)
+    assert grid.horizontalScrollBar().maximum() == 0
+    assert (s._selection(), calls, window._photo_edit.session().serial) == original
+
+    # 用新实例读取同一个临时个人库，验证复选框关闭后也能跨会话恢复。
+    s.extra.gallery_toggle.click()
+    restored = LookGallery(s)
+    restored.toggle(True)
+    assert library.GALLERY_WIDTHS[restored.zoom.value()] == 224
+    restored.auto_zoom.click()
+    assert library.gallery_width() == 0 and restored.zoom.value() == 0
+    restored.toggle(False)
+    restored.deleteLater()
+
+
+def test_gallery_zoom_invalid_preference_and_high_resolution(tmp_path, monkeypatch):
+    import numpy as np
+    from SuperViewer.superviewer import sony_look_gallery as gallery
+
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
+    library.set_capacity(5)
+    library._store("settings", "gallery_width", "损坏")
+    assert library.gallery_width() == 0 and library.preferences()[2] == 5
+    rgb = np.full((480, 640, 3), 32768, np.uint16)
+    monkeypatch.setattr(gallery, "_base", lambda folder: (rgb, None, False))
+    monkeypatch.setattr(gallery, "_apply_layer", lambda pixels, *args, **kwargs: pixels)
+    for edge in (192, 384):
+        image = gallery.thumbnails(None, ["bird_n"], LookLayers(), 40, lambda: False, edge=edge)["bird_n"]
+        assert (image.width(), image.height()) == (edge, edge * 3 // 4)
+
+
 def test_gallery_grid_follows_page_size_and_keeps_the_selected_recipe(window, tmp_path, monkeypatch):
     window.resize(1660, 1050)
     tabs = window.image_info_tabs
