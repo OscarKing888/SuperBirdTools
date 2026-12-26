@@ -58,14 +58,16 @@ def _check_builtin(source, model):
 
 
 def verify_charts(directory):
-    """只检查内置文件，不能让本机个人色卡掩盖缺失资源或 Git LFS 指针。"""
+    """仅校验构建目录中实际提供的 RAF，不能用个人库补齐或替换。"""
     result = {}
     for model in BODIES:
         source = directory / model / TARGET
+        if not source.exists():
+            continue
         try:
             result[model] = _check_builtin(source, model)
         except (OSError, TypeError, ValueError, struct.error) as exc:
-            raise RuntimeError(f"{model} 内置色卡校验失败，请检查 Git LFS 和配套文件。{source}  {exc}") from exc
+            raise RuntimeError(f"{model} 内置色卡校验失败，请检查本地 RAF 和配套文件。{source}  {exc}") from exc
     return result
 
 
@@ -73,9 +75,18 @@ def collect_fuji_charts(repo_root):
     """显式列出允许分发的文件，避免误收工作目录中的照片、显影结果或个人配方。"""
     relative = Path("fuji_lut") / "charts"
     directory = Path(repo_root) / relative
-    verify_charts(directory)
-    return [(str(directory / model / name), (relative / model).as_posix())
-            for model in BODIES for name in (TARGET, "capture.json", "来源.txt")]
+    verified = verify_charts(directory)
+    assets = []
+    for model in BODIES:
+        # 没有预制 RAF 时仍保留小清单，供旧版个人副本按摘要识别来源。
+        names = ["capture.json", "来源.txt"]
+        if model in verified:
+            names.append(TARGET)
+        for name in names:
+            source = directory / model / name
+            if source.is_file():
+                assets.append((str(source), (relative / model).as_posix()))
+    return assets
 
 
 def main(argv=None):

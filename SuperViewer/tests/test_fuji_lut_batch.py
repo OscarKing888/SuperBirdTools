@@ -11,7 +11,7 @@ import pytest
 
 from fuji_lut import __main__ as cli, batch, camera, chart, raf, tags, workflow
 from fuji_lut.models import GFX100II, GFX100SII, XT5, XM5, XT50, lacks_reala
-from SuperViewer.tests.test_fuji_lut import _info, _raf
+from SuperViewer.tests.test_fuji_lut import _info, _raf, _sample_chart
 
 
 def _note(mode, saturation):
@@ -59,10 +59,10 @@ def test_xt50_identity_and_full_frame_only():
 
 
 @pytest.mark.parametrize("body", [GFX100II, GFX100SII])
-def test_gfx_native_bayer_and_identity(body):
+def test_gfx_native_bayer_and_identity(body, tmp_path):
     alias = body.name.replace(" ", "")
     assert camera.device_info(_info("FUJIFILM " + alias))["model"] == body.name
-    data, _ = workflow.load_target(workflow.CHARTS / body.name / workflow.TARGET)
+    data, _ = workflow.load_target(_sample_chart(tmp_path, body.name))
     layout = raf.parse(data)
     assert layout.body == body and body.size == (11648, 8736)
     assert layout.strip(data).shape == (8754, 11808) and layout.bits == 16
@@ -206,7 +206,7 @@ def test_uses_own_chart_and_all_films(session, monkeypatch, body):
     with pytest.raises(ValueError, match="机身型号"):
         _run(job)
     assert device.uploads == 0
-    job = replace(job, source=workflow.CHARTS / body.name / workflow.TARGET, model=body.name)
+    job = replace(job, source=_sample_chart(job.output, body.name), model=body.name)
     monkeypatch.setattr(batch, "load_target", workflow.load_target)
     folder = _run(job)
     assert device.renders[0] == 20

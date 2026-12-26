@@ -92,6 +92,9 @@ def manifest(source):
 def load_target(source):
     if not source or source.name != TARGET:
         raise ValueError(f"请选择准备色卡步骤生成的 {TARGET}。")
+    if not source.is_file() and is_builtin(source):
+        raise ValueError(f"未找到 {source.parent.name} 预制色卡，请指定配有 capture.json 的 {TARGET}，"
+                         "或用该机型的未压缩 RAF 制卡。")
     record = manifest(source)
     data = _read(source, raf.MAX_RAF)
     if (not isinstance(record, dict) or record.get("layout") != 1 or record.get("model") not in BODIES
