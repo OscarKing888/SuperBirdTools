@@ -126,6 +126,8 @@ def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, mon
 
     monkeypatch.setattr(ui, "run", run)
     panel = ui.CapturePanel()
+    updates = []
+    panel.library_changed.connect(lambda: updates.append(jobs[-1].action))
     panel.show()
     try:
         assert panel.model.currentText() == "X-T5" and panel.raf.text() == str(xt)
@@ -149,6 +151,7 @@ def test_probe_selects_matching_chart_and_batch_keeps_model_inputs(tmp_path, mon
         panel.start.click()
         _wait_until(lambda: panel.worker is None)
         assert not jobs[-1].resume and jobs[-1].jpeg == tmp_path and jobs[-1].source == xt
+        assert updates == ["batch", "finish-batch"]
         panel.model.setCurrentText("X-M5")
         assert panel.raf.text() == "备用卡.RAF" and not panel.jpeg_folder.text()
         panel.action.setCurrentIndex(panel.action.findData("capture"))
@@ -443,9 +446,12 @@ def test_style_selector_distinguishes_two_identical_reala_ace_captures(window, t
         labels[import_local_lut(cube)] = "本地 · " + stem
     assert len(labels) == 2
     section, _, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    section.brand.setCurrentIndex(section.brand.findData("x100vi-reala-ace"))
+    section.fuji.model.setCurrentText("X-T50")
     for key, name in labels.items():
-        index = section.brand.findData(key)
-        assert index >= 0 and section.brand.itemData(index, Qt.ItemDataRole.ToolTipRole) == name
-        section.brand.setCurrentIndex(index)
-        assert section.brand.currentText() == name
+        index = section.fuji.batch.findData(key)
+        assert index >= 0
+        section.fuji.batch.setCurrentIndex(index)
+        assert section.brand.currentData() == key and "REALA ACE" in section.brand.currentText()
+        assert section.brand.itemData(section.brand.currentIndex(), Qt.ItemDataRole.ToolTipRole) == name
         _wait_until(lambda: name in window.preview_panel._preview_note, timeout=12)

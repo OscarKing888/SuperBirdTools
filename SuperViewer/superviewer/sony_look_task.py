@@ -21,7 +21,7 @@ except ImportError:
 from app_common.exif_io.exiftool_runner import hidden_subprocess_kwargs
 from app_common.image_output_paths import ImageOutputOptions, allocate_outputs
 from app_common.image_processing_types import check_cancelled
-from app_common.photo_edit.local_luts import local_lut_labels
+from app_common.photo_edit.local_luts import local_lut_labels, local_lut_titles
 from image_denoise.adaptive_detail import ADAPTIVE_ID
 from image_denoise.detail_preset import PRESET_ID
 from .sony_look_as_shot import is_heif
@@ -71,13 +71,20 @@ def _run(action, folder, args, cancelled, *, partial_ready=None):
             raise ValueError(message)
 
 
+def read_local_styles(cancelled):
+    check_cancelled(cancelled)
+    labels = local_lut_labels()
+    check_cancelled(cancelled)
+    return labels, local_lut_titles(labels)
+
+
 def import_look_lut(path, cancelled):
     # 大尺寸色表的原生解析和校验在子进程运行，切换预览时仍可操作主窗口。
     with tempfile.TemporaryDirectory(prefix="superviewer-lut-import-") as directory:
         folder = Path(directory)
         _run("import-lut", folder, ["--cube", path], cancelled)
         key = (folder / "lut-id.txt").read_text(encoding="utf-8")
-    return key, local_lut_labels()
+    return key, *read_local_styles(cancelled)
 
 
 def read_recommendation(raw, cancelled):
@@ -116,7 +123,7 @@ def read_choices(photo, raw_hint, folder, cancelled):
         info = _raw_choices(photo, raw_hint, folder, cancelled)
     if info["raw"]:
         try:
-            info["local_luts"] = local_lut_labels()
+            info["local_luts"], info["local_titles"] = read_local_styles(cancelled)
         except (OSError, sqlite3.Error) as exc:
             info["hint"] = " ".join(filter(None, (info.get("hint"), f"个人 LUT 库读取失败：{exc}")))
     return info

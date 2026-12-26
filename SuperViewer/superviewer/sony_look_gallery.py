@@ -21,8 +21,10 @@ except ImportError:
 
 from app_common.image_processing_types import check_cancelled
 from app_common.photo_edit.brand_luts import X100VI_LUTS
+from fuji_lut.chart import FILMS
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, local_lut_labels, update_local_lut
 from image_denoise.adaptive_detail import ADAPTIVE_IDS
+from .fuji_style_picker import BATCH_FILMS, SAME_FILM
 from .photo_edit_forms import X100VI_CATEGORY
 from .sony_look_controls import _row, _combo
 from .sony_look_library import set_favorite
@@ -91,8 +93,15 @@ class _Strip(QListWidget):
 
     def update_grid(self):
         metrics = self.fontMetrics()
-        width = max(metrics.horizontalAdvance(name) for name in X100VI_LUTS.values())
-        self.setGridSize(QSize(max(135, width + 16), 86 + metrics.height()))
+        lines = getattr(self, "caption_lines", 1)
+        if lines == 3:
+            # 机型、批次和卡源分别占一行，窄侧栏也能并排看两张。长标签可悬停查看。
+            width = min(144, metrics.horizontalAdvance("网卡-PB23"))
+        else:
+            width = max(metrics.horizontalAdvance(name) for name in X100VI_LUTS.values())
+        self.setGridSize(QSize(max(135, width + 16), (98 if lines > 1 else 86) + lines * metrics.height()))
+        for i in range(self.count()):
+            self.item(i).setSizeHint(self.gridSize() if lines > 1 else QSize())
         self.setFixedHeight(self.gridSize().height() + self.horizontalScrollBar().sizeHint().height() + 12)
 
     def changeEvent(self, event):
@@ -126,6 +135,7 @@ class LookGallery(QWidget):
         self._viewport_timer.setSingleShot(True)
         self._viewport_timer.timeout.connect(self._icons)
         self._items = {}
+        self._context = None
         self._icon_request = None
         self._icon_ready.connect(self._show_icon)
         self._region = None
@@ -134,7 +144,7 @@ class LookGallery(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.category = _combo(self, "风格分类", 16)
-        self.category.addItems(["全部风格", "收藏", X100VI_CATEGORY, "内置滤镜", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
+        self.category.addItems(["全部风格", "收藏", SAME_FILM, BATCH_FILMS, X100VI_CATEGORY, "内置滤镜", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
@@ -193,12 +203,16 @@ class LookGallery(QWidget):
             self.favorite.setChecked(key in s.extra.favorites)
         self.manage.setVisible(key.startswith("local-"))
         self.name.setText(s.brand_labels.get(key, "").removeprefix(LOCAL_LABEL_PREFIX))
+        self.name.setCursorPosition(0)
 
     def sync_selection(self):
         # 切换下拉框或恢复配方时立即同步缩略图和收藏目标，不必等待全图完成。
         if self.isHidden():
             return
         key = self.s.brand.currentData() or ""
+        if self._context != self._group_context():
+            self.refresh()
+            return
         if key != self._key:
             self._selected(key)
         item = self._items.get(key)
@@ -206,6 +220,59 @@ class LookGallery(QWidget):
             self.strip.setCurrentItem(item)
         else:
             self.strip.setCurrentRow(-1)
+
+    def _group_context(self):
+        category = self.category.currentText()
+        if category in ("全部风格", "富士"):
+            return self.s.fuji.active
+        if category not in (SAME_FILM, BATCH_FILMS):
+            return None
+        entry = self.s.fuji.catalog.entries.get(self.s.brand.currentData())
+        if entry:
+            group, film = entry
+            return film if category == SAME_FILM else group
+        return None
+
+    def _options(self, label):
+        s = self.s
+        catalog = s.fuji.catalog
+        if label == SAME_FILM:
+            for key in catalog.matches(self._context):
+                group, _ = catalog.entries[key]
+                yield key, group.model + "\n" + group.label.replace(" · ", "\n", 1)
+            return
+        if label == BATCH_FILMS:
+            films = catalog.groups.get(self._context, {})
+            for film in FILMS:
+                if film in films:
+                    yield films[film], film
+            return
+        # 总览每款胶片只画一次。收藏和明确选择的分类仍能定位各自的具体 ID。
+        if label in ("全部风格", "富士"):
+            keys = (s.brand.itemData(i) for i in range(s.brand.count()))
+        else:
+            keys = s.brand_labels
+        for key in keys:
+            if not key:
+                continue
+            name = s.brand_labels[key]
+            if label == X100VI_CATEGORY:
+                match = key in X100VI_LUTS
+            elif label == "内置滤镜":
+                match = key.startswith("effect-")
+            elif label == "收藏":
+                match = key in s.extra.favorites
+            else:
+                match = label == "全部风格" or label in name or (label == "富士" and key in catalog.entries)
+            if match:
+                if key in catalog.entries and label != X100VI_CATEGORY:
+                    group, film = catalog.entries[key]
+                    if label in ("收藏", "本地"):
+                        yield key, f"{group.model} · {film}\n{group.label}"
+                    else:
+                        yield key, f"{group.model} · {film}"
+                else:
+                    yield key, X100VI_LUTS.get(key, name.split(" · ", 1)[-1])
 
     def refresh(self):
         self._viewport_timer.stop()
@@ -218,26 +285,23 @@ class LookGallery(QWidget):
         self.strip.clear()
         label = self.category.currentText()
         self._items = available = {}
-        for key, name in s.brand_labels.items():
-            # 分类按内置 ID 判断，个人 LUT 改成相同名称也不会混入实测组。
-            if label == X100VI_CATEGORY:
-                match = key in X100VI_LUTS
-            elif label == "内置滤镜":
-                match = key.startswith("effect-")
-            elif label == "收藏":
-                match = key in s.extra.favorites
-            else:
-                match = label == "全部风格" or label in name or (label == "富士" and key in X100VI_LUTS)
-            if not match:
-                continue
-            item = QListWidgetItem(X100VI_LUTS.get(key, name.split(" · ", 1)[-1]), self.strip)
-            item.setToolTip(name)
+        self._context = self._group_context()
+        self.strip.caption_lines = 3 if label == SAME_FILM else 2 if label in ("收藏", "本地") else 1
+        self.strip.update_grid()
+        for key, caption in self._options(label):
+            item = QListWidgetItem(caption, self.strip)
+            if self.strip.caption_lines > 1:
+                item.setSizeHint(self.strip.gridSize())
+            item.setToolTip(s.fuji.description(key))
             item.setData(_ROLE, key)
             available[key] = item
         self._selected(s.brand.currentData() or "")
         self.sync_selection()
         if not available:
-            item = QListWidgetItem("暂无收藏" if label == "收藏" else "此分类暂无风格", self.strip)
+            empty = "暂无收藏" if label == "收藏" else "此分类暂无风格"
+            if label in (SAME_FILM, BATCH_FILMS):
+                empty = "请先选择富士胶片"
+            item = QListWidgetItem(empty, self.strip)
             item.setFlags(getattr(Qt, "ItemFlag", Qt).NoItemFlags)
             return
         self._icons(force=True)
@@ -289,7 +353,7 @@ class LookGallery(QWidget):
         key = item.data(_ROLE)
         if key:
             self._selected(key)
-            self.s.brand.setCurrentIndex(self.s.brand.findData(key))
+            self.s.fuji.select(key)
             self.s._look_activated()
 
     def toggle_favorite(self, checked):
@@ -318,20 +382,14 @@ class LookGallery(QWidget):
         try:
             update_local_lut(key, None if deleting else self.name.text())
             labels = local_lut_labels()
+            s._library_revision += 1
+            s._add_local_luts(labels, s.fuji.titles)
             if deleting:
-                for box in (s.brand, s.extra.base):
-                    with QSignalBlocker(box):
-                        if box.currentData() == key:
-                            box.setCurrentIndex(0)
-                        if box.findData(key) >= 0:
-                            box.removeItem(box.findData(key))
-                s.brand_labels.pop(key, None)
-                if not labels and s.brand.itemData(s.brand.count() - 1) is None:
-                    s.brand.removeItem(s.brand.count() - 1)  # 删除末尾的个人库分隔线
                 s.extra.favorites.discard(key)
                 set_favorite(key, False)
                 s._settings_changed()
-            s._add_local_luts(labels)
+            else:
+                s._controls()
         except (OSError, ValueError, sqlite3.Error) as exc:
             s._message(str(exc))
         self.refresh()

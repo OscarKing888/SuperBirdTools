@@ -26,6 +26,7 @@ from app_common.superviewer_user_options import get_runtime_user_options
 from image_denoise.adaptive_detail import ADAPTIVE_ID, DEFAULT_SHARPEN
 from image_denoise.detail_preset import PRESET_ID, STRENGTHS as DETAIL_STRENGTHS
 from .denoise_strength_fields import denoise_strength_fields, strength_editor
+from .fuji_style_picker import FujiStylePicker
 from .photo_edit_controller import EditWorker
 from .photo_edit_forms import add_brand_luts, add_heading, form_layout
 from .sony_look_as_shot import AS_SHOT, AS_SHOT_LABEL, AS_SHOT_POLICY, is_heif
@@ -37,7 +38,8 @@ from .sony_look_live import LiveLUT
 from .sony_style_catalog import effect_labels
 from .sony_look_profile import PROFILE_KEY
 from .sony_look_recipe import DEFAULT_LAYERS, LookLayers
-from .sony_look_task import EXTERNAL_SUFFIXES, import_look_lut, input_path, read_choices, read_look_preview, render_look, result_is_current
+from .sony_look_task import (EXTERNAL_SUFFIXES, import_look_lut, input_path, read_choices, read_local_styles,
+                             read_look_preview, render_look, result_is_current)
 from .sony_look_worker import NO_LOOK, RAW_BASE_LABEL, default_camera_look
 from .sony_pp_controls import PPControls
 
@@ -143,6 +145,7 @@ class SonyLookSection(QWidget):
         self.output_recorder = None
         self._viewport = ""
         self._revision = 0
+        self._library_revision = self._catalogue_library_revision = 0
         self._needs_catalogue = self._closing = self._suspended = False
         self._job = self._working_dir = self._job_key = None
         self._working_base = None
@@ -192,7 +195,7 @@ class SonyLookSection(QWidget):
             add_heading(self.brand, "内置滤镜")
             for key, label in effect_labels().items():
                 self.brand.addItem(label, key)
-        self.brand.setToolTip("品牌风格、富士胶片、内置滤镜和个人 LUT 共用一个选择。勾选「浏览风格」可预览当前照片。")
+        self.brand.setToolTip("选择富士胶片后可直接切换机型和批次。勾选「浏览风格」可预览当前照片。")
         self.brand_strength = strength_editor(looks, "LUT 强度", 100)
         self.brand_strength.setToolTip("0% 显示当前显影底图，100% 显示完整的品牌风格。")
         self.luma, self.chroma = denoise_strength_fields(denoise, get_runtime_user_options())
@@ -290,6 +293,7 @@ class SonyLookSection(QWidget):
         denoise.addRow("磁盘缓存", extra.cache_row)
 
         field(looks, "风格", self.brand)
+        self.fuji = FujiStylePicker(self, looks)
         looks.addRow("强度", self.brand_strength)
         looks.addRow(extra.switches)
         self.gallery = LookGallery(self)
@@ -334,26 +338,40 @@ class SonyLookSection(QWidget):
         return LookSelection(self.raw, look, mode, external, strengths, preset, self.brand.currentData(), sharpen,
                              self.extra.layer_values())
 
-    def _add_local_luts(self, labels):
-        if not labels:
+    def _add_local_luts(self, labels, titles=None):
+        if labels is None:
             return
+        # 只有带标题的整库快照可以移除旧条目。增量通知不能冲掉刚导入的 LUT。
+        if titles is None:
+            labels = {**self.fuji.labels, **labels}
+        if labels == self.fuji.labels:
+            self.fuji.reload(labels, titles)
+            return
+        for key in self.fuji.labels.keys() - labels.keys():
+            self.brand_labels.pop(key, None)
+            with QSignalBlocker(self.extra.base):
+                index = self.extra.base.findData(key)
+                if index >= 0:
+                    if self.extra.base.currentData() == key:
+                        self.extra.base.setCurrentIndex(0)
+                    self.extra.base.removeItem(index)
+        self.brand_labels.update(labels)
         self.extra.add_local(labels)
-        # 很长的下载文件名可以在列表内查看，不应把整个侧栏撑宽。
-        self.brand.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
-        self.brand.setMinimumContentsLength(16)
-        if not any(k.startswith("local-") for k in self.brand_labels):
-            self.brand.insertSeparator(self.brand.count())
-        for key, label in labels.items():
-            if self.brand_labels.get(key) == label:
-                continue
-            self.brand_labels[key] = label
-            index = self.brand.findData(key)
-            if index < 0:
-                index = self.brand.count()
-                self.brand.addItem(label, key)
-            else:
-                self.brand.setItemText(index, label)
-            self.brand.setItemData(index, label, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
+        self.fuji.reload(labels, titles)
+
+    def refresh_capture_library(self):
+        """采集窗口入库后只更新风格目录，当前底图、配方和视口保持不变。"""
+        revision = self._library_revision
+
+        def apply(result):
+            if revision == self._library_revision:
+                self._library_revision += 1
+                self._add_local_luts(*result)
+                self._controls()
+                self.gallery.refresh()
+
+        if self.photo and not self._needs_catalogue:
+            self.background("capture-library", read_local_styles, apply)
 
     def _choose_lut(self, *, base=False):
         if self._import_job or self._closing:
@@ -386,13 +404,16 @@ class SonyLookSection(QWidget):
                 if current:
                     self._message(f"LUT 导入失败：{job.error}")
             else:
-                key, labels = job.value
-                self._add_local_luts(labels)
+                key, labels, titles = job.value
+                self._library_revision += 1
+                self._add_local_luts(labels, titles)
                 self.gallery.refresh()
                 if current and key in labels and not self._suspended:
                     self._message(f"已导入 {labels[key]}")
                     if key == box.currentData():
                         self._look_activated()
+                    elif box is self.brand:
+                        self.fuji.select(key)
                     else:
                         box.setCurrentIndex(box.findData(key))
         job.deleteLater()
@@ -490,6 +511,7 @@ class SonyLookSection(QWidget):
                       self.external_field):
             field.setEnabled(available and not exporting and bool(self.raw))
         self.raw_field.setEnabled(available and not exporting)
+        self.fuji.sync(self.brand.isEnabled())
         self.brand_strength.setEnabled(available and not exporting and bool(self.raw and self.brand.currentData()))
         self.import_button.setEnabled(available and not exporting and bool(self.raw) and self._import_job is None)
         self.import_button.setText("正在导入…" if self._import_job else "导入 .cube…")
@@ -608,7 +630,6 @@ class SonyLookSection(QWidget):
         if self.pp.dialog:
             self.pp.dialog.pending()
         self.gallery.cancel_hover()
-        self.gallery.sync_selection()
         self.comparison.clear(keep_overlay=interactive_pp and self.pp.live.showing)
         self._stop_helpers("recommend")
         if not from_recipe:
@@ -631,6 +652,7 @@ class SonyLookSection(QWidget):
             self._job.stop()
         self._message(self._pending_label() if self._want_preview else "")
         self._controls()
+        self.gallery.sync_selection()
         self._schedule()
 
     def source_label(self):
@@ -651,7 +673,7 @@ class SonyLookSection(QWidget):
         if self.pp.value and self.pp.value.active:
             parts.append(f"PP {self.pp.value.label}")
         if self.brand.currentData():
-            parts.append(f"{self.brand.currentText()} {int(self.brand_strength.value())}%")
+            parts.append(f"{self.brand_labels[self.brand.currentData()]} {int(self.brand_strength.value())}%")
         return " · ".join(filter(None, parts)) or self.source_label()
 
     def _strength_changed(self, _value, committed):
@@ -764,7 +786,7 @@ class SonyLookSection(QWidget):
             self.detail_style.setCurrentIndex(self.detail_style.findData(style))
         self.sharpen.set_value(self._restoring.sharpen if self._restoring else DEFAULT_SHARPEN)
         with QSignalBlocker(self.brand):
-            self.brand.setCurrentIndex(max(0, self.brand.findData(self._restoring.brand_lut if self._restoring else "")))
+            self.fuji.select(self._restoring.brand_lut if self._restoring else "")
         self.brand_strength.set_value(self._restoring.brand_strength if self._restoring else 100)
         with QSignalBlocker(self.mode), QSignalBlocker(self.look), QSignalBlocker(self.external_field):
             self.look.clear()
@@ -841,6 +863,7 @@ class SonyLookSection(QWidget):
         if self._needs_catalogue:
             if not self._job and self.isVisible():
                 self._needs_catalogue = False
+                self._catalogue_library_revision = self._library_revision
                 self._start("catalogue", partial(read_choices, self.photo, self.raw_field.text().strip()),
                             "正在读取机内外观…")
             return
@@ -965,7 +988,8 @@ class SonyLookSection(QWidget):
     def _load_choices(self, info):
         self.extra.set_profile(bool(info.get("base_profile")))
         self.extra.reload()
-        self._add_local_luts(info.get("local_luts"))
+        if self._catalogue_library_revision == self._library_revision:
+            self._add_local_luts(info.get("local_luts"), info.get("local_titles"))
         self.raw = info["raw"]
         self._as_shot_available = bool(info.get("as_shot"))
         if is_heif(self.photo):
@@ -1006,7 +1030,7 @@ class SonyLookSection(QWidget):
             with QSignalBlocker(self.format):
                 self.format.setCurrentIndex(self.format.findData(saved.fmt))
             with QSignalBlocker(self.brand):
-                self.brand.setCurrentIndex(max(0, self.brand.findData(saved.brand_lut)))
+                self.fuji.select(saved.brand_lut)
             if self.brand.currentData() != saved.brand_lut or self.extra.base.currentData() != saved.layers.base_lut:
                 # 另一视口可能删除了当前使用的个人表。切回时让用户先确认剩余配方。
                 self.extra.mark_custom()

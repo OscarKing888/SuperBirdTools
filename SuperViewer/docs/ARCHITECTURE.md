@@ -707,6 +707,8 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 [批次与来源](../../fuji_lut/tags.py) 分开记录色卡的 `chart_tag`、`chart_source` 及显影的 `batch_tag`。[批次表单](../../fuji_lut/tag_form.py) 在采集前展示入库名称，历史按保存位置和机型读取。任务按色卡完整摘要及标签校验续采，配置只在本地保存位置记录原卡路径。CUBE 文件名与 UTF-8 标题共用机型、批次、色卡来源和胶片名，借助既有内容摘要 ID 区分数值相同的不同组。个人库、风格选择器和 XMP 的 ID 规则不变。
 
+[FilmCatalog](../../fuji_lut/catalog.py) 统一内置 X100VI 和已采集色表的胶片名称。[后台目录](../superviewer/sony_look_task.py) 通过 [local_lut_titles](../../app_common/photo_edit/local_luts.py) 读取并缓存原始 CUBE 标题，兼容旧文件名和未标记批次。采集窗口结束入库任务时发送 `library_changed`，由 [SonyLookSection](../superviewer/sony_look_section.py) 刷新目录，忽略过期的照片或库快照。[FujiStylePicker](../superviewer/fuji_style_picker.py) 让每种胶片在风格列表只占一行，按机型与批次映射到真实 ID。配方恢复、缩略图点击和前后切换共用选择入口。[风格条](../superviewer/sony_look_gallery.py) 的「同胶片对比」和「本批胶片」按当前视口在同一份 LUT 前底图上取样，悬停不改变选择。[分组与显影回归](../tests/test_fuji_lut_groups.py) 覆盖同名、缺项、改名、异步刷新、缩放及 XMP 与 TIFF 往返。
+
 [生成器](../../fuji_lut/raf.py) 按[机型参数](../../fuji_lut/models.py)在模板副本上建立 X-T5、X-M5、X-T50（X-Trans、3:2）或 GFX100 II、GFX100S II（Bayer、4:3）色卡。[预览生成器](../../fuji_lut/preview.py) 使用同一批色块重建内嵌 JPEG 和 EXIF 缩略图，随后重新定位感光数据并回读。窗口、命令行与[打包清单](../../fuji_lut/bundled.py)共用机型表。同尺寸机身按完整型号分开，只有 X-T5 根据固件版本跳过 REALA ACE。[批量任务](../../fuji_lut/batch.py) 在一次 [USB 会话](../../fuji_lut/camera.py) 中上传一次、逐项显影 20 种胶片。USB 回传动态范围不符时停止本批并提示换卡。手动路径支持一次性目录匹配和边显影边监看。两条路径都通过 `Step` 反馈状态，共用[回读与 RGB16 质检](../../fuji_lut/chart.py)，逐项调用 `import_local_lut` 入库，按色卡和结果摘要续采。详见[操作与验证](../../docs/fuji-lut.md)和[窗口布局](../../docs/ui-design/fuji-lut.md)。
 
 ### Sony PP 模拟 · 实验性

@@ -234,7 +234,7 @@ def test_import_finishing_after_switch_respects_last_selection(window, tmp_path,
     def delayed_import(path, cancelled):
         started.set()
         assert release.wait(5)
-        return key, {key: "本地 · 人像"}
+        return key, {key: "本地 · 人像"}, {}
 
     monkeypatch.setattr(ui, "import_look_lut", delayed_import)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: ("人像.cube", ""))

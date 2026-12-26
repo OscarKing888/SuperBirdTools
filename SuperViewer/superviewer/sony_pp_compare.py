@@ -206,7 +206,7 @@ class PPComparison(QDialog):
         strength = result.brand_strength
         pp = key.layers.active_pp
         pp_text = f"{pp.label} {pp.strength}%" if pp else "PP 已关闭"
-        lut = f"{s.brand.currentText()} {strength}%" if key.brand_lut else "品牌 LUT 已关闭"
+        lut = f"{s.brand_labels[key.brand_lut]} {strength}%" if key.brand_lut else "品牌 LUT 已关闭"
         text = f"{s.photo.name}  ·  {pp_text}  ·  {lut}  ·  共用基础校色，不含后续调色。滚轮缩放，拖动平移。"
 
         def ready(frames):

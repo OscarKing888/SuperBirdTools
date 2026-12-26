@@ -328,8 +328,8 @@ class Guide:
         if error:
             tip = error + " 详情见下方日志。"
         elif worker.job.install:
-            tip = ("在 SuperViewer 切换照片，进入「调色 → 风格」的个人 LUT，"
-                   f"查找机型 {p._model}，批次「{worker.job.tag.strip()}」。")
+            tip = ("进入「调色 → 风格」，先选富士胶片，"
+                   f"再选机型 {p._model} 和批次「{worker.job.tag.strip()}」。")
         else:
             tip = "已保存 .cube 文件。可在 SuperViewer 的品牌风格 LUT 中导入。"
         if not self.manual:

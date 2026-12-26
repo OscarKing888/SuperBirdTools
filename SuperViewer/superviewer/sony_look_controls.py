@@ -273,7 +273,7 @@ class LookControls:
             raise ValueError("当前照片不支持配方中的机内外观")
         if recipe.layers.base_lut == PROFILE_KEY and self.base.findData(PROFILE_KEY) < 0:
             raise ValueError("需要 A1M2 原片和匹配的本机 Adobe Color 配置")
-        if s.brand.findData(recipe.brand) < 0 or self.base.findData(recipe.layers.base_lut) < 0:
+        if (recipe.brand and recipe.brand not in s.brand_labels) or self.base.findData(recipe.layers.base_lut) < 0:
             raise ValueError("个人 LUT 缺失，请先重新导入原 .cube 文件")
         if recipe.mode == "external" and not s.external_field.text().strip():
             raise ValueError("请先指定这张照片的外部降噪成片")
@@ -291,7 +291,7 @@ class LookControls:
             s.detail_check.setChecked(recipe.detail != "off")
             s.detail_style.setCurrentIndex(s.detail_style.findData(PRESET_ID if recipe.detail == "classic" else ADAPTIVE_ID))
             s.sharpen.set_value(recipe.sharpen)
-            s.brand.setCurrentIndex(s.brand.findData(recipe.brand))
+            s.fuji.select(recipe.brand)
             s.brand_strength.set_value(recipe.strength)
             s.format.setCurrentIndex(s.format.findData(recipe.fmt))
             s.preview_check.setChecked(True)

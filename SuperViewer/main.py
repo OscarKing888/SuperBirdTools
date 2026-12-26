@@ -1009,6 +1009,7 @@ class MainWindow(QMainWindow):
 
         if getattr(self, "_fuji_lut_panel", None) is None:
             self._fuji_lut_panel = CapturePanel(self)
+            self._fuji_lut_panel.library_changed.connect(self.color_adjust_panel.sony_looks.refresh_capture_library)
         self._fuji_lut_panel.showNormal()
         self._fuji_lut_panel.raise_()
         self._fuji_lut_panel.activateWindow()

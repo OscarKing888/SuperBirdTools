@@ -59,6 +59,8 @@ class Worker(C.QThread):
 
 
 class CapturePanel(W.QDialog):
+    library_changed = C.pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("富士 3D LUT 采集")
@@ -364,6 +366,9 @@ class CapturePanel(W.QDialog):
     def _done(self):
         worker, self.worker = self.worker, None
         worker.deleteLater()
+        # 中断或部分失败时也可能已有成功入库的胶片。
+        if worker.job.install and worker.job.action in ("batch", "finish-batch", "watch", "capture", "finish"):
+            self.library_changed.emit()
         self.stop.setEnabled(False)
         self.start.setEnabled(True)
         self.model.setEnabled(True)

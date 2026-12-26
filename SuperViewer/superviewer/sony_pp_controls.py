@@ -173,7 +173,7 @@ class PPControls:
             kind == "pp-save" for kind, _, _ in s._helpers.values()))
         lines = []
         if active:
-            brand = s.brand.currentText() if s.brand.currentData() else ""
+            brand = s.brand_labels.get(s.brand.currentData(), "")
             label = f"{pp.label} {pp.strength}%" if pp.strength else "PP 0% · 已旁路"
             if brand:
                 label += f" → {brand} {int(s.brand_strength.value())}%"
