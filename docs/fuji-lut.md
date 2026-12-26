@@ -1,6 +1,6 @@
 # 富士 3D LUT 采集
 
-在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别所连接的机身，选用对应色卡，逐个切换胶片并校验回图，将 33³ SDR sRGB 色表逐项加入个人库。无需先选照片，已有调色配方保持原样。
+在 SuperViewer 打开 **「工具 → 富士 3D LUT 采集…」**，默认进入自动采集向导。打开时只检测连接。点一次「开始采集」，向导会识别所连接的机身，有对应色卡时直接使用，缺少时引导你选择或制作色卡。随后逐个切换胶片并校验回图，将 33³ SDR sRGB 色表逐项加入个人库。已有调色配方保持原样。
 
 面板已内置采集流程，无需打开终端或执行脚本。要单独使用工具，仍可双击仓库根目录的 `FujiLUT.command`（macOS）或 `FujiLUT.bat`（Windows）。所有入口调用同一套处理程序。
 
@@ -9,11 +9,11 @@
 - **X-T50** 自带 REALA ACE 等 20 种模式。只为采集可以租单机身，带机身盖、充满电的 NP-W126S 电池、USB-C 数据线，另备 SD 卡和读卡器，便于临时制卡。记录租借时的设置，结束后恢复。无需转动胶片模拟拨盘，也不需要重拍 Sony 的照片。[X-T50 规格](https://www.fujifilm-x.com/en-us/products/cameras/x-t50/specifications/) · [X-T50 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t50/)
 - **仅 X-T5** 采集 REALA ACE 需要 4.00 或以上固件。低版本被识别后，工具会提示缺项，继续处理其余 19 种。工具不会升级固件或写入自定义档位。[X-T5 固件记录](https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/)
 - 预留几 GB 磁盘空间，保存全尺寸 JPEG、色表和校验记录。可提前安装 [FUJIFILM X RAW STUDIO](https://www.fujifilm-x.com/global/support/download/software/x-raw-studio/) 备用。自动采集时请将它完全退出。
-- SuperViewer 自带下列五款机身的独立色卡，换电脑无需另行复制。若 `~/Pictures/SuperViewer/FujiLUT/<机型>/` 里已有同一批次的 `SBT00001.RAF` 和 `capture.json`，向导及命令行优先使用个人文件。缺少其中一份时使用内置色卡。应用不覆盖已有文件。
-- **X-T50 无需提前拍照制卡。** 内置色卡采用 [Photography Blog 第 02 号 RAF 样片](https://www.photographyblog.com/reviews/fujifilm_x_t50_review) 的机身参数，原机记录为手动 DR100、ISO 125、曝光补偿 0、横向 3:2、14 位未压缩。缩略图和内嵌预览也显示本批色块。采集时必须使用机身实际显影的全尺寸 JPEG。详见[色卡来源与校验](../fuji_lut/charts/X-T50/来源.txt)。
+- 预制 RAF 只在本机保存。换电脑时，将同一批次的 `SBT00001.RAF` 和 `capture.json` 一起复制到 `~/Pictures/SuperViewer/FujiLUT/<机型>/`。向导和命令行优先使用这对个人文件，其次使用本地构建时带入的色卡。两处都没有时，可[用本机型的未压缩 RAF 制卡](#预制卡被拒绝或没有色卡)。
+- X-T50 的可选预制色卡采用 [Photography Blog 第 02 号 RAF 样片](https://www.photographyblog.com/reviews/fujifilm_x_t50_review) 的机身参数，原机记录为手动 DR100、ISO 125、曝光补偿 0、横向 3:2、14 位未压缩。缩略图和内嵌预览也显示本批色块。采集时必须使用机身实际显影的全尺寸 JPEG。详见[色卡来源与校验](../fuji_lut/charts/X-T50/来源.txt)。
 - 可先选「离线自检」。它通过合成 JPEG 验证采样、色表生成及 SuperViewer RGB16 回读，仅产生 `TEST-ONLY-33.cube`，不写个人库。预制卡、USB 协议和实际成色仍需在租来的机身上验证。
 
-### 五款内置色卡
+### 五款可选预制色卡
 
 五份未压缩模板都保留相机原生的手动 DR100 记录。各卡的感光区、内嵌 JPEG 和 160 × 120 缩略图采用该卡自己的色块排列。机身参数来源见表中链接。不要把预览提取出来当作回传成片。
 
@@ -36,7 +36,7 @@
 - 本地 · X-T50 【租机A · 网卡-PB02】 REALA ACE sRGB 33
 - 本地 · X-T50 【租机B · 网卡-PB02】 REALA ACE sRGB 33
 
-点「新批次」可保留当前 RAF，换一个 Tag，并清空上一组回图路径。想补齐上次的模式时，选相同的保存位置，点「历史…」恢复机型对应的批次和色卡。开始后会重新核验完整摘要。历史只记录色卡位置和批次，手动回图目录请按当次任务选择。历史菜单也可以切回内置色卡。批次配置存放在保存位置下的「采集批次」目录，删除配置不会删除 LUT。
+点「新批次」可保留当前 RAF，换一个 Tag，并清空上一组回图路径。想补齐上次的模式时，选相同的保存位置，点「历史…」恢复机型对应的批次和色卡。开始后会重新核验完整摘要。历史只记录色卡位置和批次，手动回图目录请按当次任务选择。本机有内置色卡时，也可从历史菜单切回。批次配置存放在保存位置下的「采集批次」目录，删除配置不会删除 LUT。
 
 选择不同 Tag 会分开存储和续采，即使两组显影数值完全相同也可独立选用。关闭「续采」只会重跑当前组，想同时保留两套可辨识的结果请新建批次。已有个人 LUT 的 ID、名称与 XMP 引用保持原样。
 
@@ -62,9 +62,9 @@
 | X100VI | DR100 实测 · RAWmakase | [机身回读色块](../app_common/photo_edit/fuji_x100vi/SOURCES.md) |
 | X-T5 | DR200 拟合 · voronkovsa | [6 张日光 RAW 和各款胶片的机身 JPEG 所拟合的颜色模型](../app_common/photo_edit/fuji_xt5_dr200/SOURCES.md) |
 
-两组的动态范围和采样方法不同，明暗差异也受这些条件影响。租到 X-T5 后，用内置 DR100 色卡采集并填写自己的 Tag。入库后选择 X-T5，在「批次 Tag」中切换个人批次与内置拟合组。其他机型的结果在实际入库后出现。
+两组的动态范围和采样方法不同，明暗差异也受这些条件影响。租到 X-T5 后，用对应机型的 DR100 色卡采集并填写自己的 Tag。入库后选择 X-T5，在「批次 Tag」中切换个人批次与内置拟合组。其他机型的结果在实际入库后出现。
 
-随包的 RAF 色卡只用于采集，不能拿来直接调色。旧版无 Tag 的结果显示为「未标记」。个人库改名不会改变原始采集标题。收藏、配方、XMP 和导出均引用选定的具体 LUT，删除个人表后需重新导入同一文件才能恢复。
+RAF 色卡只用于采集，不能拿来直接调色。旧版无 Tag 的结果显示为「未标记」。个人库改名不会改变原始采集标题。收藏、配方、XMP 和导出均引用选定的具体 LUT，删除个人表后需重新导入同一文件才能恢复。
 
 ### 20 种模式
 
@@ -81,7 +81,7 @@
 
 向导会停在「检查色卡」。可以选已制作的 `SBT00001.RAF`，也可用所借机身自己的 **未压缩、横向正立、L、无裁切、DR100** RAF 作模板。X 系列选 3:2、14 位，两款 GFX 选 4:3、14 或 16 位。建议日光白平衡、偏移归零、镜头校正尽量少。可以用已有样本，不用重拍 Sony 场景。压缩和无损压缩 RAF 均不支持。点击「使用此 RAF 继续」，向导会自动制卡并回到采集。重新打开面板后，可在「历史…」中恢复自制色卡。
 
-先用对应机型的内置色卡。若机身拒绝模板，或回传明确显示 DR200 或 DR400，USB 向导会停下并提示重新制卡。只租机身时可在「按钮/拨盘设置」开启「无镜头拍摄」，盖好机身盖，选日光白平衡和 DR100，将「RAW 录制」设为「未压缩」，按一次快门。用读卡器复制 RAF 到电脑，在向导中选它即可。[无镜头拍摄](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_setup/button-dial_setting/) · [选取未压缩 RAW](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_shooting/image_quality_setting/)
+若机身拒绝模板，或回传明确显示 DR200 或 DR400，USB 向导会停下并提示重新制卡。只租机身时可在「按钮/拨盘设置」开启「无镜头拍摄」，盖好机身盖，选日光白平衡和 DR100，将「RAW 录制」设为「未压缩」，按一次快门。用读卡器复制 RAF 到电脑，在向导中选它即可。[无镜头拍摄](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_setup/button-dial_setting/) · [选取未压缩 RAW](https://fujifilm-dsc.com/zhs/manual/x-t50/menu_shooting/image_quality_setting/)
 
 用自己的 RAF 制卡时，生成器只修改副本，在副本中替换感光区，将可识别的畸变、色差与暗角校正调为中性。生成器也会重建内嵌预览和缩略图。若模板预览结构不兼容，程序会提示保留原预览。自制卡仍带有原 EXIF 与机身标识，分享前请检查隐私信息。每次制作都会打乱色块排列以发现拿错批次。其他机型的公开模板可参考 [raw.pixls.us](https://raw.pixls.us/) 的 X-T5 样本 6124 和 X-M5 样本 7747。
 
@@ -104,7 +104,9 @@
 
 ## 源码与命令行
 
-仓库的 `fuji_lut/charts/<机型>/` 包含 RAF、校验清单和来源说明。RAF 使用 Git LFS，源码构建前应拉取完整文件。macOS 和 Windows 的 Viewer 构建会校验机型、布局、SHA-256、内嵌 MakerNote 中的手动 DR100 记录、预览与缩略图的色块排列及配套文件。可运行 `SuperViewer --check-fuji-charts --output report.json` 在成品内离线检查色卡和 USB 运行库，无需连接机身。
+仓库的 `fuji_lut/charts/<机型>/` 只跟踪 `capture.json` 和 `来源.txt`，Git 忽略该目录下的 RAF。全新检出和 CI 可以直接构建。若在对应目录放入匹配的 `SBT00001.RAF`，macOS 和 Windows 本地构建会将它打入 Viewer，打包前校验机型、布局、SHA-256、手动 DR100 记录、预览与缩略图的色块排列及配套文件。个人目录中的色卡不会被打包。
+
+运行 `SuperViewer --check-fuji-charts --output report.json` 可离线检查内置色卡和 USB 运行库。`charts` 为空表示该构建未带预制 RAF。
 
 需要共享开发环境、照片编辑原生组件和支持相应机型的 rawpy。USB 模式另需 PyUSB 和 libusb-package，已列在 Viewer 的依赖中。旧环境可在仓库根执行第一行。Windows 64 位用 `.venv\Scripts\python.exe` 替换解释器。
 

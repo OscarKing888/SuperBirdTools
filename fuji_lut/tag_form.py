@@ -91,7 +91,9 @@ class TagFields:
             title = f"使用内置色卡 · {card['chart_tag']}"
         except (OSError, ValueError, KeyError):
             title = "使用内置色卡"
-        self.menu.addAction(title).triggered.connect(lambda: p.raf.setText(str(builtin)))
+        action = self.menu.addAction(title)
+        action.setEnabled(builtin.is_file())
+        action.triggered.connect(lambda: p.raf.setText(str(builtin)))
         self.menu.addSeparator()
         try:
             entries = tags.history(Path(p.output.text().strip() or workflow.ROOT).expanduser(), p._model)

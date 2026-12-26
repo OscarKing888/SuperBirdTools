@@ -13,18 +13,43 @@ from fuji_lut.models import BODIES, GFX100II, XM5, XT50
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _real_chart(model):
+    source = workflow.CHARTS / model / workflow.TARGET
+    if not source.exists():
+        pytest.skip(f"本机未提供 {model} 预制 RAF")
+    return source
+
+
 def test_real_raf_pairs_and_all_viewer_specs():
     assets = bundled.collect_fuji_charts(ROOT)
     assert {"X-M5", "X-T5", "X-T50", "GFX100 II", "GFX100S II"} <= BODIES.keys()
-    assert len(assets) == 3 * len(BODIES)
+    expected = set()
     for model in BODIES:
         rel = f"fuji_lut/charts/{model}"
-        assert {Path(src).name for src, dest in assets if dest == rel} == {
-            workflow.TARGET, "capture.json", "来源.txt"}
-        assert all(Path(src).parent == ROOT / dest for src, dest in assets if dest == rel)
+        expected.update((str(ROOT / rel / name), rel) for name in ("capture.json", "来源.txt"))
+        source = ROOT / rel / workflow.TARGET
+        if source.exists():
+            expected.add((str(source), rel))
+    assert set(assets) == expected
     for name in ("SuperViewer/SuperViewer_mac.spec", "SuperViewer/SuperViewer_win.spec",
                  "build_all_win_merged.spec"):
         assert "collect_fuji_charts(REPO_ROOT)" in (ROOT / name).read_text(encoding="utf-8")
+
+
+def test_packaging_without_local_raf_or_with_one_card(tmp_path, monkeypatch):
+    relative = "fuji_lut/charts/GFX100 II"
+    folder = tmp_path / relative
+    folder.mkdir(parents=True)
+    for name in ("capture.json", "来源.txt", "我的照片.RAF"):
+        (folder / name).touch()
+    metadata = {(str(folder / name), relative) for name in ("capture.json", "来源.txt")}
+    assert set(bundled.collect_fuji_charts(tmp_path)) == metadata
+    calls = []
+    monkeypatch.setattr(bundled, "_check_builtin", lambda path, model: calls.append((path, model)))
+    source = folder / workflow.TARGET
+    source.touch()
+    assert set(bundled.collect_fuji_charts(tmp_path)) == metadata | {(str(source), relative)}
+    assert calls == [(source, "GFX100 II")]
 
 
 def test_packaging_rejects_lfs_stub_without_using_personal_charts(tmp_path):
@@ -32,7 +57,7 @@ def test_packaging_rejects_lfs_stub_without_using_personal_charts(tmp_path):
     folder.mkdir(parents=True)
     (folder / workflow.TARGET).write_text("version https://git-lfs.github.com/spec/v1\n")
     (folder / "capture.json").write_bytes((workflow.CHARTS / folder.name / "capture.json").read_bytes())
-    with pytest.raises(RuntimeError, match="Git LFS"):
+    with pytest.raises(RuntimeError, match="内置色卡校验失败"):
         bundled.collect_fuji_charts(tmp_path)
 
 
@@ -41,7 +66,7 @@ def test_packaging_rejects_lfs_stub_without_using_personal_charts(tmp_path):
     ("GFX100 II", 80, 16), ("GFX100S II", 100, 16),
 ])
 def test_builtin_preview_matches_its_chart(model, iso, bits):
-    source = workflow.CHARTS / model / workflow.TARGET
+    source = _real_chart(model)
     check = bundled._check_builtin(source, model)
     assert check["dynamic_range"] == 100 and check["bits"] == bits
     assert check["preview"] == check["thumbnail"] == "ok"
@@ -64,7 +89,7 @@ def test_builtin_preview_matches_its_chart(model, iso, bits):
 
 @pytest.mark.parametrize("body", [XM5, GFX100II])
 def test_replacing_both_previews_preserves_raw_and_moves_offsets(body):
-    data, record = workflow.load_target(workflow.CHARTS / body.name / workflow.TARGET)
+    data, record = workflow.load_target(_real_chart(body.name))
     copy = bytearray(data)
     seed = record["seed"] ^ 123
     preview.replace_previews(copy, seed, body)
@@ -81,7 +106,7 @@ def test_replacing_both_previews_preserves_raw_and_moves_offsets(body):
 
 
 def test_rejects_wrong_thumbnail_even_if_preview_matches():
-    data, record = workflow.load_target(workflow.CHARTS / XT50.name / workflow.TARGET)
+    data, record = workflow.load_target(_real_chart(XT50.name))
     start, size = struct.unpack_from(">II", data, 84)
     jpeg = bytearray(data[start:start + size])
     with Image.open(BytesIO(jpeg)) as image:
@@ -127,7 +152,8 @@ def test_personal_chart_preferred_only_as_a_pair(tmp_path, monkeypatch):
 
 def test_manual_watch_uses_writable_copy_and_keeps_builtins_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "ROOT", tmp_path / "个人库")
-    source = workflow.default_chart(XM5.name)
+    source = _real_chart(XM5.name)
+    assert workflow.default_chart(XM5.name) == source
     original = {f.name: f.stat().st_mtime_ns for f in source.parent.iterdir()}
     steps = []
     job = workflow.Job("watch", source, output=tmp_path / "保存", model=XM5.name)

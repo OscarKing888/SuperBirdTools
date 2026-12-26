@@ -703,7 +703,7 @@ CLI：根 `.venv` 执行 `python -m SuperViewer.superviewer.image_png_export <�
 
 ### 富士 3D LUT 采集
 
-三份 Viewer 打包配置统一调用 [collect_fuji_charts](../../fuji_lut/bundled.py)，按白名单收集 [Git LFS 色卡及配套清单](../../fuji_lut/charts)。内置色卡除校验摘要和 RAF 布局，还核对内嵌 JPEG 的机型、MakerNote 中的手动 DR100 记录，并比对 JPEG 和 EXIF 缩略图与本批色块的排列。[default_chart](../../fuji_lut/workflow.py) 优先使用配套齐全的个人色卡，缺省读取模块旁的只读资源。手动显影时在任务目录生成可写副本。构建产物的 `--check-fuji-charts` 独立检查内置色卡与 libusb，无需连接设备。
+三份 Viewer 打包配置统一调用 [collect_fuji_charts](../../fuji_lut/bundled.py)，收集[色卡清单与来源](../../fuji_lut/charts)。对应的 `SBT00001.RAF` 仅在本机保存，按机型可选打包。缺少 RAF 时仍可构建并使用个人色卡或在向导中制卡。对已提供的色卡，除校验摘要和 RAF 布局，还核对内嵌 JPEG 的机型、MakerNote 中的手动 DR100 记录，并比对 JPEG 和 EXIF 缩略图与本批色块的排列。[default_chart](../../fuji_lut/workflow.py) 优先使用配套齐全的个人色卡，缺省读取模块旁的只读资源。手动显影时在任务目录生成可写副本。构建产物的 `--check-fuji-charts` 独立检查内置色卡与 libusb，无需连接设备。
 
 「工具」菜单通过 [MainWindow._open_fuji_lut](../main.py) 打开[独立面板](../../fuji_lut/window.py)。[Guide](../../fuji_lut/guide.py) 在 GUI 线程控制步骤、只读检测计时、用户启动与断线恢复。单个 Worker 直接调用与 `python -m fuji_lut` 相同的 [workflow.run](../../fuji_lut/workflow.py)，无需外部启动器。停止或关闭先取消后续动作，再等待后台任务释放设备。向导不访问当前照片、调色控件或编辑配方。
 

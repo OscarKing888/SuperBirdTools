@@ -29,6 +29,9 @@
 /SuperViewer/models/*.pt
 /SuperViewer/models/*.pt.part
 
+# 富士预制色卡只保存在本机，校验清单和来源说明随源码维护。
+/fuji_lut/charts/**/*.[Rr][Aa][Ff]
+
 SuperBirdStamp/tools/ffmpeg/macos/ffmpeg
 SuperBirdStamp/tools/ffmpeg/windows/ffmpeg.exe
 

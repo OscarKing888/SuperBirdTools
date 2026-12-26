@@ -22,7 +22,11 @@ def _raf(model="X-M5"):
     body = raf.BODIES[model]
     header[28:60] = model.encode("ascii").ljust(32, b"\0")
     cfa = bytes.fromhex("010002010200020101000101000101020101010200010002000101020101020101000101")
-    records = {0x110: (13, 6), 0x111: (body.height, body.width), 0x115: (2, 3), 0x131: cfa}
+    records = {0x110: (13, 6), 0x111: (body.height, body.width), 0x115: body.aspect[::-1]}
+    if body.gfx:
+        records[0x130] = bytes((10, 11, 9, 8))
+    else:
+        records[0x131] = cfa
     struct.pack_into(">I", header, 256, len(records))
     pos = 260
     for key, pair in records.items():
@@ -34,8 +38,8 @@ def _raf(model="X-M5"):
     size = body.raw_width * body.raw_height * 2
     struct.pack_into(">4I", header, 92, 256, pos - 256, base, size + 2048)
     struct.pack_into("<2sHIHHHII", header, base, b"II", 42, 8, 1, 0xF000, 13, 1, 26)
-    entries = [(1, 1, body.raw_width), (2, 1, body.raw_height), (3, 1, 14), (7, 1, 2048),
-               (8, 1, size), (10, 36, 272), (14, 3, 612)]
+    entries = [(1, 1, body.raw_width), (2, 1, body.raw_height), (3, 1, 16 if body.gfx else 14),
+               (7, 1, 2048), (8, 1, size), (10, 4 if body.gfx else 36, 272), (14, 3, 612)]
     struct.pack_into("<H", header, base + 26, len(entries))
     for i, (tag, count, value) in enumerate(entries):
         struct.pack_into("<HHII", header, base + 28 + i * 12, 0xF000 + tag, 4, count, value)
@@ -80,6 +84,21 @@ def _prepared(tmp_path, seed):
     record = dict(layout=1, seed=seed, model="X-M5", chart_sha256=sha256(data).hexdigest())
     (tmp_path / "capture.json").write_text(json.dumps(record))
     return source
+
+
+def _sample_chart(tmp_path, model):
+    """优先测本机真卡。干净检出时用同机型的合成 RAF 测试批次、来源及回读。"""
+    source = workflow.CHARTS / model / workflow.TARGET
+    if source.exists():
+        return source
+    record = workflow.manifest(source)
+    data = _raf(model)
+    record["chart_sha256"] = sha256(data).hexdigest()
+    target = tmp_path / model / workflow.TARGET
+    target.parent.mkdir()
+    target.write_bytes(data)
+    workflow._json(target.with_name("capture.json"), record)
+    return target
 
 
 def test_manual_measured_cube_import_and_trilinear_rgb16(tmp_path, monkeypatch):
@@ -257,7 +276,7 @@ def test_usb_round_trip_and_dr_guard(tmp_path, monkeypatch):
 def test_identical_tables_have_separate_library_ids_and_source_tags(tmp_path, monkeypatch):
     pytest.importorskip("app_common.photo_edit._native")
     monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
-    source = workflow.CHARTS / "X-T50" / workflow.TARGET
+    source = _sample_chart(tmp_path, "X-T50")
     card = workflow.manifest(source)
     response = tmp_path / "回图.jpg"
     response.write_bytes(_jpeg(workflow._demo(card["seed"], "X-T50"), model="X-T50"))

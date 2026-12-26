@@ -396,6 +396,35 @@ def test_preconnect_tag_and_reconnect_share_one_group(tmp_path, monkeypatch):
         panel.close()
 
 
+def test_history_requires_the_builtin_raf_even_with_a_manifest(tmp_path, monkeypatch):
+    from fuji_lut import workflow
+    model = "X-T5"
+    record = workflow.manifest(workflow.CHARTS / model / workflow.TARGET)
+    monkeypatch.setattr(workflow, "CHARTS", tmp_path / "预制卡")
+    card = workflow.CHARTS / model / workflow.TARGET
+    card.parent.mkdir(parents=True)
+    workflow._json(card.with_name("capture.json"), record)
+    with pytest.raises(ValueError, match="未找到 X-T5 预制色卡"):
+        workflow.load_target(card)
+    panel = ui.CapturePanel()
+    try:
+        panel.action.setCurrentIndex(panel.action.findData("batch"))
+        panel.model.setCurrentText(model)
+        panel.output.setText(str(tmp_path))
+        panel.raf.setText("本机模板.RAF")
+        group = panel.batches
+        group._history()
+        assert not group.menu.actions()[0].isEnabled()
+        assert panel.raf.text() == "本机模板.RAF"
+        card.touch()
+        group._history()
+        assert group.menu.actions()[0].isEnabled()
+        group.menu.actions()[0].trigger()
+        assert panel.raf.text() == str(card)
+    finally:
+        panel.close()
+
+
 def test_history_restores_model_card_and_preview_without_mutating_color_page(tmp_path):
     from fuji_lut import tags, workflow
     model = "GFX100S II"
