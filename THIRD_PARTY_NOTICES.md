@@ -52,3 +52,10 @@ The 20 SDR sRGB LUTs in `app_common/photo_edit/fuji_x100vi/` are derived from th
 [X100VI measurements](https://github.com/pch/rawmakase/blob/057a553db802d91ef2f5214962ac3c7b1931702a/scripts/film-looks/x100vi/lattice.npz)
 by RAWmakase contributors (2026). The [MIT license](app_common/photo_edit/fuji_x100vi/LICENSE-RAWmakase.txt)
 and conversion notes are packaged with the LUTs. These independent approximations carry no Fujifilm endorsement.
+
+## X-T5 film simulation LUTs
+
+The 20 SDR sRGB LUTs in `app_common/photo_edit/fuji_xt5_dr200/` sample the
+[X-T5 DR200 film models](https://github.com/voronkovsa/xt5-raf-develop/blob/85df340cbf1c4944c1a2847610b3a74ef2349cb0/models/films.f32)
+fitted to camera JPEGs by voronkovsa (2026). The [MIT license](app_common/photo_edit/fuji_xt5_dr200/LICENSE-voronkovsa.txt)
+and [conversion notes](app_common/photo_edit/fuji_xt5_dr200/SOURCES.md) accompany the LUTs.

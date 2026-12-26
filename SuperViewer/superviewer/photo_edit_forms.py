@@ -13,7 +13,7 @@ except ImportError:
     from PyQt5.QtWidgets import QWidget, QFormLayout, QVBoxLayout, QHBoxLayout, QComboBox, QCheckBox, QLabel, QPushButton, QDoubleSpinBox
 
 from app_common.collapsible_section import CollapsibleSection
-from app_common.photo_edit.brand_luts import BRAND_LUTS, X100VI_LUTS
+from app_common.photo_edit.brand_luts import BRAND_LUTS, X100VI_LUTS, XT5_LUTS
 from app_common.photo_edit.catalog import (CAMERA_GROUPS,COLOR_BANDS,HUE_BANDS,GRADE_WHEELS,VIGNETTE_STYLES,
     camera_defaults,normalize_camera,adjustment_defaults,normalize_adjustment)
 from app_common.photo_edit.qt_controls import ScalarEditor, ToneCurveEditor, ColorWheel
@@ -21,6 +21,7 @@ from .rarity_badge import ColorButton
 
 
 X100VI_CATEGORY = "富士 X100VI 胶片模拟"
+XT5_CATEGORY = "富士 X-T5 · DR200 拟合"
 
 
 def add_heading(combo, title):
@@ -34,15 +35,22 @@ def add_heading(combo, title):
     heading.setFont(font)
 
 
-def add_brand_luts(combo):
+def add_brand_luts(combo, *, grouped=False):
     first_x100vi = next(iter(X100VI_LUTS))
+    first_xt5 = next(iter(XT5_LUTS))
     for key, label in BRAND_LUTS.items():
+        if grouped and key in XT5_LUTS:
+            # 调色主风格已有机型与批次选择。独立「颜色查找」步骤仍按具体 ID 选择。
+            continue
         if key == first_x100vi:
             add_heading(combo, X100VI_CATEGORY)
+        if key == first_xt5:
+            add_heading(combo, XT5_CATEGORY)
         combo.addItem(label, key)
         tip = (f"{X100VI_CATEGORY} · {X100VI_LUTS[key]}\n基于 RAWmakase 真机测量的 DR100 风格，适用于 SDR sRGB。"
                if key in X100VI_LUTS else "相机或胶片风格模拟，适用于显影后的 SDR sRGB 图像。")
-        combo.setItemData(combo.count() - 1, tip, getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
+        combo.setItemData(combo.count() - 1, label if key in XT5_LUTS else tip,
+                          getattr(Qt, "ItemDataRole", Qt).ToolTipRole)
 
 
 def form_layout(widget):
@@ -317,6 +325,10 @@ class AdjustmentForm(ParameterForm):
         elif kind=="colorLookup":
             from app_common.photo_edit.native import backend
             combo = self.choice(body, "内置外观", [("", "无")])
+            # 长来源 Tag 只影响弹出列表，不能把整页和底部导出按钮撑到视口外。
+            combo.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(14)
+            combo.setMinimumWidth(0)
             add_brand_luts(combo)
             try:
                 looks = json.loads(backend().info_json())["looks"]
@@ -344,6 +356,7 @@ class AdjustmentForm(ParameterForm):
             def update_lookup():
                 with QSignalBlocker(combo):
                     combo.setCurrentIndex(max(0,combo.findData(self.values["builtin"])))
+                    combo.setToolTip(combo.currentText())
                 ref = self.values["asset"]
                 label.setText("外部 LUT："+ref["sha256"][:12] if ref else "")
             self._bindings.append(update_lookup)

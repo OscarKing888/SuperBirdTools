@@ -4,9 +4,11 @@ from pathlib import Path
 import pytest
 import tifffile
 
+from app_common.photo_edit.brand_luts import XT5_LUTS
 from app_common.photo_edit.local_luts import import_local_lut
 from fuji_lut import chart, tags
-from fuji_lut.catalog import BUILTIN, BUILTIN_FILMS, FilmCatalog, Group, capture
+from fuji_lut.catalog import BUILTIN, BUILTIN_FILMS, XT5_FIT, FilmCatalog, Group, capture
+from SuperViewer.superviewer.photo_edit_forms import XT5_CATEGORY
 from SuperViewer.superviewer.sony_look_as_shot import AS_SHOT
 from SuperViewer.superviewer.sony_look_batch import apply_recipes
 from SuperViewer.superviewer.sony_look_recipe import LookRecipe
@@ -37,7 +39,8 @@ def test_legacy_renames_and_ambiguous_batches_preserve_all_ids():
     title = _title("GFX100 II", "第二组", "REALA ACE")
     labels = {"local-12345678": "已改名", "local-abcdef12": title, "local-other": "普通"}
     index = FilmCatalog(labels, {"local-12345678": title})
-    assert index.matches("REALA ACE") == ["x100vi-reala-ace", "local-12345678", "local-abcdef12"]
+    assert index.matches("REALA ACE") == ["x100vi-reala-ace", "xt5-dr200-v1-reala-ace",
+                                         "local-12345678", "local-abcdef12"]
     first, second = index.models["GFX100 II"]
     assert first.label == "第二组 · 网卡-PB02" and second.label.endswith("(abcdef12)")
     assert index.preferred("GFX100 II", "ASTIA", BUILTIN) is None
@@ -53,9 +56,9 @@ def test_sixty_captures_do_not_add_sixty_rows(window, tmp_path, monkeypatch):
     s._add_local_luts(labels, {})
     assert s.brand.count() == count + 2  # 一条普通 LUT 和一条分隔线。
     assert s.brand.findData("local-normal") >= 0
-    assert len(s.fuji.catalog.groups) == 4
+    assert len(s.fuji.catalog.groups) == 5
     for film in chart.FILMS:
-        assert len(s.fuji.catalog.matches(film)) == 4
+        assert len(s.fuji.catalog.matches(film)) == 5
         assert sum(f"富士 · {film}" == s.brand.itemText(i) for i in range(s.brand.count())) == 1
     other = s.fuji.catalog.models["GFX100S II"][0]
     assert s.fuji.catalog.preferred("X-T50", "ACROS", other).batch == "乙"
@@ -104,7 +107,7 @@ def test_compare_same_film_after_capture_then_rename_restore_delete_and_export(w
     missing = _sample(tmp_path, "X-T50", "D", [1, 1, 1], "ASTIA")
     _sample(tmp_path, "X-M5", "E", [1, 1, 1], "Velvia")
     s.refresh_capture_library()
-    _wait_until(lambda: len(picker.catalog.groups) == 6)
+    _wait_until(lambda: len(picker.catalog.groups) == 7)
     assert s._selection() == original and s.photo == photo
     picker.model.setCurrentText("X-T50")
     assert s.brand.currentData() == first
@@ -123,7 +126,7 @@ def test_compare_same_film_after_capture_then_rename_restore_delete_and_export(w
     assert s.photo == photo and calls.count("catalogue") == 1
     picker.compare.click()
     assert gallery.category.currentText() == "同胶片对比"
-    assert list(gallery._items) == [builtin, first, second, other]
+    assert list(gallery._items) == [builtin, "xt5-dr200-v1-reala-ace", first, second, other]
     _wait_until(lambda: ready(s) and all(not item.icon().isNull() for item in gallery._items.values()))
     assert gallery._items[other].text() == "GFX100S II\nC\n网卡-PB02"
     canvas = window.preview_panel.canvas
@@ -162,3 +165,45 @@ def test_compare_same_film_after_capture_then_rename_restore_delete_and_export(w
         s.extra.apply(recipe)
     s.fuji.select(first)
     assert picker.batch.currentText() == "A · 网卡-PB02"
+
+
+def test_xt5_built_in_switch_without_library_then_keep_hardware_batch_separate(window, tmp_path, monkeypatch):
+    s, photo, _ = _open(window, tmp_path, monkeypatch)
+    picker, gallery = s.fuji, s.gallery
+    s.brand.setCurrentIndex(s.brand.findData("x100vi-reala-ace"))
+    s.brand_strength.spin.setValue(70)
+    assert picker.model.isEnabled() and picker.compare.isVisible()
+    assert picker.batch.currentText() == "DR100 实测 · RAWmakase"
+    picker.model.setCurrentText("X-T5")
+    key = "xt5-dr200-v1-reala-ace"
+    assert s.brand.currentData() == key and picker.batch.currentText() == XT5_FIT.label
+    assert "voronkovsa" in picker.batch.toolTip() and "6 张" in picker.batch.toolTip()
+    assert s.brand_strength.value() == 70 and s.photo == photo
+    _wait_until(lambda: ready(s))
+    recipe = s.extra.value()
+    picker.compare.click()
+    assert list(gallery._items) == ["x100vi-reala-ace", key]
+    assert gallery._items[key].text() == "X-T5\nDR200 拟合\nvoronkovsa"
+    assert not gallery.manage.isVisible()
+    assert not (tmp_path / "个人库" / "library.sqlite3").exists()
+    # 用测试表模拟同机型的个人采集组，确保没有重名覆盖。
+    personal = _sample(tmp_path, "X-T5", "租机", [0.95, 1., 1.])
+    s.refresh_capture_library()
+    _wait_until(lambda: picker.batch.count() == 2)
+    assert s.extra.value() == recipe and list(gallery._items) == ["x100vi-reala-ace", key, personal]
+    picker.following.click()
+    assert s.brand.currentData() == personal and gallery.manage.isVisible()
+    picker.previous.click()
+    assert s.extra.value() == recipe
+    gallery.category.setCurrentText(XT5_CATEGORY)
+    assert tuple(gallery._items) == tuple(XT5_LUTS)
+    gallery.choose(gallery._items["xt5-dr200-v1-acros-r"])
+    assert picker.batch.currentText() == XT5_FIT.label and "ACROS + R" in s.brand.currentText()
+    s.lut_group.set_expanded(False)
+    s.lut_group.set_expanded(True)
+    assert s.brand.currentData() == "xt5-dr200-v1-acros-r"
+    picker.previous.click()
+    assert s.brand.currentData() == "x100vi-acros-r"
+    s.extra.apply(recipe)
+    assert s.brand.currentData() == key and picker.batch.currentText() == XT5_FIT.label
+    _wait_until(lambda: ready(s))

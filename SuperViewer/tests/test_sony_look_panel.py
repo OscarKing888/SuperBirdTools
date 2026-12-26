@@ -12,7 +12,7 @@ from PyQt6.QtGui import QColor, QFont, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QComboBox, QFileDialog, QStyle, QStyleOptionComboBox, QWidget
 
-from app_common.photo_edit.brand_luts import apply_brand_lut, brand_lut_path
+from app_common.photo_edit.brand_luts import XT5_LUTS, apply_brand_lut, brand_lut_path
 from SuperViewer.superviewer.sony_style_catalog import effect_labels
 from app_common.photo_edit.local_luts import local_lut_labels
 from SuperViewer.superviewer import sony_look_section as ui, sony_look_task as task
@@ -47,7 +47,7 @@ def _open(window, tmp_path, monkeypatch, *, shot="Standard", choose="FL", as_sho
             if brand_lut.startswith("effect-"):
                 from SuperViewer.superviewer.sony_look_worker import _apply_layer
                 pixels = _apply_layer(pixels, brand_lut, 100, False, cancelled)
-            elif brand_lut.startswith(("local-", "x100vi-")):
+            elif brand_lut in XT5_LUTS or brand_lut.startswith(("local-", "x100vi-")):
                 pixels = apply_brand_lut(pixels, brand_lut)
             else:
                 red_values = {"bird_n": 96, "land_f": 173, "fuji-pro400h": 194, "fuji-astia-100f": 182}
@@ -119,13 +119,13 @@ def test_brand_lut_preview_switch_and_export_while_viewing_original(window, tmp_
     section, photo, calls = _open(window, tmp_path, monkeypatch)
     preview = window.preview_panel
     combo = section.brand
-    heading = combo.findText("富士 X100VI 胶片模拟")
+    heading = combo.findText("富士胶片模拟")
     assert heading == combo.findData("x100vi-reala-ace") - 1 and heading > 0
     assert not combo.model().item(heading).isEnabled() and combo.itemData(heading) is None
     filters = combo.findText("内置滤镜")
     assert filters > heading and not combo.model().item(filters).isEnabled()
     assert [combo.itemData(i) for i in range(combo.count()) if i not in (heading, filters)] == [
-        "", *ui.BRAND_LUTS, *effect_labels()]
+        "", *(lut for lut in ui.BRAND_LUTS if lut not in XT5_LUTS), *effect_labels()]
     assert not section.brand_strength.isEnabled() and section.brand_strength.value() == 100
     section.brand.setCurrentIndex(section.brand.findData("bird_n"))
     _wait_until(lambda: "尼康 Standard" in preview._preview_note)

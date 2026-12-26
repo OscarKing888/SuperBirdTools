@@ -8,7 +8,7 @@ except ImportError:
     from PyQt5.QtCore import Qt, QSignalBlocker
     from PyQt5.QtWidgets import QComboBox, QPushButton
 
-from fuji_lut.catalog import BUILTIN, BUILTIN_FILMS, FilmCatalog
+from fuji_lut.catalog import BUILTIN, BUILTIN_FILMS, XT5_FIT, FilmCatalog
 from .photo_edit_forms import X100VI_CATEGORY
 from .sony_look_controls import _combo, _row
 
@@ -32,7 +32,7 @@ class FujiStylePicker:
         self.shown = None
         parent = section.lut_group.body
         self.model = _combo(parent, "富士机型")
-        self.batch = _combo(parent, "批次 Tag")
+        self.batch = _combo(parent, "批次 Tag", 16)
         self.previous = QPushButton("上一组", parent)
         self.following = QPushButton("下一组", parent)
         self.compare = QPushButton(SAME_FILM, parent)
@@ -48,9 +48,14 @@ class FujiStylePicker:
         self.previous.setToolTip("保留当前胶片，切换到上一台机身或批次")
         self.following.setToolTip("保留当前胶片，切换到下一台机身或批次")
         self.compare.setToolTip("并排预览同一胶片在各机型和批次中的效果，跟随主图缩放")
+        with QSignalBlocker(box):
+            self._project(BUILTIN)
 
     def description(self, key):
         name = self.s.brand_labels[key]
+        entry = self.catalog.entries.get(key)
+        if entry and entry[0] == XT5_FIT:
+            return name + "\n根据 X-T5 的 6 张日光 RAW 与各胶片的机身 JPEG 拟合。与 DR100 色卡采集条件不同。"
         title = self.titles.get(key, "")
         if key in self.catalog.entries and title and title not in name:
             return f"{name}\n{title}"

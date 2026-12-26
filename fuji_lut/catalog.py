@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-from app_common.photo_edit.brand_luts import X100VI_LUTS
+from app_common.photo_edit.brand_luts import X100VI_LUTS, XT5_LUTS, XT5_TAG
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX
 
 from .chart import FILMS
@@ -26,7 +26,8 @@ class Group:
         return self.tag.split(" · ", 1)[0]
 
 
-BUILTIN = Group("X100VI", "内置 · RAWmakase")
+BUILTIN = Group("X100VI", "DR100 实测 · RAWmakase")
+XT5_FIT = Group("X-T5", XT5_TAG)
 # X100VI 显示名有 Classic Neg. 和 PRO Neg. Hi，机身采集清单的写法不带点。
 BUILTIN_FILMS = {key: name.replace(".", "") for key, name in X100VI_LUTS.items()}
 _CAPTURE = re.compile(r"(\S+(?: II)?) (?:【([^【】]+)】 )?(.+?) sRGB 33(?: \([0-9a-f]{8}\))?")
@@ -47,8 +48,14 @@ def capture(text):
 
 class FilmCatalog:
     def __init__(self, labels, titles):
-        self.entries = {key: (BUILTIN, film) for key, film in BUILTIN_FILMS.items()}
-        self.groups = {BUILTIN: {film: key for key, film in BUILTIN_FILMS.items()}}
+        self.entries = {}
+        self.groups = {}
+        for group, films in ((BUILTIN, X100VI_LUTS), (XT5_FIT, XT5_LUTS)):
+            self.groups[group] = {}
+            for key, name in films.items():
+                film = name.replace(".", "")
+                self.entries[key] = (group, film)
+                self.groups[group][film] = key
         for key, name in labels.items():
             if not key.startswith("local-"):
                 continue

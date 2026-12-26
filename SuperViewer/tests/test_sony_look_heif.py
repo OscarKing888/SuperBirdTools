@@ -40,7 +40,7 @@ def test_heif_catalogue_never_looks_for_a_paired_raw_or_decodes(tmp_path, monkey
     assert info["external"] is None and info["local_luts"]["local-1"] == "旅行"
 
 
-@pytest.mark.parametrize("brand", ["bird_n", "x100vi-reala-ace"])
+@pytest.mark.parametrize("brand", ["bird_n", "x100vi-reala-ace", "xt5-dr200-v1-reala-ace"])
 def test_hif_pp_brand_and_cache_are_bound_to_the_selected_file(tmp_path, brand):
     photo = tmp_path / "独立成片.HIF"
     write_hif(photo)

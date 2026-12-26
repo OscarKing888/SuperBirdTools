@@ -175,7 +175,7 @@ def test_zero_skips_lut_and_old_masters_default_to_full_strength(tmp_path, monke
         read_look_preview(tmp_path, lambda: False, brand_strength=25)
 
 
-@pytest.mark.parametrize("lut", ["fuji-astia-100f", "x100vi-reala-ace", "x100vi-acros-r"])
+@pytest.mark.parametrize("lut", ["fuji-astia-100f", "x100vi-reala-ace", "x100vi-acros-r", "xt5-dr200-v1-reala-ace"])
 def test_brand_on_standard_raw_needs_no_sony_tables_or_denoise(tmp_path, monkeypatch, lut):
     from app_common import image_pixels
     from app_common.photo_edit.brand_luts import apply_brand_lut

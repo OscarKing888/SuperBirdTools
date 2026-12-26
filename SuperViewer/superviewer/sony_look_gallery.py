@@ -20,12 +20,12 @@ except ImportError:
                                   QListWidgetItem, QListView)
 
 from app_common.image_processing_types import check_cancelled
-from app_common.photo_edit.brand_luts import X100VI_LUTS
+from app_common.photo_edit.brand_luts import X100VI_LUTS, XT5_LUTS
 from fuji_lut.chart import FILMS
 from app_common.photo_edit.local_luts import LOCAL_LABEL_PREFIX, local_lut_labels, update_local_lut
 from image_denoise.adaptive_detail import ADAPTIVE_IDS
 from .fuji_style_picker import BATCH_FILMS, SAME_FILM
-from .photo_edit_forms import X100VI_CATEGORY
+from .photo_edit_forms import X100VI_CATEGORY, XT5_CATEGORY
 from .sony_look_controls import _row, _combo
 from .sony_look_library import set_favorite
 from .sony_look_strength import brand_rows
@@ -144,7 +144,8 @@ class LookGallery(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.category = _combo(self, "风格分类", 16)
-        self.category.addItems(["全部风格", "收藏", SAME_FILM, BATCH_FILMS, X100VI_CATEGORY, "内置滤镜", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
+        self.category.addItems(["全部风格", "收藏", SAME_FILM, BATCH_FILMS, X100VI_CATEGORY, XT5_CATEGORY,
+                                "内置滤镜", "拍鸟", "人像", "风景", "尼康", "佳能", "富士", "本地"])
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
@@ -236,6 +237,9 @@ class LookGallery(QWidget):
     def _options(self, label):
         s = self.s
         catalog = s.fuji.catalog
+        if label in (X100VI_CATEGORY, XT5_CATEGORY):
+            yield from (X100VI_LUTS if label == X100VI_CATEGORY else XT5_LUTS).items()
+            return
         if label == SAME_FILM:
             for key in catalog.matches(self._context):
                 group, _ = catalog.entries[key]
@@ -256,23 +260,21 @@ class LookGallery(QWidget):
             if not key:
                 continue
             name = s.brand_labels[key]
-            if label == X100VI_CATEGORY:
-                match = key in X100VI_LUTS
-            elif label == "内置滤镜":
+            if label == "内置滤镜":
                 match = key.startswith("effect-")
             elif label == "收藏":
                 match = key in s.extra.favorites
             else:
                 match = label == "全部风格" or label in name or (label == "富士" and key in catalog.entries)
             if match:
-                if key in catalog.entries and label != X100VI_CATEGORY:
+                if key in catalog.entries:
                     group, film = catalog.entries[key]
                     if label in ("收藏", "本地"):
                         yield key, f"{group.model} · {film}\n{group.label}"
                     else:
                         yield key, f"{group.model} · {film}"
                 else:
-                    yield key, X100VI_LUTS.get(key, name.split(" · ", 1)[-1])
+                    yield key, name.split(" · ", 1)[-1]
 
     def refresh(self):
         self._viewport_timer.stop()

@@ -92,7 +92,7 @@ def collect_photo_edit(repo_root):
     notices.append(native/"upstream.json")
     notices.append(binary.with_name("_native.notices.txt"))
     datas = [(str(p), "licenses/PhotoCraft") for p in notices]
-    for collection in ("a1_looks", "lut_archive", "fuji_x100vi"):
+    for collection in ("a1_looks", "lut_archive", "fuji_x100vi", "fuji_xt5_dr200"):
         datas.append((str(root / "photo_edit" / collection), f"app_common/photo_edit/{collection}"))
     return (datas,
             [(str(binary),"app_common/photo_edit")],["app_common.photo_edit._native"])

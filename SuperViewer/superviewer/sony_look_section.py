@@ -190,7 +190,7 @@ class SonyLookSection(QWidget):
             selector.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToContents)
             selector.setSizePolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Minimum, selector.sizePolicy().verticalPolicy())
         self.brand.addItem("无", "")
-        add_brand_luts(self.brand)
+        add_brand_luts(self.brand, grouped=True)
         if effect_labels():
             add_heading(self.brand, "内置滤镜")
             for key, label in effect_labels().items():
