@@ -1,6 +1,8 @@
 {
   "layout": 1,
   "model": "GFX100S II",
+  "chart_tag": "网卡-PB23",
+  "chart_source": "Photography Blog #23",
   "seed": 4130875919,
   "calibration": {
     "lens_terms": 36,

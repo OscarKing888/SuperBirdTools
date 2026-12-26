@@ -252,3 +252,43 @@ def test_usb_round_trip_and_dr_guard(tmp_path, monkeypatch):
     assert path.with_name("returned.jpg").read_bytes() == body
     assert read_local_lut(path.with_name("lut-id.txt").read_text()) == path.read_bytes()
     assert json.loads(path.with_name("report.json").read_text())["camera"]["firmware"] == "TEST"
+
+
+def test_identical_tables_have_separate_library_ids_and_source_tags(tmp_path, monkeypatch):
+    pytest.importorskip("app_common.photo_edit._native")
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
+    source = workflow.CHARTS / "X-T50" / workflow.TARGET
+    card = workflow.manifest(source)
+    response = tmp_path / "回图.jpg"
+    response.write_bytes(_jpeg(workflow._demo(card["seed"], "X-T50"), model="X-T50"))
+    first = source.with_name("capture.json").read_bytes()
+    keys = []
+    for tag in ("网上参考", "租机甲", "租机甲"):
+        result = workflow.run(workflow.Job("finish", source, response, tmp_path, install=True, tag=tag),
+                              lambda *_: None)
+        key = result.with_name("lut-id.txt").read_text(encoding="ascii")
+        keys.append(key)
+        assert local_lut_labels()[key] == f"本地 · X-T50 【{tag} · 网卡-PB02】 REALA ACE sRGB 33"
+        assert result.stem in result.read_text(encoding="utf-8").splitlines()[0]
+        assert load_brand_lut(key)["size"] == 33
+        for name in ("report.json", "response.json"):
+            report = json.loads(result.with_name(name).read_text(encoding="utf-8"))
+            assert report["batch_tag"] == tag and report["chart_tag"] == "网卡-PB02"
+            assert report["chart"]["chart_source"] == "Photography Blog #02"
+    assert keys[0] != keys[1] == keys[2] and len(local_lut_labels()) == 2
+    assert read_local_lut(keys[0]).split(b"\n", 1)[1] == read_local_lut(keys[1]).split(b"\n", 1)[1]
+    assert source.with_name("capture.json").read_bytes() == first
+
+
+def test_new_template_tag_survives_reload_and_history(tmp_path, monkeypatch):
+    from fuji_lut import tags
+    raw = tmp_path / "本机拍摄.RAF"
+    raw.write_bytes(_raf())
+    monkeypatch.setattr(raf, "build_chart", lambda template, *_: (template, {"p95": 0}))
+    target = workflow.run(workflow.Job("prepare", raw, output=tmp_path, tag="日光测试", origin="camera"),
+                          lambda *_: None)
+    record = workflow.load_target(target)[1]
+    assert record["batch_tag"] == "日光测试" and record["chart_source"] == "本机拍摄"
+    assert record["chart_tag"].startswith("机拍-")
+    assert tags.history(tmp_path, record["model"])[0]["source"] == str(target)
+    assert tags.mark_template(record, "web", "样片")["chart_tag"].startswith("网卡-")

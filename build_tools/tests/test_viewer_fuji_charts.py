@@ -137,3 +137,21 @@ def test_manual_watch_uses_writable_copy_and_keeps_builtins_unchanged(tmp_path, 
     assert steps[0].status == "chart" and copy.is_relative_to(job.output)
     assert workflow.load_target(copy)[1] == workflow.load_target(source)[1]
     assert {f.name: f.stat().st_mtime_ns for f in source.parent.iterdir()} == original
+
+
+def test_source_tags_for_builtins_and_exact_old_personal_copies(tmp_path):
+    import json
+    for body, code in (("X-T50", "PB02"), ("X-T5", "PX6124"), ("X-M5", "PX7747"),
+                       ("GFX100 II", "PB10"), ("GFX100S II", "PB23")):
+        folder = workflow.CHARTS / body
+        original = workflow.manifest(folder / workflow.TARGET)
+        assert original["chart_tag"] == "网卡-" + code
+        assert original["chart_source"] in (folder / "来源.txt").read_text(encoding="utf-8")
+        old = {k: v for k, v in original.items() if k not in ("chart_tag", "chart_source")}
+        meta = tmp_path / "capture.json"
+        meta.write_text(json.dumps(old), encoding="utf-8")
+        assert workflow.manifest(tmp_path / workflow.TARGET) == original
+        assert json.loads(meta.read_text(encoding="utf-8")) == old
+        old["chart_sha256"] = "1" * 64
+        meta.write_text(json.dumps(old), encoding="utf-8")
+        assert "chart_tag" not in workflow.manifest(tmp_path / workflow.TARGET)

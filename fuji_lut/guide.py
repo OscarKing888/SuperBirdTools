@@ -65,6 +65,8 @@ class Guide:
     def enter(self):
         self.leave()
         p = self.panel
+        if self.page == 4 and not self.partial:
+            p.batches.new()
         self.info = {}
         self.manual = False
         self.reconnects = 0
@@ -89,7 +91,8 @@ class Guide:
                           "\n请备足电量和磁盘空间。仅 X-T5 采集 REALA ACE 需要 4.00 或以上固件。"
                           "\n打开向导只检测连接。点击开始后" + AUTOMATIC)
         self._page(1, heading, text, "等待连接…" if self.armed else "开始采集",
-                   None if self.armed else self._arm, "使用手动显影向导", self._manual)
+                   None if self.armed else self._arm, "使用手动显影向导", self._manual,
+                   tag=not self.bound and not self.armed)
         p.status.setText("等待机身 · 正在自动检测")
         p.stop.setEnabled(self.armed)
         p.action.setEnabled(not self.armed and p.worker is None)
@@ -118,8 +121,12 @@ class Guide:
             self._connection_error(f"本轮使用 {self.bound}，当前连接了 {model}。请接回原机型再继续。",
                                    changed=True)
             return
+        # 连接前填写的批次属于即将识别的机身。断线重连沿用已绑定机型的批次。
+        pending = p.batches.edit.text() if not self.bound and p.batches.edit.isModified() else ""
         self.info = info
         p.model.setCurrentText(model)
+        if pending:
+            p.batches.edit.setText(pending)
         p.detected.setText(f"{model}  ·  固件 {info['firmware'] or '未知'}")
         p.progress.setValue(0)
         p.log.appendPlainText(f"已识别 {p.detected.text()}，USB RAW 可用。")
@@ -186,12 +193,8 @@ class Guide:
         p.detected.hide()
         p.section.set_expanded(True)
         self._card_location()
-        builtin = bool(p.raf.text()) and is_builtin(Path(p.raf.text()))
-        if not p.jpeg_folder.text() and p.raf.text() and not builtin:
-            p.jpeg_folder.setText(str(Path(p.raf.text()).parent))
         p.status.setText("手动显影 · 已停止 USB 检测")
-        tip = ("开始后会将内置色卡复制到任务目录，显影目录留空时自动使用副本所在目录。"
-               if builtin else "没有色卡时也可选同机型未压缩 RAF。")
+        tip = "显影目录留空时自动为本批次创建色卡副本和独立目录。"
         self._page(2, "选择机型和 JPEG 保存目录",
                    tip + "用 X RAW STUDIO 打开色卡 RAF。向导会提示要切换的胶片，自动读取保存到指定目录的"
                    "全尺寸 JPEG。每种模式只保留一份。",
@@ -218,9 +221,6 @@ class Guide:
             p.status.setText("校准感光数据")
             p._submit(replace(job, action="prepare"))
             return
-        if self.manual and job.jpeg is None and not is_builtin(job.source):
-            job = replace(job, jpeg=job.source.parent)
-            p.jpeg_folder.setText(str(job.jpeg))
         if self.info.get("model") == job.model:
             job = replace(job, firmware=self.info["firmware"])
         self._page(2, "正在检查色卡与上次结果", "核对机型和文件内容，检查已完成的模式。", "采集中…", None)
@@ -328,8 +328,8 @@ class Guide:
         if error:
             tip = error + " 详情见下方日志。"
         elif worker.job.install:
-            tip = ("在 SuperViewer 切换照片，进入「调色 → 外观、PP 与 LUT → 品牌风格 LUT」，"
-                   f"查找「本地 · {p._model}」。")
+            tip = ("在 SuperViewer 切换照片，进入「调色 → 风格」的个人 LUT，"
+                   f"查找机型 {p._model}，批次「{worker.job.tag.strip()}」。")
         else:
             tip = "已保存 .cube 文件。可在 SuperViewer 的品牌风格 LUT 中导入。"
         if not self.manual:

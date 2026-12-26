@@ -1,6 +1,8 @@
 {
   "layout": 1,
   "model": "GFX100 II",
+  "chart_tag": "网卡-PB10",
+  "chart_source": "Photography Blog #10",
   "seed": 3979198888,
   "calibration": {
     "lens_terms": 36,

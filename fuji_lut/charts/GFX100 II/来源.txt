@@ -1,3 +1,4 @@
+色卡标签 网卡-PB10 · 网络样片 Photography Blog #10。标签说明模板来源，实际显影批次由采集向导另行记录。
 GFX100 II 机身显影用合成色卡。请保留同目录的 capture.json。
 机身参数来自 Photography Blog 的 Fujifilm GFX 100 II Review，Sample RAW Images 第 10 号文件。
 https://www.photographyblog.com/reviews/fujifilm_gfx_100_ii_review

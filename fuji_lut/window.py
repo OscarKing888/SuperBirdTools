@@ -12,6 +12,7 @@ except ImportError:
 from app_common.collapsible_section import CollapsibleSection
 from .guide import Guide
 from .models import BODIES, XT5
+from .tag_form import TagFields
 from .workflow import DEFAULT, Job, ROOT, TARGET, chart, default_chart, run
 
 # 切换任务只切换视图，路径和胶片选择在当前窗口内保留。
@@ -124,6 +125,7 @@ class CapturePanel(W.QDialog):
         self.form = W.QFormLayout(self.section.body)
         self.form.setRowWrapPolicy(getattr(W.QFormLayout, "RowWrapPolicy", W.QFormLayout).WrapLongRows)
         self.form.setFieldGrowthPolicy(getattr(W.QFormLayout, "FieldGrowthPolicy", W.QFormLayout).AllNonFixedFieldsGrow)
+        self.batches = TagFields(self)
         self.film = W.QComboBox()
         self.film.addItems(chart.FILMS)
         self.film.setCurrentText(DEFAULT)
@@ -133,7 +135,7 @@ class CapturePanel(W.QDialog):
         self.jpeg = self._path("显影 JPEG", "jpeg")
         self.jpeg_folder = self._path("显影目录", "folder")
         self.output = self._path("保存位置", "output", str(ROOT))
-        self.resume = W.QCheckBox("续采，跳过这张色卡已通过校验的模式")
+        self.resume = W.QCheckBox("续采，仅复用同批次、同色卡的结果")
         self.resume.setChecked(True)
         self.form.addRow(self.resume)
         self.install = W.QCheckBox("校验通过后加入 SuperViewer 个人库")
@@ -178,6 +180,7 @@ class CapturePanel(W.QDialog):
         bar.addWidget(self.start)
         outer.addLayout(bar)
         self.guide = Guide(self, C.QTimer(self))
+        self.batches.bind()
         self.alternate.clicked.connect(self.guide.secondary)
         self.action.currentIndexChanged.connect(self._update_mode)
         self.model.currentTextChanged.connect(self._switch_body)
@@ -215,9 +218,10 @@ class CapturePanel(W.QDialog):
     def _switch_body(self, model):
         fields = self.raf, self.template, self.jpeg, self.jpeg_folder
         self._inputs[self._model] = tuple(field.text() for field in fields)
-        self._model = model
         for field, text in zip(fields, self._inputs[model]):
             field.setText(text)
+        self.batches.switch(self._model, model)
+        self._model = model
         self.folder = Path(self.raf.text()).parent if self.raf.text() else None
         self.reveal.setEnabled(self.folder is not None)
         self.reveal.setText("打开色卡目录")
@@ -273,6 +277,8 @@ class CapturePanel(W.QDialog):
         visible = any(fields.values())
         self.section.setVisible(visible)
         self.layout().setStretch(1, 6 if visible else 3)
+        self.batches.show(enabled=bool(fields.get("raf") or fields.get("template") or fields.get("tag")),
+                          waiting=fields.get("tag", False), preparing=fields.get("template", False))
         for name in ("film", "raf", "template", "jpeg_folder", "jpeg", "output"):
             widget = getattr(self, name)
             item = widget if name == "film" else widget.parentWidget()
@@ -286,10 +292,15 @@ class CapturePanel(W.QDialog):
         def path(field):
             return Path(field.text().strip()).expanduser() if field.text().strip() else None
 
+        tagged = mode not in ("probe", "selftest")
+        if tagged and not self.batches.edit.text().strip():
+            self.batches.edit.setText(self.batches.generated)
         return Job(mode, path(self.template if mode == "prepare" else self.raf),
                    path(self.jpeg_folder if mode in ("finish-batch", "watch") else self.jpeg),
                    path(self.output) or ROOT, self.film.currentText(), self.install.isChecked(),
-                   model=self._model, resume=self.resume.isChecked())
+                   model=self._model, resume=self.resume.isChecked(),
+                   tag=self.batches.edit.text() if tagged else "", origin=self.batches.origin.currentData(),
+                   expected_sha=self.batches.expected_sha)
 
     def _start(self):
         if self.guided:
@@ -308,7 +319,7 @@ class CapturePanel(W.QDialog):
             return
         self.model.setEnabled(False)
         self.action.setEnabled(False)
-        self.section.body.setEnabled(False)
+        self.section.body.setEnabled(quiet)
         self.alternate.setEnabled(False)
         if not quiet:
             self.start.setEnabled(False)

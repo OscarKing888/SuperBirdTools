@@ -1,7 +1,7 @@
 """窗口和 CLI 共用同一个采集流程。会话独立，离线自检永远不写个人库。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
@@ -13,11 +13,11 @@ from tempfile import mkdtemp
 import numpy as np
 from PIL import Image
 
-from . import camera, chart, raf
+from . import camera, chart, raf, tags
 from .models import BODIES, XM5, XT5, check_model, lacks_reala
 
 ROOT = Path.home() / "Pictures" / "SuperViewer" / "FujiLUT"
-TARGET = "SBT00001.RAF"
+TARGET = tags.TARGET
 CHARTS = Path(__file__).resolve().parent / "charts"
 DEFAULT = "REALA ACE"
 
@@ -50,6 +50,9 @@ class Job:
     model: str | None = None
     resume: bool = True
     firmware: str = ""
+    tag: str = ""
+    origin: str = "other"
+    expected_sha: str = ""
 
 
 def _json(path, record):
@@ -65,7 +68,7 @@ def _read(path, maximum):
     return path.read_bytes()
 
 
-def prepare(source, folder, progress, expected=None):
+def prepare(source, folder, progress, expected=None, *, origin="other", tag=""):
     template = _read(source, raf.MAX_RAF)
     model = raf.parse(template).body.name
     check_model(expected, model)
@@ -74,17 +77,22 @@ def prepare(source, folder, progress, expected=None):
     progress(47, f"输入校准通过，P95 误差 {metrics['p95']:.2f} 级")
     record = dict(layout=1, seed=seed, model=model, calibration=metrics,
                   source_sha256=sha256(template).hexdigest(), chart_sha256=sha256(data).hexdigest())
+    record = tags.mark_template(record, origin, tag)
     with (folder / TARGET).open("xb") as out:
         out.write(data)
     _json(folder / "capture.json", record)
     return data, record
 
 
+def manifest(source):
+    return tags.read_manifest(source.with_name("capture.json"),
+                              {model: CHARTS / model / "capture.json" for model in BODIES})
+
+
 def load_target(source):
     if not source or source.name != TARGET:
         raise ValueError(f"请选择准备色卡步骤生成的 {TARGET}。")
-    path = source.with_name("capture.json")
-    record = json.loads(_read(path, 64 * 1024))
+    record = manifest(source)
     data = _read(source, raf.MAX_RAF)
     if (not isinstance(record, dict) or record.get("layout") != 1 or record.get("model") not in BODIES
             or not isinstance(record.get("seed"), int) or not 0 <= record["seed"] < 2 ** 32
@@ -112,7 +120,8 @@ def _finish(folder, record, film, response, mode, info, progress, check):
     if not response.startswith(b"\xff\xd8"):
         raise ValueError("未收到 JPEG，请检查机身显影的文件格式。")
     model = record["model"]
-    meta = dict(mode=mode, film=film, chart=record, jpeg_sha256=sha256(response).hexdigest())
+    meta = dict(mode=mode, film=film, chart=record, jpeg_sha256=sha256(response).hexdigest(),
+                batch_tag=tags.batch_tag(record), chart_tag=record.get("chart_tag", ""))
     if info:
         meta["camera"] = info
     (folder / "returned.jpg").write_bytes(response)
@@ -120,7 +129,7 @@ def _finish(folder, record, film, response, mode, info, progress, check):
     progress(82, "核对回传 JPEG 的机型、尺寸、sRGB 和实际胶片模式")
     pixels = chart.read_return(response, film, model)
     progress(88, "读取色块，校验灰阶与 SuperViewer RGB16 三线性插值")
-    path, stats = chart.measure(pixels, record["seed"], folder, f"{model} {film} sRGB 33", check)
+    path, stats = chart.measure(pixels, record["seed"], folder, tags.cube_stem(record, film), check)
     meta.update(metrics=stats, cube_sha256=sha256(path.read_bytes()).hexdigest())
     _json(folder / "report.json", meta)
     return path, stats
@@ -150,6 +159,8 @@ def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
             last = text
 
     action = job.action
+    if job.tag:
+        job = replace(job, tag=tags.normalize(job.tag))
     if action == "probe":
         progress(15, "检查 USB RAW 连接，不传输照片")
         with camera.camera() as (_, info):
@@ -167,6 +178,8 @@ def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
     check()
     job.output.mkdir(parents=True, exist_ok=True)
     prefix = datetime.now().strftime("%Y%m%d-%H%M%S-") + action + "-"
+    if job.tag and action != "selftest":
+        prefix += job.tag + "-"
     folder = Path(mkdtemp(dir=job.output, prefix=prefix))
     if on_folder is not None:
         on_folder(folder)
@@ -183,7 +196,8 @@ def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
         _json(folder / "report.json", meta)
     else:
         if action == "prepare" or (action == "capture" and job.source.name != TARGET):
-            data, record = prepare(job.source, folder, progress, job.model)
+            data, record = prepare(job.source, folder, progress, job.model, origin=job.origin, tag=job.tag)
+            tags.remember(job.output, folder / TARGET, record, False)
             progress(48, f"色卡已保存  {folder / TARGET}")
             if action == "prepare":
                 progress(100, "准备完成，可通过 USB 采集或用 X RAW STUDIO 显影。")
@@ -191,8 +205,12 @@ def run(job, notify, stopped=lambda: False, on_folder=None, *, on_step=None):
         else:
             progress(12, "检查色卡版本、机型与 SHA-256")
             data, record = load_target(job.source)
+            record = tags.with_batch(record, job.tag, job.expected_sha)
+            check_model(job.model, record["model"])
+            tags.remember(job.output, job.source, record, is_builtin(job.source))
         model = record["model"]
-        check_model(job.model, model)
+        if tags.label(record):
+            progress(50, f"{model} · {tags.label(record)}")
         info = None
         if action == "capture":
             progress(51, f"连接 {model} · USB RAW 转换")

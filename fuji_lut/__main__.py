@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import sys
 
+from . import tags
 from .models import BODIES, XM5, XT5, model_name
 from .workflow import DEFAULT, Job, ROOT, chart, default_chart, run
 
@@ -26,8 +27,13 @@ def main(argv=None):
         mode.add_argument("--model", type=model_name, choices=BODIES, help="目标机型，批量默认 X-T5，单项默认 X-M5，指定 RAF 时自动识别")
         mode.add_argument("--output", type=Path, default=ROOT, help="采集结果父目录")
         if action != "selftest":
+            mode.add_argument("--tag", type=tags.normalize, default=argparse.SUPPRESS,
+                              help="采集批次 Tag，续采需使用相同名称")
             mode.add_argument("--raf", type=Path, required=action == "prepare",
                               help="未压缩模板或准备好的色卡，回读必须选本批次色卡")
+        if action in ("prepare", "capture"):
+            mode.add_argument("--origin", choices=tags.ORIGINS, default="other",
+                              help="新制色卡的模板来源，camera 本机拍摄，web 网络样片，other 自备模板")
         if action in ("batch", "finish-batch"):
             mode.add_argument("--no-install", dest="install", action="store_false", help="仅保存，不加入个人库")
             mode.add_argument("--fresh", dest="resume", action="store_false", help="忽略旧结果，重新采集全部模式")

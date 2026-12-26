@@ -50,7 +50,10 @@ def _check_builtin(source, model):
         _check_previews(image, jpeg, record["seed"], BODIES[model])
     if not source.with_name("来源.txt").read_text(encoding="utf-8").strip():
         raise ValueError("缺少来源说明")
+    if not record.get("chart_tag") or not record.get("chart_source"):
+        raise ValueError("缺少内置色卡的来源或标签。")
     return {"path": str(source.resolve()), "sha256": record["chart_sha256"], "dynamic_range": dr,
+            "chart_tag": record["chart_tag"], "chart_source": record["chart_source"],
             "bits": raf.parse(data).bits, "preview": "ok", "thumbnail": "ok"}
 
 

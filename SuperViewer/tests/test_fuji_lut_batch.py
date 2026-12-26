@@ -9,7 +9,7 @@ import struct
 from PIL import Image
 import pytest
 
-from fuji_lut import __main__ as cli, batch, camera, chart, raf, workflow
+from fuji_lut import __main__ as cli, batch, camera, chart, raf, tags, workflow
 from fuji_lut.models import GFX100II, GFX100SII, XT5, XM5, XT50, lacks_reala
 from SuperViewer.tests.test_fuji_lut import _info, _raf
 
@@ -183,7 +183,7 @@ def session(tmp_path, monkeypatch):
     def finish(dest, record, film, data, action, *_):
         if action == "batch":
             assert data == bytes([chart.FILMS[film][0]])
-        path = dest / f"{record['model']} {film} sRGB 33.cube"
+        path = dest / (tags.cube_stem(record, film) + ".cube")
         path.write_bytes(data)
         metrics = dict(nodes=35937, p95=1.)
         workflow._json(dest / "report.json", dict(mode=action, chart=record, film=film, metrics=metrics,
@@ -437,3 +437,54 @@ def test_removed_usb_is_distinct_from_timeout_and_profile_read_rejection():
 
     with pytest.raises(camera.ChartRejected):
         camera.upload(Reject(), b"raf", lambda *_: None)
+
+
+def test_tagged_batches_never_share_completion_or_resume_the_wrong_chart(session):
+    device, job = session
+    first = replace(job, tag="租机A")
+    second = replace(job, tag="租机a")
+    with pytest.raises(InterruptedError):
+        _run(first, lambda: len(device.released) == 2)
+    root_b = _run(second)
+    assert device.uploads == 2 and len(device.released) == 22
+    root_a = _run(first)
+    assert device.uploads == 3 and len(device.released) == 40
+    assert root_a.name.casefold() != root_b.name.casefold()
+    assert _run(first) == root_a and _run(second) == root_b and device.uploads == 3
+    for folder, group in [(root_a, first), (root_b, second)]:
+        assert len(list(folder.rglob("*.cube"))) == 20
+        for file in folder.rglob("batch.json"):
+            assert json.loads(file.read_text(encoding="utf-8"))["batch_tag"] == group.tag
+    # 即使把另一个组的报告和文件放进同一目录，也不能复用已完成的模式。
+    record = json.loads(next(root_a.rglob("report.json")).read_text(encoding="utf-8"))["chart"]
+    assert not batch._completed(root_b, record)
+    with pytest.raises(ValueError, match="历史批次"):
+        _run(replace(first, expected_sha="9" * 64))
+    assert device.uploads == 3
+    assert {e["batch_tag"] for e in tags.history(job.output, job.model)} == {first.tag, second.tag}
+    assert not tags.history(job.output, XM5.name)
+
+
+@pytest.mark.parametrize("tag", ["   ", "../换组", "a:b", "a\\b", "A\nB", "A·B", "a" * 21])
+def test_invalid_tag_cannot_open_usb_or_create_files(session, tag):
+    device, job = session
+    with pytest.raises(ValueError, match="Tag"):
+        _run(replace(job, tag=tag))
+    assert device.uploads == 0 and not list(job.output.iterdir())
+
+
+def test_tagged_cli_preserves_origin_and_unicode(monkeypatch):
+    jobs = []
+    monkeypatch.setattr(cli, "run", lambda job, _: jobs.append(job))
+    for action in ("prepare", "batch", "capture", "finish", "finish-batch"):
+        args = [action, "--model", "GFX100SII", "--tag", "外借一号"]
+        if action in ("prepare", "capture"):
+            args += ["--raf", "模板.RAF", "--origin", "web"]
+        if action == "finish":
+            args += ["--jpeg", "回图.jpg"]
+        if action == "finish-batch":
+            args += ["--jpeg-dir", "回图"]
+        assert cli.main(args) == 0
+        assert jobs[-1].tag == "外借一号" and jobs[-1].model == GFX100SII.name
+        if action in ("prepare", "capture"):
+            assert jobs[-1].origin == "web"

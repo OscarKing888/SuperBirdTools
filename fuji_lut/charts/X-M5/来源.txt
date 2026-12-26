@@ -1,3 +1,4 @@
+色卡标签 网卡-PX7747 · 网络样片 raw.pixls.us #7747。标签说明模板来源，实际显影批次由采集向导另行记录。
 本目录是合成输入色卡，尚未经机身显影。保留 RAF 和 capture.json 在同一目录。
 X-M5 机身参数来自 raw.pixls.us 公开 CC0 样本 7747。原机记录为手动 DR100、ISO 640、横向 3:2、6240 × 4160、14 位未压缩。
 https://raw.pixls.us/data/FUJIFILM/X-M5/DSCF0620_-_uncompressed.RAF

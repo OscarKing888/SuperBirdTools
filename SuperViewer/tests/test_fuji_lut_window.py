@@ -187,7 +187,8 @@ def test_auto_detection_waits_for_start_then_finishes_without_shell(tmp_path, mo
         _wait_until(lambda: panel.worker is None)
         assert [j.action for j in jobs] == ["probe", "batch"]
         assert jobs[1].source == target and jobs[1].model == model and jobs[1].install
-        assert "20/20" in panel.headline.text() and "品牌风格" in panel.hint.text()
+        assert "20/20" in panel.headline.text() and "调色 → 风格" in panel.hint.text()
+        assert jobs[1].tag and jobs[1].tag in panel.hint.text()
         assert panel.progress.value() == 100 and panel.start.text() == "完成"
         panel.start.click()
         assert not panel.isVisible()
@@ -296,7 +297,8 @@ def test_wait_stop_and_manual_guide_keyboard(tmp_path, monkeypatch):
         assert not panel.guide.timer.isActive() and panel.action.isEnabled()
         panel.alternate.click()
         panel.alternate.click()
-        assert panel.model.isVisible() and panel.jpeg_folder.text() == str(target.parent)
+        assert panel.model.isVisible() and panel.raf.text() == str(target)
+        assert not panel.jpeg_folder.text() and "独立目录" in panel.hint.text()
         assert not panel.guide.timer.isActive()
         panel.start.click()
         _wait_until(lambda: "ACROS + R" in panel.headline.text())
@@ -358,3 +360,92 @@ def test_wizard_small_window_collapse_preserves_controls(tmp_path, monkeypatch):
                 assert panel.worker is None and not panel.guide.timer.isActive()
     finally:
         panel.close()
+
+
+def test_preconnect_tag_and_reconnect_share_one_group(tmp_path, monkeypatch):
+    _card("X-T50")
+    jobs = []
+
+    def run(job, *args, **kwargs):
+        jobs.append(job)
+        if job.action == "probe":
+            return {"model": "X-T50", "firmware": "1.30"}
+        if sum(j.action == "batch" for j in jobs) == 1:
+            raise camera.Disconnected("断线")
+        return tmp_path
+
+    monkeypatch.setattr(ui, "run", run)
+    panel = ui.CapturePanel()
+    panel.show()
+    try:
+        panel.guide.timer.stop()
+        assert panel.batches.edit.isVisible()
+        panel.batches.edit.selectAll()
+        QTest.keyClicks(panel.batches.edit, "Rental-01")
+        panel.start.click()
+        _wait_until(lambda: len(jobs) == 2 and panel.worker is None)
+        panel.guide.timer.stop()
+        panel.guide._detect()
+        _wait_until(lambda: len(jobs) == 4 and panel.worker is None)
+        assert [j.tag for j in jobs if j.action == "batch"] == ["Rental-01", "Rental-01"]
+        assert panel.model.currentText() == "X-T50" and "Rental-01" in panel.hint.text()
+    finally:
+        panel.close()
+
+
+def test_history_restores_model_card_and_preview_without_mutating_color_page(tmp_path):
+    from fuji_lut import tags, workflow
+    model = "GFX100S II"
+    card = workflow.CHARTS / model / workflow.TARGET
+    record = tags.with_batch(workflow.manifest(card), "借机一号")
+    tags.remember(tmp_path, card, record, True)
+    panel = ui.CapturePanel()
+    panel.show()
+    try:
+        panel.action.setCurrentIndex(panel.action.findData("batch"))
+        panel.output.setText(str(tmp_path))
+        panel.model.setCurrentText(model)
+        group = panel.batches
+        group._history()
+        group.menu.actions()[-1].trigger()
+        assert group.edit.text() == "借机一号" and panel.raf.text() == str(card)
+        assert "网卡-PB23" in group.source.text() and "借机一号" in group.example.text()
+        assert panel._job("batch").expected_sha == record["chart_sha256"]
+        panel.model.setCurrentText("X-T50")
+        group.edit.setText("另一台")
+        panel.model.setCurrentText(model)
+        assert group.edit.text() == "借机一号" and panel._job("batch").expected_sha == record["chart_sha256"]
+        panel.jpeg_folder.setText("上批回图")
+        group.fresh.click()
+        assert group.edit.text() != "借机一号" and panel.raf.text() == str(card)
+        assert not panel.jpeg_folder.text() and not panel._job("batch").expected_sha
+        panel.raf.setText("模板.RAF")
+        assert group.origin.isVisible() and not group.source.isVisible()
+        group.origin.setCurrentIndex(group.origin.findData("web"))
+        assert panel._job("capture").origin == "web"
+    finally:
+        panel.close()
+
+
+def test_style_selector_distinguishes_two_identical_reala_ace_captures(window, tmp_path, monkeypatch):
+    from app_common.photo_edit.local_luts import import_local_lut
+    from SuperViewer.tests.test_sony_look_panel import _open
+    from fuji_lut import tags, workflow, chart
+
+    monkeypatch.setenv("SUPERVIEWER_LUT_LIBRARY_DIR", str(tmp_path / "个人库"))
+    card = workflow.manifest(workflow.CHARTS / "X-T50" / workflow.TARGET)
+    grid = chart.targets(card["seed"])[0][:chart.NODES]
+    labels = {}
+    for tag in ("网上参考", "租机A"):
+        stem = tags.cube_stem(tags.with_batch(card, tag), workflow.DEFAULT)
+        cube = tmp_path / (stem + ".cube")
+        chart.write_cube(cube, grid)
+        labels[import_local_lut(cube)] = "本地 · " + stem
+    assert len(labels) == 2
+    section, _, _ = _open(window, tmp_path, monkeypatch, choose=None)
+    for key, name in labels.items():
+        index = section.brand.findData(key)
+        assert index >= 0 and section.brand.itemData(index, Qt.ItemDataRole.ToolTipRole) == name
+        section.brand.setCurrentIndex(index)
+        assert section.brand.currentText() == name
+        _wait_until(lambda: name in window.preview_panel._preview_note, timeout=12)

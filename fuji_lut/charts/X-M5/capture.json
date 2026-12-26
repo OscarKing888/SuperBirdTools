@@ -2,6 +2,8 @@
   "layout": 1,
   "seed": 2208089494,
   "model": "X-M5",
+  "chart_tag": "网卡-PX7747",
+  "chart_source": "raw.pixls.us #7747",
   "calibration": {
     "matrix": [
       [

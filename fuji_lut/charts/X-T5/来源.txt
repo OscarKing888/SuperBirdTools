@@ -1,3 +1,4 @@
+色卡标签 网卡-PX6124 · 网络样片 raw.pixls.us #6124。标签说明模板来源，实际显影批次由采集向导另行记录。
 X-T5 未压缩 RAF 合成数码色卡，配合 SuperViewer 的「富士 3D LUT 采集」工具。
 模板来自 raw.pixls.us 的 CC0 样片 6124（DSCF0023.RAF）。
 https://raw.pixls.us/data/Fujifilm/X-T5/DSCF0023.RAF

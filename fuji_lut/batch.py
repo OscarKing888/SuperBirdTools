@@ -11,7 +11,7 @@ import sqlite3
 from tempfile import mkdtemp
 from threading import Event
 
-from . import camera, chart
+from . import camera, chart, tags
 from .models import check_model, lacks_reala
 from .workflow import DEFAULT, TARGET, _finish, _install, _json, _read, is_builtin, load_target
 
@@ -35,6 +35,7 @@ class Step:
 def _completed(root, record):
     """独立检查每个结果，进程异常退出、文件丢失或损坏都不依赖总进度恢复。"""
     results = {}
+    tag = tags.batch_tag(record)
     for path in sorted(root.glob("*/*/report.json"), reverse=True):
         try:
             report = json.loads(_read(path, 128 << 10))
@@ -42,9 +43,11 @@ def _completed(root, record):
             if (film not in chart.FILMS or film in results or report["mode"] not in ("batch", "finish-batch")
                     or report["chart"]["chart_sha256"] != record["chart_sha256"]
                     or report["chart"]["model"] != record["model"]
+                    or tags.batch_tag(report["chart"]) != tag or report.get("batch_tag", tag) != tag
+                    or report["chart"].get("chart_tag") != record.get("chart_tag")
                     or report["metrics"]["nodes"] != chart.NODES):
                 continue
-            cube = path.with_name(f"{record['model']} {film} sRGB 33.cube")
+            cube = path.with_name(tags.cube_stem(record, film) + ".cube")
             if sha256(_read(cube, 4 << 20)).hexdigest() == report["cube_sha256"]:
                 results[film] = cube
         except (OSError, ValueError, TypeError, KeyError):
@@ -145,11 +148,12 @@ def collect(job, progress, check, on_folder, on_step=None):
     except (ValueError, OSError, TypeError) as exc:
         raise InvalidChart(str(exc)) from exc
     model = record["model"]
+    record = tags.with_batch(record, job.tag, job.expected_sha)
     watching = job.action == "watch"
     if watching and not on_step:
         raise ValueError("等待显影需要在向导中操作。")
     manual = watching or job.action == "finish-batch"
-    root = job.output / f"{model}-33-{record['chart_sha256'][:16]}"
+    root = job.output / tags.group_name(record)
     root.mkdir(parents=True, exist_ok=True)
     folder = Path(mkdtemp(dir=root, prefix=datetime.now().strftime("%Y%m%d-%H%M%S-")))
     if on_folder:
@@ -158,7 +162,9 @@ def collect(job, progress, check, on_folder, on_step=None):
     completed = _completed(root, record) if job.resume else {}
     pending = set(chart.FILMS) - completed.keys()
     total = len(chart.FILMS)
-    report = {"model": model, "chart_sha256": record["chart_sha256"], "results": {}}
+    report = {"model": model, "chart_sha256": record["chart_sha256"], "results": {},
+              "batch_tag": tags.batch_tag(record), "chart_tag": record.get("chart_tag", ""),
+              "chart_source": record.get("chart_source", "")}
     results = report["results"]
 
     def save():
@@ -167,11 +173,12 @@ def collect(job, progress, check, on_folder, on_step=None):
         temp.replace(folder / "batch.json")
 
     save()
+    tags.remember(job.output, job.source, record, is_builtin(job.source))
     info = None
     with ExitStack() as stack:
         if pending and watching:
             directory = job.jpeg
-            if is_builtin(job.source):
+            if is_builtin(job.source) or (job.tag and not directory):
                 # X RAW STUDIO 需要可浏览、可写的普通目录，不能让它写入签名的应用包。
                 copy = folder / "手动显影" / TARGET
                 copy.parent.mkdir()
@@ -267,7 +274,8 @@ def collect(job, progress, check, on_folder, on_step=None):
     reused = sum(item["status"] == "reused" for item in results.values())
     skipped = [film for film, item in results.items() if item["status"] == "skipped"]
     success = total - len(errors) - len(skipped)
-    summary = f"{model} 已完成 {success}/{total}，其中复用 {reused} 种"
+    title = f"{model} 【{tags.label(record)}】" if tags.label(record) else model
+    summary = f"{title} 已完成 {success}/{total}，其中复用 {reused} 种"
     if job.install:
         summary += f"，个人库已确认 {success} 种"
     if skipped:

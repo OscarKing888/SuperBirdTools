@@ -2,6 +2,8 @@
   "layout": 1,
   "seed": 1703833178,
   "model": "X-T50",
+  "chart_tag": "网卡-PB02",
+  "chart_source": "Photography Blog #02",
   "calibration": {
     "lens_terms": 36,
     "matrix": [

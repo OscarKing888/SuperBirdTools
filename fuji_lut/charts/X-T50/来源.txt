@@ -1,3 +1,4 @@
+色卡标签 网卡-PB02 · 网络样片 Photography Blog #02。标签说明模板来源，实际显影批次由采集向导另行记录。
 X-T50 机身显影用合成色卡，配合 SuperViewer 的「富士 3D LUT 采集」工具。请保留配套的 capture.json。
 相机参数来自 Photography Blog 的 Fujifilm X-T50 Review，Sample RAW Images 第 02 号文件。
 https://www.photographyblog.com/reviews/fujifilm_x_t50_review

@@ -140,7 +140,8 @@ def read_return(data, film, model=XM5.name):
 
 
 def write_cube(path, rgb):
-    with path.open("x", encoding="ascii", newline="\n") as stream:
+    # UTF-8 标题保留中文批次。即使节点完全相同，不同批次也有独立的个人库 ID。
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(f'TITLE "{path.stem}"\n# SuperViewer SDR sRGB to sRGB, red fastest\n'
                      'LUT_3D_SIZE 33\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n')
         np.savetxt(stream, rgb, fmt="%.7f")
