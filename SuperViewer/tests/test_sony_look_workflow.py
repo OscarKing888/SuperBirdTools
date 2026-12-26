@@ -255,6 +255,96 @@ def test_builtin_preset_changes_only_once_and_broken_lut_cannot_replace_settings
     assert s._selection().strengths == (60, 77) and s.extra.layer_values().protect_detail
 
 
+def test_gallery_grid_follows_page_size_and_keeps_the_selected_recipe(window, tmp_path, monkeypatch):
+    window.resize(1660, 1050)
+    tabs = window.image_info_tabs
+    tabs.setFixedWidth(520)
+    s, _, calls = _open(window, tmp_path, monkeypatch)
+    _wait_until(lambda: ready(s))
+    panel = window.color_adjust_panel
+    area = panel.findChild(QScrollArea)
+    gallery = s.gallery
+    grid = gallery.strip
+    s.lut_group.set_expanded(True)
+    s.extra.gallery_toggle.click()
+
+    def anchored():
+        y = s.extra.switches.mapTo(area.viewport(), QPoint()).y()
+        bottom = grid.mapTo(area.viewport(), grid.rect().bottomLeft()).y()
+        return 0 <= y <= 8 and bottom < area.viewport().height()
+
+    def columns():
+        return sum(grid.visualItemRect(grid.item(i)).top() == 0 for i in range(grid.count()))
+
+    def fits():
+        return grid.count() and all(grid.viewport().rect().contains(grid.visualItemRect(grid.item(i)))
+                                    for i in range(grid.count()))
+
+    _wait_until(lambda: anchored() and not gallery._items["x100vi-reala-ace"].icon().isNull())
+    assert grid.count() > 20 and columns() > 1
+    # 首次选择显示机型与批次，网格不能被新控件推出可见区。
+    gallery.choose(gallery._items["x100vi-reala-ace"])
+    _wait_until(lambda: ready(s) and anchored())
+    gallery.category.setCurrentText("本批胶片")
+    _wait_until(lambda: fits() and grid.count() == 20 and not grid.item(19).icon().isNull())
+    before = s._selection(), list(calls)
+    first = columns()
+    assert 1 < first < grid.count()
+    assert grid.currentItem().text() == "REALA ACE"
+    tabs.setFixedWidth(800)
+    _wait_until(lambda: columns() > first and fits() and anchored())
+    assert grid.horizontalScrollBar().maximum() == grid.verticalScrollBar().maximum() == 0
+    assert panel.export_button.isVisible() and panel.export_button.y() > area.geometry().bottom()
+
+    tabs.setFixedWidth(365)
+    window.resize(1350, 780)
+    _wait_until(lambda: grid.verticalScrollBar().maximum() > 0 and anchored())
+    short = grid.height()
+    assert grid.horizontalScrollBar().maximum() == 0
+    window.resize(1350, 920)
+    _wait_until(lambda: grid.height() > short + 70 and anchored())
+    font = grid.font()
+    font.setPointSize(18)
+    grid.setFont(font)
+    _wait_until(lambda: grid.gridSize().height() >= 2 * grid.fontMetrics().height() + 48)
+    grid.setFocus()
+    QTest.keyClick(grid, Qt.Key.Key_End)
+    _wait_until(lambda: grid.viewport().rect().contains(grid.visualItemRect(grid.item(19))))
+    assert grid.currentRow() == 19 and grid.horizontalScrollBar().maximum() == 0
+    assert (s._selection(), calls) == before
+
+    area.verticalScrollBar().setValue(0)
+    tabs.setFixedWidth(540)
+    _wait_until(lambda: grid.width() > 400 and not gallery._layout_timer.isActive())
+    assert area.verticalScrollBar().value() == 0
+    for expanded in (False, True, False, True):
+        s.lut_group.set_expanded(expanded)
+        QApplication.processEvents()
+        assert gallery.isVisible() == expanded
+    assert gallery.category.currentText() == "本批胶片" and s._selection() == before[0]
+
+
+def test_gallery_grid_shrinks_for_empty_and_comparison_categories(window, tmp_path, monkeypatch):
+    window.image_info_tabs.setFixedWidth(520)
+    s, _, _ = _open(window, tmp_path, monkeypatch)
+    s.lut_group.set_expanded(True)
+    s.brand.setCurrentIndex(s.brand.findData("x100vi-reala-ace"))
+    _wait_until(lambda: ready(s))
+    s.extra.gallery_toggle.click()
+    gallery = s.gallery
+    grid = gallery.strip
+    gallery.category.setCurrentText("同胶片对比")
+    _wait_until(lambda: grid.count() == 2 and grid.visualItemRect(grid.item(1)).left() > 0)
+    assert grid.height() == grid.gridSize().height() + 2 * grid.frameWidth()
+    assert grid.item(0).text().count("\n") == 2
+    gallery.category.setCurrentText("本地")
+    _wait_until(lambda: grid.height() <= grid.fontMetrics().height() + 20)
+    assert not gallery._items and grid.item(0).text() == "此分类暂无风格"
+    s.extra.gallery_toggle.click()
+    s.extra.gallery_toggle.click()
+    assert gallery.category.currentText() == "本地"
+
+
 def test_gallery_samples_same_zoomed_region_of_source_and_subject_mask(monkeypatch):
     import numpy as np
     from SuperViewer.superviewer import sony_look_gallery as gallery

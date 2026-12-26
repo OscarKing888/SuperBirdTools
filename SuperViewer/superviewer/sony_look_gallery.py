@@ -1,4 +1,4 @@
-"""用当前成片在品牌 LUT 之前的像素生成风格条。悬停只在主图覆盖，不改变导出选择。"""
+"""用当前成片在品牌 LUT 之前的像素生成风格网格。悬停只在主图覆盖，不改变导出选择。"""
 from __future__ import annotations
 
 from functools import partial
@@ -12,12 +12,12 @@ try:
     from PyQt6.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
     from PyQt6.QtGui import QIcon, QPixmap, QImage
     from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
-                                  QListWidgetItem, QListView)
+                                  QListWidgetItem, QListView, QScrollArea, QStyledItemDelegate)
 except ImportError:
     from PyQt5.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, QSignalBlocker
     from PyQt5.QtGui import QIcon, QPixmap, QImage
     from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QCheckBox, QLineEdit, QPushButton, QListWidget,
-                                  QListWidgetItem, QListView)
+                                  QListWidgetItem, QListView, QScrollArea, QStyledItemDelegate)
 
 from app_common.image_processing_types import check_cancelled
 from app_common.photo_edit.brand_luts import X100VI_LUTS, XT5_LUTS
@@ -88,34 +88,78 @@ def _hover_image(folder, key, layers, strength, stop):
     return preview_image(bands, styled.shape[1], styled.shape[0])
 
 
-class _Strip(QListWidget):
+class _GridDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        return self.parent().gridSize()
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        # 仅缩短紧凑格子的显示名。列表检索、辅助功能、提示仍使用原名。
+        width = self.parent().gridSize().width() - 8
+        if option.text.startswith("Monochrome") and option.fontMetrics.horizontalAdvance("Monochrome") > width:
+            option.text = option.text.replace("Monochrome", "Mono", 1)
+        elif option.text == "ETERNA Bleach Bypass" and option.fontMetrics.horizontalAdvance("Bleach Bypass") > width:
+            option.text = "ETERNA BB"
+
+
+class _StyleGrid(QListWidget):
     left = pyqtSignal()
 
-    def update_grid(self):
-        metrics = self.fontMetrics()
-        lines = getattr(self, "caption_lines", 1)
-        if lines == 3:
-            # 机型、批次和卡源分别占一行，窄侧栏也能并排看两张。长标签可悬停查看。
-            width = min(144, metrics.horizontalAdvance("网卡-PB23"))
-        else:
-            width = max(metrics.horizontalAdvance(name) for name in X100VI_LUTS.values())
-        self.setGridSize(QSize(max(135, width + 16), (98 if lines > 1 else 86) + lines * metrics.height()))
-        for i in range(self.count()):
-            self.item(i).setSizeHint(self.gridSize() if lines > 1 else QSize())
-        self.setFixedHeight(self.gridSize().height() + self.horizontalScrollBar().sizeHint().height() + 12)
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAccessibleName("当前照片风格缩略图")
+        self.setViewMode(getattr(QListView, "ViewMode", QListView).IconMode)
+        self.setMovement(getattr(QListView, "Movement", QListView).Static)
+        self.setFlow(getattr(QListView, "Flow", QListView).LeftToRight)
+        self.setWrapping(True)
+        self.setWordWrap(True)
+        self.setItemDelegate(_GridDelegate(self))
+        self.setUniformItemSizes(True)
+        self.setMouseTracking(True)
+        self.setVerticalScrollMode(getattr(QListView, "ScrollMode", QListView).ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(getattr(Qt, "ScrollBarPolicy", Qt).ScrollBarAlwaysOff)
 
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        types = getattr(QEvent, "Type", QEvent)
-        if event.type() in (types.FontChange, types.StyleChange):
-            self.update_grid()
+    def fit(self, height, lines):
+        # 用控件宽度计算可容纳的列数，不让滚动条的出现和消失反复改变列数。
+        frame = 2 * self.frameWidth()
+        available = max(1, self.width() - frame - 2)
+        metrics = self.fontMetrics()
+        caption = lines * metrics.height() + 12
+        minimum = max(72, metrics.horizontalAdvance("REALA ACE") + 4)
+        count = max(1, self.count())
+        limit = min(count, max(1, available // minimum))
+        budget = max(caption + 48, height - frame)
+
+        # 在能看全的排法中选照片最大的，同样大小时优先给名称留宽度。
+        # 实在放不下时保留最小图高，按最大列数纵向滚动。
+        columns, photo = limit, 48
+        for n in range(limit, 0, -1):
+            rows = (count + n - 1) // n
+            size = min(144, available * 3 // (4 * n), budget // rows - caption)
+            if size >= photo:
+                columns, photo = n, size
+                if photo == 144:
+                    break
+        rows = (count + columns - 1) // columns
+        if lines == 1:  # 空分类只显示一行提示。
+            photo = 0
+        policy = getattr(Qt, "ScrollBarPolicy", Qt)
+        overflow = rows * (photo + caption) > budget
+        self.setVerticalScrollBarPolicy(policy.ScrollBarAlwaysOn if overflow else policy.ScrollBarAlwaysOff)
+        # 按实际视口扣掉系统滚动条，避免刚好整除时 Qt 把末列挤到下一行。
+        width = max(1, (self.viewport().width() - 2) // columns)
+        grid = QSize(width, photo + caption)
+        if grid != self.gridSize():
+            self.setGridSize(grid)
+            self.setIconSize(QSize(max(1, min(192, width - 6)), photo))
+        self.setFixedHeight(frame + min(budget, rows * grid.height()))
 
     def leaveEvent(self, event):
         self.left.emit()
         super().leaveEvent(event)
 
     def hideEvent(self, event):
-        # 键盘收起分组时缩略条可能收不到 leaveEvent，按鼠标离开处理临时预览。
+        # 键盘收起分组时缩略图可能收不到 leaveEvent，按鼠标离开处理临时预览。
         self.left.emit()
         super().hideEvent(event)
 
@@ -149,17 +193,14 @@ class LookGallery(QWidget):
         self.favorite = QCheckBox("收藏", self)
         self.favorite.setEnabled(False)
         layout.addWidget(_row(self, self.category, self.favorite))
-        self.strip = _Strip(self)
-        self.strip.setAccessibleName("当前照片风格缩略图")
-        self.strip.setViewMode(getattr(QListView, "ViewMode", QListView).IconMode)
-        self.strip.setMovement(getattr(QListView, "Movement", QListView).Static)
-        self.strip.setFlow(getattr(QListView, "Flow", QListView).LeftToRight)
-        self.strip.setWrapping(False)
-        self.strip.setMouseTracking(True)
-        self.strip.setIconSize(QSize(116, 80))
-        self.strip.update_grid()
-        self.strip.setHorizontalScrollMode(getattr(QListView, "ScrollMode", QListView).ScrollPerPixel)
-        self.strip.setVerticalScrollBarPolicy(getattr(Qt, "ScrollBarPolicy", Qt).ScrollBarAlwaysOff)
+        self.strip = _StyleGrid(self)
+        self._page = None
+        self._reveal = False
+        self._anchor = None
+        self._lines = 2
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.timeout.connect(self._fit_grid)
         layout.addWidget(self.strip)
         self.name = QLineEdit(self)
         self.name.setAccessibleName("个人 LUT 名称")
@@ -180,11 +221,53 @@ class LookGallery(QWidget):
         self.name.textEdited.connect(self.reset_delete)
         s.extra.gallery_toggle.toggled.connect(self.toggle)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 调色页在构造完分组后才装入滚动区。监听实际视口，排除顶部状态和固定导出栏。
+        if self._page is None:
+            page = self.parentWidget()
+            while page is not None and not isinstance(page, QScrollArea):
+                page = page.parentWidget()
+            self._page = page
+            if page is not None:
+                page.viewport().installEventFilter(self)
+            for widget in (self.strip, self.strip.viewport(), self.s.extra.switches, self.manage, self.category):
+                widget.installEventFilter(self)
+        self._layout_timer.start(0)
+
+    def eventFilter(self, obj, event):
+        types = getattr(QEvent, "Type", QEvent)
+        if event.type() in (types.Resize, types.Move, types.FontChange, types.StyleChange, types.Show, types.Hide):
+            self._layout_timer.start(0)
+        return super().eventFilter(obj, event)
+
+    def _fit_grid(self):
+        if not self.isVisible():
+            return
+        page = self._page
+        switches = self.s.extra.switches
+        height = page.viewport().height() if page else self.window().height()
+        if not self.manage.isHidden():
+            height -= self.manage.sizeHint().height() + self.layout().spacing()
+        # 两行控件高度会随栏宽和字体变化，按实际布局留位。
+        origin = switches.mapTo(self.s.lut_group, switches.rect().topLeft()).y()
+        top = self.strip.mapTo(self.s.lut_group, self.strip.rect().topLeft()).y()
+        self.strip.fit(height - (top - origin) - 8, self._lines)
+        if page:
+            # 首次选富士胶片会在上方插入机型和批次行。用户自行滚走后不再跟随。
+            bar = page.verticalScrollBar()
+            y = switches.mapTo(page.widget(), switches.rect().topLeft()).y() - 4
+            if self._reveal or bar.value() == self._anchor:
+                bar.setValue(y)
+            self._anchor = y
+            self._reveal = False
+
     def reset_delete(self):
         self._delete = None
         self.remove.setText("删除")
 
     def toggle(self, show):
+        self._reveal = show
         self.setVisible(show)
         self.cancel_hover()
         if show:
@@ -271,8 +354,10 @@ class LookGallery(QWidget):
                     group, film = catalog.entries[key]
                     if label in ("收藏", "本地"):
                         yield key, f"{group.model} · {film}\n{group.label}"
-                    else:
+                    elif group != s.fuji.active:
                         yield key, f"{group.model} · {film}"
+                    else:
+                        yield key, film
                 else:
                     yield key, name.split(" · ", 1)[-1]
 
@@ -288,12 +373,10 @@ class LookGallery(QWidget):
         label = self.category.currentText()
         self._items = available = {}
         self._context = self._group_context()
-        self.strip.caption_lines = 3 if label == SAME_FILM else 2 if label in ("收藏", "本地") else 1
-        self.strip.update_grid()
+        self._lines = 3 if label in (SAME_FILM, "收藏", "本地") else 2
+        self._layout_timer.start(0)
         for key, caption in self._options(label):
             item = QListWidgetItem(caption, self.strip)
-            if self.strip.caption_lines > 1:
-                item.setSizeHint(self.strip.gridSize())
             item.setToolTip(s.fuji.description(key))
             item.setData(_ROLE, key)
             available[key] = item
@@ -303,6 +386,7 @@ class LookGallery(QWidget):
             empty = "暂无收藏" if label == "收藏" else "此分类暂无风格"
             if label in (SAME_FILM, BATCH_FILMS):
                 empty = "请先选择富士胶片"
+            self._lines = 1
             item = QListWidgetItem(empty, self.strip)
             item.setFlags(getattr(Qt, "ItemFlag", Qt).NoItemFlags)
             return
